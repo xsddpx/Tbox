@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Avalonia;
+using Avalonia.Media.Imaging;
 using Avalonia.Headless.XUnit;
 using Tbox.Desktop.Models;
 using Xunit;
@@ -65,6 +67,34 @@ public sealed class CapturePerformanceTests
         var result = new { width, height, full = Measure(full), bounded = Measure(bounded) };
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
         File.WriteAllText(reportPath, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    [AvaloniaFact]
+    public void CompareUnpremultipliedAndOpaqueFullScreenDrawWhenRequested()
+    {
+        // Opt-in local benchmark: does declaring screen frames opaque change the draw cost?
+        var reportPath = Environment.GetEnvironmentVariable("TBOX_DRAW_BENCHMARK");
+        if (string.IsNullOrEmpty(reportPath)) return;
+        const int width = 3024, height = 1964;
+        var pixels = new byte[width * height * 4];
+        new Random(11).NextBytes(pixels);
+        for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        using var unpremultiplied = Picture.FromPixels(pixels, width, height);
+        using var opaque = Picture.FromPixels(pixels, width, height, opaque: true);
+        Action drawUnpremultiplied = () => Draw(unpremultiplied, width, height);
+        Action drawOpaque = () => Draw(opaque, width, height);
+        drawUnpremultiplied(); drawOpaque();
+        var result = new { width, height, iterations = 7,
+            unpremultiplied = Measure(drawUnpremultiplied), opaque = Measure(drawOpaque) };
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(reportPath))!);
+        File.WriteAllText(reportPath, JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private static void Draw(Picture picture, int width, int height)
+    {
+        using var target = new RenderTargetBitmap(new PixelSize(width, height), new Vector(96, 96));
+        using var context = target.CreateDrawingContext();
+        context.DrawImage(picture.Bitmap, new Rect(0, 0, width, height));
     }
 
     private static object Measure(Action action)
