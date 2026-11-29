@@ -666,6 +666,7 @@ public sealed class DesktopController : IDisposable
         pin.Closed += (_, _) => { _pins.Remove(pin); PruneCache(); };
         _pinsHidden = false;
         pin.ShowActivated = restored is null;
+        Platform.PrepareFloatingWindow(pin);
         pin.Show();
         if (restored is not null)
         {
@@ -722,7 +723,7 @@ public sealed class DesktopController : IDisposable
         _pinsHidden = !_pinsHidden;
         foreach (var pin in _pins.ToArray())
         {
-            if (_pinsHidden) pin.Hide(); else pin.Show();
+            if (_pinsHidden) pin.HidePin(); else pin.ShowPin();
         }
     }
 

@@ -1,9 +1,11 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
-// Model the AX identity checks without requesting permissions or sending keys.
+// Model the AX identity checks and native window preparation without requesting permissions, showing windows, or sending keys.
 @main struct FolderPanelPolicyTests {
     static func main() {
+        verifyOverlayAndFloatingWindowPreparation()
         verifyAXWorkRunsOnOwnerThread()
         let host: pid_t = 41
         let service: pid_t = 42
@@ -52,7 +54,49 @@ import Foundation
             "An unrelated title does not authorize navigation")
         precondition(finderFolderFromItems([], title: "目标 同名") == nil,
             "A title alone cannot identify a directory")
-        print("PASS: native folder panel, AX threading, and path regressions")
+        print("PASS: native folder panel, window preparation, AX threading, and path regressions")
+    }
+
+    private static func verifyOverlayAndFloatingWindowPreparation() {
+        _ = NSApplication.shared
+        let capture = NSWindow(contentRect: NSRect(x: 0, y: 90, width: 1512, height: 859),
+                               styleMask: [.borderless], backing: .buffered, defer: false)
+        configureCaptureSelectionWindow(capture)
+        precondition(capture.alphaValue == 0, "Capture selection overlay must stay hidden while Avalonia orders in its clamped frame")
+        precondition(capture.animationBehavior == .none, "Capture selection overlay must disable window open/close scale animations")
+        precondition(capture.collectionBehavior == [.canJoinAllSpaces, .canJoinAllApplications],
+            "Capture selection overlay must keep full-screen Space membership")
+        precondition(capture.level == .screenSaver && !capture.hasShadow,
+            "Capture selection overlay must prepare screen-saver level without shadow")
+        capture.setContentSize(NSSize(width: 1512, height: 859))
+        applyWindowPlacement(capture, left: 0, top: 0, width: 1512, height: 982,
+                             overlay: true, primaryScreenHeight: 982, orderFront: false)
+        precondition(capture.frame == NSRect(x: 0, y: 0, width: 1512, height: 982),
+            "Placement must expand the capture selection overlay to the full display bounds")
+        precondition(capture.alphaValue == 1 && capture.animationBehavior == .none && !capture.hasShadow,
+            "Capture selection overlay must reveal only after reaching full display bounds")
+
+        let pin = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 150),
+                           styleMask: [.borderless], backing: .buffered, defer: false)
+        pin.isOpaque = true
+        configureFloatingWindow(pin)
+        precondition(pin.alphaValue == 0 && pin.animationBehavior == .none,
+            "Floating pin window must stay hidden until placed")
+        applyWindowPlacement(pin, left: 300, top: 120, width: 400, height: 260,
+                             overlay: false, primaryScreenHeight: 982, orderFront: false)
+        precondition(pin.frame == NSRect(x: 300, y: 602, width: 400, height: 260),
+            "Floating pin window must convert top-left coordinates accurately")
+        precondition(pin.alphaValue == 1 && pin.level == .floating && pin.hasShadow,
+            "Opaque floating pin window must reveal with floating level and shadow")
+
+        let border = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        configureFloatingWindow(border)
+        captureOverlay(Unmanaged.passUnretained(border).toOpaque(), 1)
+        applyWindowPlacement(border, left: 100, top: 80, width: 320, height: 200,
+                             overlay: false, primaryScreenHeight: 982, orderFront: false)
+        precondition(border.alphaValue == 1 && !border.hasShadow && !border.isOpaque && border.ignoresMouseEvents,
+            "Transparent capture border overlay must stay shadowless and click-through when revealed")
     }
 
     private static func verifyAXWorkRunsOnOwnerThread() {

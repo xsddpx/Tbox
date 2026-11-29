@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using Tbox.Core;
 using Tbox.Desktop.Platform;
 
@@ -59,10 +59,12 @@ internal sealed class FakePlatform : IPlatformServices
         dashboardHidden ? UncoveredWindowRestore ?? CaptureForegroundRestore : CaptureForegroundRestore;
     public Action<DesktopPlacement, bool>? WindowPlaced { get; set; }
     public Action<Window>? CaptureSelectionWindowPreparing { get; set; }
+    public Action<Window>? FloatingWindowPreparing { get; set; }
     public DesktopPlacement? WindowPlacementOverride { get; set; }
     // Optional second display to the right of the primary one; window handles are not tracked, so only regions can reach it.
     public DesktopPlacement? SecondaryWorkArea { get; set; }
     public void PrepareCaptureSelectionWindow(Window window) => CaptureSelectionWindowPreparing?.Invoke(window);
+    public void PrepareFloatingWindow(Window window) => FloatingWindowPreparing?.Invoke(window);
     public void PlaceWindow(nint handle, DesktopPlacement placement, bool overlay) => WindowPlaced?.Invoke(placement, false);
     public void MoveWindow(nint handle, DesktopPlacement placement) => WindowPlaced?.Invoke(placement, true);
     public void MoveToPointer(nint handle) { }

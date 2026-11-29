@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import QuartzCore
 import ScreenCaptureKit
 import Vision
 import ApplicationServices
@@ -237,30 +238,67 @@ public func elementBounds(_ processId: Int32, _ x: Double, _ y: Double) -> Unsaf
                      "width": Int(ceil(size.width)), "height": Int(ceil(size.height))])
 }
 
-@_cdecl("tbox_prepare_capture_selection_window")
-public func prepareCaptureSelectionWindow(_ pointer: UnsafeRawPointer?) {
-    guard let target = window(pointer) else { return }
+func configureCaptureSelectionWindow(_ target: NSWindow) {
+    // Avalonia clamps unshown windows to visibleFrame during Show(); stay invisible until PlaceWindow restores the full display frame.
+    target.animationBehavior = .none
     target.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications]
     target.level = .screenSaver
     target.hasShadow = false
+    target.alphaValue = 0
+}
+
+func configureFloatingWindow(_ target: NSWindow) {
+    target.animationBehavior = .none
+    target.alphaValue = 0
+}
+
+func revealPreparedWindow(_ target: NSWindow) {
+    target.contentView?.needsDisplay = true
+    target.contentView?.layer?.displayIfNeeded()
+    target.displayIfNeeded()
+    CATransaction.flush()
+    target.alphaValue = 1
+}
+
+func applyWindowPlacement(_ target: NSWindow, left: Double, top: Double,
+                          width: Double, height: Double, overlay: Bool, primaryScreenHeight: CGFloat,
+                          orderFront: Bool = true) {
+    let reveal = overlay || target.alphaValue == 0
+    target.animationBehavior = .none
+    if !target.collectionBehavior.contains(.canJoinAllApplications) {
+        target.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
+    target.level = overlay ? .screenSaver : .floating
+    target.hasShadow = !overlay && target.isOpaque
+    target.setFrame(NSRect(x: left, y: primaryScreenHeight - top - height, width: width, height: height), display: true)
+    if reveal { revealPreparedWindow(target) }
+    if overlay && orderFront { target.orderFrontRegardless() }
+}
+
+@_cdecl("tbox_prepare_capture_selection_window")
+public func prepareCaptureSelectionWindow(_ pointer: UnsafeRawPointer?) {
+    guard let target = window(pointer) else { return }
+    configureCaptureSelectionWindow(target)
+}
+
+@_cdecl("tbox_prepare_floating_window")
+public func prepareFloatingWindow(_ pointer: UnsafeRawPointer?) {
+    guard let target = window(pointer) else { return }
+    configureFloatingWindow(target)
 }
 
 @_cdecl("tbox_place_window")
 public func placeWindow(_ pointer: UnsafeRawPointer?, _ left: Double, _ top: Double,
                         _ width: Double, _ height: Double, _ overlay: Int32) {
     guard let target = window(pointer) else { return }
-    if !target.collectionBehavior.contains(.canJoinAllApplications) {
-        target.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    }
-    target.level = overlay != 0 ? .screenSaver : .floating
-    target.hasShadow = overlay == 0
-    target.setFrame(NSRect(x: left, y: primaryHeight() - top - height, width: width, height: height), display: true)
-    if overlay != 0 { target.orderFrontRegardless() }
+    applyWindowPlacement(target, left: left, top: top, width: width, height: height,
+                         overlay: overlay != 0, primaryScreenHeight: primaryHeight())
 }
 
 @_cdecl("tbox_capture_overlay")
 public func captureOverlay(_ pointer: UnsafeRawPointer?, _ clickThrough: Int32) {
     guard let target = window(pointer) else { return }
+    target.animationBehavior = .none
     target.ignoresMouseEvents = clickThrough != 0
     target.hasShadow = false
     target.isOpaque = false
@@ -297,16 +335,20 @@ public func restoreCaptureForeground(_ pid: Int32) {
 @_cdecl("tbox_move_to_pointer")
 public func moveToPointer(_ pointer: UnsafeRawPointer?) {
     guard let target = window(pointer) else { return }
+    let reveal = target.alphaValue == 0
+    target.animationBehavior = .none
     let point = NSEvent.mouseLocation
-    guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return }
-    let area = screen.visibleFrame
-    let ratio = min(1, min(area.width / target.frame.width, area.height / target.frame.height))
-    let size = NSSize(width: target.frame.width * ratio, height: target.frame.height * ratio)
-    target.setFrame(NSRect(x: max(area.minX, min(point.x - size.width / 2, area.maxX - size.width)),
-                           y: max(area.minY, min(point.y - size.height / 2, area.maxY - size.height)),
-                           width: size.width, height: size.height), display: true)
+    if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
+        let area = screen.visibleFrame
+        let ratio = min(1, min(area.width / target.frame.width, area.height / target.frame.height))
+        let size = NSSize(width: target.frame.width * ratio, height: target.frame.height * ratio)
+        target.setFrame(NSRect(x: max(area.minX, min(point.x - size.width / 2, area.maxX - size.width)),
+                               y: max(area.minY, min(point.y - size.height / 2, area.maxY - size.height)),
+                               width: size.width, height: size.height), display: true)
+    }
     target.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     target.level = .floating
+    if reveal { revealPreparedWindow(target) }
 }
 
 @_cdecl("tbox_window_placement")
