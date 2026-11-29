@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -72,29 +72,34 @@ internal sealed class LongCaptureSession
 
     public void Start()
     {
-        _border.Show();
         var platform = _controller.Platform;
+        platform.PrepareFloatingWindow(_border);
+        _border.Show();
         var borderHandle = _border.TryGetPlatformHandle()!.Handle;
         var scale = platform.DesktopUnitsPerDip(borderHandle); var margin = 4 * scale;
+        platform.PrepareCaptureOverlay(borderHandle, true);
         platform.PlaceWindow(borderHandle, new DesktopPlacement(_region.Left - margin, _region.Top - margin,
             _region.Width + margin * 2, _region.Height + margin * 2), false);
-        platform.PrepareCaptureOverlay(borderHandle, true);
+        platform.PrepareFloatingWindow(_toolbar);
         _toolbar.Show();
         var work = platform.GetWorkArea(borderHandle);
         var placement = PinToolbarPlacementPolicy.PlaceTaskToolbar(new PinWindowBounds((int)_region.Left, (int)_region.Top, (int)_region.Width, (int)_region.Height),
             new PinWindowBounds((int)work.Left, (int)work.Top, (int)work.Width, (int)work.Height),
             (int)Math.Ceiling(_toolbar.Width * scale), (int)Math.Ceiling(_toolbar.Height * scale));
-        platform.PlaceWindow(_toolbar.TryGetPlatformHandle()!.Handle,
+        var toolbarHandle = _toolbar.TryGetPlatformHandle()!.Handle;
+        platform.PrepareCaptureOverlay(toolbarHandle, false);
+        platform.PlaceWindow(toolbarHandle,
             new DesktopPlacement(placement.X, placement.Y, placement.Width, placement.Height), false);
-        platform.PrepareCaptureOverlay(_toolbar.TryGetPlatformHandle()!.Handle, false);
+        platform.PrepareFloatingWindow(_preview);
         _preview.Show();
         var width = Math.Min(180 * scale, work.Width); var height = Math.Min(Math.Max(300 * scale, _region.Height), work.Height);
         var left = _region.Left + _region.Width + 12 * scale;
         if (left + width > work.Left + work.Width) left = _region.Left - width - 12 * scale;
         left = Math.Clamp(left, work.Left, work.Left + work.Width - width);
         var top = Math.Clamp(_region.Top, work.Top, work.Top + work.Height - height);
-        platform.PlaceWindow(_preview.TryGetPlatformHandle()!.Handle, new DesktopPlacement(left, top, width, height), false);
-        platform.PrepareCaptureOverlay(_preview.TryGetPlatformHandle()!.Handle, false);
+        var previewHandle = _preview.TryGetPlatformHandle()!.Handle;
+        platform.PrepareCaptureOverlay(previewHandle, false);
+        platform.PlaceWindow(previewHandle, new DesktopPlacement(left, top, width, height), false);
         var pixelScale = _preview.RenderScaling / platform.DesktopUnitsPerDip(_preview.TryGetPlatformHandle()!.Handle);
         _previewLimit = new PixelSize(Math.Max(1, (int)Math.Ceiling(width * pixelScale)),
             Math.Max(1, (int)Math.Ceiling(height * pixelScale)));

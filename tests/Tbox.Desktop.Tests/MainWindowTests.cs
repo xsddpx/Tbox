@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -897,6 +897,71 @@ public sealed class MainWindowTests
         controller.RequestTopmostAccessibilityPermission();
         Assert.Equal(1, platform.PermissionRequests);
         Assert.Equal(1, platform.Topmost.AccessibilityRequests);
+    }
+
+    [AvaloniaFact]
+    public async Task CaptureAndTaskFloatingWindowsPrepareBeforeShowAndRestoreMovedPinPlacementOnToggle()
+    {
+        using var frame = Picture.FromPixels(new byte[640 * 400 * 4], 640, 400);
+        var preparedCapture = new List<(Window Window, PixelPoint Position, bool Visible)>();
+        var preparedFloating = new List<(string? Title, bool Visible)>();
+        var placed = new List<DesktopPlacement>();
+        var platform = new FakePlatform
+        {
+            HasScreenPermission = true,
+            Recorder = new FakeRecorder(),
+            CaptureRegion = _ => Task.FromResult(frame.Png),
+            Displays = [new(1, -1512, 40, 1512, 982, frame.Png)]
+        };
+        platform.CaptureSelectionWindowPreparing = window => preparedCapture.Add((window, window.Position, window.IsVisible));
+        platform.FloatingWindowPreparing = window => preparedFloating.Add((window.Title, window.IsVisible));
+        platform.WindowPlaced = (placement, _) =>
+        {
+            placed.Add(placement);
+            platform.WindowPlacementOverride = placement;
+        };
+        using var scope = new Scope(platform);
+        await scope.InitializeAsync();
+        await scope.Controller.CaptureAsync();
+        var overlay = Assert.Single(scope.Lifetime.Windows.OfType<CaptureWindow>());
+        var captureRecord = Assert.Single(preparedCapture);
+        Assert.Same(overlay, captureRecord.Window);
+        Assert.Equal(new PixelPoint(-1512, 40), captureRecord.Position);
+        Assert.False(captureRecord.Visible);
+        Assert.Equal(new Size(1512, 982), overlay.Surface.Bounds.Size);
+        overlay.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+        Dispatcher.UIThread.RunJobs();
+
+        preparedFloating.Clear();
+        placed.Clear();
+        await scope.Controller.PinPictureAsync(frame);
+        var pin = Assert.Single(scope.Lifetime.Windows.OfType<PinnedWindow>());
+        Assert.Contains(("Tbox 贴图", false), preparedFloating);
+
+        var draggedPlacement = new DesktopPlacement(420, 260, 200, 120);
+        platform.WindowPlacementOverride = draggedPlacement;
+        scope.Controller.TogglePins();
+        Assert.False(pin.IsVisible);
+
+        preparedFloating.Clear();
+        placed.Clear();
+        scope.Controller.TogglePins();
+        Assert.True(pin.IsVisible);
+        Assert.Equal([("Tbox 贴图", false)], preparedFloating);
+        Assert.Equal([draggedPlacement], placed);
+        pin.Close();
+
+        preparedFloating.Clear();
+        var longCapture = new LongCaptureSession(scope.Controller, new DesktopPlacement(100, 120, 300, 220), () => { });
+        longCapture.Start();
+        Assert.Equal([("Tbox 长截图区域", false), ("Tbox 长截图工具条", false), ("Tbox 长截图实时预览", false)], preparedFloating);
+        longCapture.Stop();
+
+        preparedFloating.Clear();
+        var recording = new RecordingControlWindow(scope.Controller, new RecordingArea(new DesktopPlacement(160, 140, 320, 200), 320, 200));
+        recording.Show();
+        Assert.Equal([("Tbox 录屏控制", false), ("Tbox 录屏区域", false)], preparedFloating);
+        await recording.CancelAsync();
     }
 
     private static string? Name(Control control) => AutomationProperties.GetName(control);

@@ -137,6 +137,7 @@ internal sealed class CaptureSession
             var d = window.Display;
             platform.PlaceWindow(window.TryGetPlatformHandle()!.Handle,
                 new DesktopPlacement(d.Left, d.Top, d.Width, d.Height), true);
+            window.UpdateLayout();
         }
         var active = _windows.FirstOrDefault(window => CaptureHistory.ContainsPointer(window.Display, pointer)) ?? _windows.FirstOrDefault();
         active?.Activate();

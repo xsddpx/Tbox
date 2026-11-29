@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
@@ -43,6 +43,7 @@ internal sealed class RecordingControlWindow : Window
         _controller = controller; _restoreForeground = restoreForeground; _area = area;
         _operation = new RecordingOperation((audio, cursor, fps) => controller.Platform.CreateRecorder(area, audio, cursor, fps));
         Title = "Tbox 录屏控制"; ConfigureFloating(this);
+        controller.Platform.PrepareFloatingWindow(this);
         _border = new Window { Title = "Tbox 录屏区域", Content = _outline, ShowActivated = false };
         ConfigureFloating(_border);
         _start = Ui.RecordButton("开始录制 · Enter", () => controller.Run(StartAsync));
@@ -76,12 +77,14 @@ internal sealed class RecordingControlWindow : Window
         Closing += (_, e) => { if (!_allowClose) { e.Cancel = true; controller.Run(CancelAsync); } };
         Opened += (_, _) =>
         {
+            var platform = controller.Platform;
+            platform.PrepareFloatingWindow(_border);
             _border.Show();
-            var handle = _border.TryGetPlatformHandle()!.Handle; var platform = controller.Platform;
+            var handle = _border.TryGetPlatformHandle()!.Handle;
             var inset = 4 * platform.DesktopUnitsPerDip(handle);
+            platform.PrepareCaptureOverlay(handle, true);
             platform.PlaceWindow(handle, new DesktopPlacement(area.Bounds.Left - inset, area.Bounds.Top - inset,
                 area.Bounds.Width + inset * 2, area.Bounds.Height + inset * 2), false);
-            platform.PrepareCaptureOverlay(handle, true);
             platform.PrepareCaptureOverlay(TryGetPlatformHandle()!.Handle, false);
             Refresh();
         };
@@ -124,7 +127,7 @@ internal sealed class RecordingControlWindow : Window
         ToolTip.SetTip(_timerGroup, _busy ? null : paused ? "已暂停" : _operation.Notice);
         _bar.InvalidateMeasure(); _bar.Measure(Size.Infinity);
         Width = _bar.DesiredSize.Width; Height = _bar.DesiredSize.Height;
-        if (TryGetPlatformHandle() is not { } handle) return;
+        if (!IsVisible || TryGetPlatformHandle() is not { } handle) return;
         // The bar first opens on the primary display, so the selection, not the bar, decides the display, work area and scale.
         var platform = _controller.Platform; var work = platform.GetWorkAreaFor(_area.Bounds);
         var scale = _border.TryGetPlatformHandle() is { } border ? platform.DesktopUnitsPerDip(border.Handle) : platform.DesktopUnitsPerDip(handle.Handle);

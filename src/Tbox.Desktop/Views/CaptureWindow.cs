@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -57,6 +57,7 @@ internal sealed class CaptureWindow : Window
         {
             Setters = { new Setter(ToolTip.ShowDelayProperty, 1000), new Setter(ToolTip.BetweenShowDelayProperty, -1) }
         });
+        Position = new PixelPoint((int)Math.Round(display.Left), (int)Math.Round(display.Top));
         Width = display.Width; Height = display.Height;
         Surface = new CaptureSurface(session, this);
         var overlay = new Canvas();

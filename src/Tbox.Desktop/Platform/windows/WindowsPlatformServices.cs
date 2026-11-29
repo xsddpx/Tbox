@@ -142,6 +142,18 @@ public sealed class WindowsPlatformServices : IPlatformServices
     }
     public void UnregisterHotkey(HotkeyAction action) => _hotkeys?.Unregister(action);
 
+    public void PrepareCaptureSelectionWindow(Window window)
+    {
+        if (window is not Views.CaptureWindow capture) return;
+        var d = capture.Display;
+        window.Position = new PixelPoint((int)Math.Round(d.Left), (int)Math.Round(d.Top));
+        if (window.TryGetPlatformHandle() is not { } handle) return;
+        var scale = DesktopUnitsPerDip(handle.Handle);
+        window.Width = d.Width / scale;
+        window.Height = d.Height / scale;
+        PlaceWindow(handle.Handle, new DesktopPlacement(d.Left, d.Top, d.Width, d.Height), overlay: true);
+    }
+
     public void PlaceWindow(nint handle, DesktopPlacement p, bool overlay)
     {
         if (!SetWindowPos(handle, -1, (int)Math.Round(p.Left), (int)Math.Round(p.Top),

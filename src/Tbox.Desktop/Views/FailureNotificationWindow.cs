@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -58,11 +58,19 @@ internal sealed class FailureNotificationWindow : Window
         } };
         ((Control)layout.Children[0]).VerticalAlignment = VerticalAlignment.Top;
         // A transparent margin leaves room for the card's shadow inside the borderless window.
-        Content = new Border
+        var card = new Border
         {
             Margin = new Thickness(12), Padding = new Thickness(14, 14, 14, 12), CornerRadius = new CornerRadius(DesignTokens.PanelRadius),
             Background = Brushes.White, BoxShadow = BoxShadows.Parse("0 0 0 1 #0F101220, 0 8 24 0 #24101220"), Child = layout
         };
+        Content = card;
+        if (Screens.Primary is { } initialScreen)
+        {
+            Width = Math.Min(384, initialScreen.WorkingArea.Width / initialScreen.Scaling - 8);
+            card.Measure(new Size(Width, double.PositiveInfinity));
+            Position = new PixelPoint(initialScreen.WorkingArea.Right - (int)((Width + 4) * initialScreen.Scaling),
+                initialScreen.WorkingArea.Bottom - (int)((card.DesiredSize.Height + 4) * initialScreen.Scaling));
+        }
         Opened += (_, _) =>
         {
             if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is { } screen)

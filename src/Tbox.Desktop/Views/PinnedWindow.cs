@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -24,6 +24,7 @@ public sealed class PinnedWindow : Window
     private Window? _toolbarWindow;
     private AnnotationToolbar? _annotationToolbar;
     private PinWindowBounds? _toolbarPlacement;
+    private DesktopPlacement? _hiddenPlacement;
     private bool _toolbarWanted;
     private bool _toolbarPlacementPending;
     private bool _closing;
@@ -143,7 +144,26 @@ public sealed class PinnedWindow : Window
         _zoomScale = state.Zoom;
         _minimumZoom = Math.Min(0.05, _zoomScale);
         ApplyZoom(handle, actual, target);
-        if (!state.Visible) Hide();
+        if (!state.Visible) HidePin();
+    }
+
+    internal void HidePin()
+    {
+        if (IsVisible && this.TryGetPlatformHandle() is { } handle)
+            _hiddenPlacement = _controller.Platform.GetWindowPlacement(handle.Handle);
+        Hide();
+    }
+
+    internal void ShowPin()
+    {
+        if (_hiddenPlacement is { } placement)
+        {
+            _controller.Platform.PrepareFloatingWindow(this);
+            Show();
+            if (this.TryGetPlatformHandle() is { } handle)
+                _controller.Platform.PlaceWindow(handle.Handle, placement, false);
+        }
+        else Show();
     }
 
     public Vector Scale => new(_surface.Bounds.Width / Region.Width, _surface.Bounds.Height / Region.Height);
@@ -176,6 +196,8 @@ public sealed class PinnedWindow : Window
             _toolbarWindow.Activated += (_, _) => _surface.InvalidateVisual();
             _toolbarWindow.Deactivated += (_, _) => _surface.InvalidateVisual();
         }
+        var prepareToolbar = !_toolbarWindow.IsVisible && IsVisible && !_closing;
+        if (prepareToolbar) _controller.Platform.PrepareFloatingWindow(_toolbarWindow);
         _toolbarWindow.Show();
         _toolbarPlacement = null;
         PlaceToolbar();
