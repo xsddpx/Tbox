@@ -78,11 +78,16 @@ public sealed class Picture : IDisposable
 
     public void Dispose() => Bitmap.Dispose();
 
-    public static Picture FromPixels(byte[] pixels, int width, int height)
+    public static Picture FromPixels(byte[] pixels, int width, int height) => FromPixels(pixels, width, height, opaque: false);
+
+    // Screen and video frames are fully opaque. Declaring that lets the bitmap use premultiplied alpha,
+    // which is what the compositor draws with; an unpremultiplied bitmap needs a per-pixel conversion.
+    public static Picture FromPixels(byte[] pixels, int width, int height, bool opaque)
     {
         if (width < 1 || height < 1 || pixels.LongLength != (long)width * height * 4)
             throw new ArgumentException("图像尺寸与像素数据不匹配。");
-        var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
+        var format = opaque ? AlphaFormat.Premul : AlphaFormat.Unpremul;
+        var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, format);
         try
         {
             using (var target = bitmap.Lock())

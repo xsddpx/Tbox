@@ -60,6 +60,27 @@ public sealed class PictureTests
     }
 
     [AvaloniaFact]
+    public void OpaquePixelsRenderIdenticallyWithAndWithoutPremultipliedAlpha()
+    {
+        var pixels = Enumerable.Range(0, 4).SelectMany(i => new byte[] { (byte)(i * 17), (byte)(i * 31), (byte)(i * 7), 255 }).ToArray();
+        using var unpremultiplied = Picture.FromPixels(pixels, 4, 1);
+        using var opaque = Picture.FromPixels(pixels, 4, 1, opaque: true);
+        // Premultiplication is an identity for fully opaque pixels, so declaring screen frames opaque
+        // must not change a single output byte.
+        Assert.Equal(unpremultiplied.GetPixels(), opaque.GetPixels());
+        Assert.Equal(new PixelSize(4, 1), opaque.Bitmap.PixelSize);
+    }
+
+    [AvaloniaFact]
+    public void TranslucentPixelsKeepTheirUnpremultipliedValuesThroughTheDefaultPath()
+    {
+        var pixels = new byte[] { 22, 31, 48, 255, 60, 70, 90, 128 };
+        using var picture = Picture.FromPixels(pixels, 2, 1);
+        Assert.Equal(pixels, picture.GetPixels());
+        Assert.Contains(picture.GetPixels().Where((_, index) => index % 4 == 3), alpha => alpha != 255);
+    }
+
+    [AvaloniaFact]
     public void PixelCloneSurvivesSourceDisposalAndDoesNotEncodeEitherImage()
     {
         var source = Picture.FromPixels([10, 20, 30, 255], 1, 1);

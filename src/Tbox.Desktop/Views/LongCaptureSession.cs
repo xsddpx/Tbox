@@ -131,7 +131,7 @@ internal sealed class LongCaptureSession
                 {
                     if (preview is { } thumbnail)
                     {
-                        var next = Picture.FromPixels(thumbnail.Pixels, thumbnail.Width, thumbnail.Height);
+                        var next = Picture.FromPixels(thumbnail.Pixels, thumbnail.Width, thumbnail.Height, opaque: true);
                         var old = _previewPicture;
                         _previewPicture = next;
                         _surface.Picture = next;
@@ -171,7 +171,7 @@ internal sealed class LongCaptureSession
                 _buffer.Width, _buffer.Height)
             : null;
         CloseWindows();
-        var picture = Picture.FromPixels(_buffer.Complete(), _buffer.Width, _buffer.Height);
+        var picture = Picture.FromPixels(_buffer.Complete(), _buffer.Width, _buffer.Height, opaque: true);
         if (action is { } requested) await _controller.CompleteCaptureAsync(picture, _region, requested, pinPlacement: pinPlacement, restoreForeground: _restoreForeground);
         else
         {

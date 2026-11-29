@@ -36,7 +36,7 @@ public sealed record CapturedDisplay(uint Id, double Left, double Top, double Wi
         }
     }
     internal Models.Picture CreatePicture() => BgraPixels is { } pixels
-        ? Models.Picture.FromPixels(pixels, PixelWidth, PixelHeight) : new Models.Picture(Png);
+        ? Models.Picture.FromPixels(pixels, PixelWidth, PixelHeight, opaque: true) : new Models.Picture(Png);
     // History keeps the encoded frame once it is on disk; the raw BGRA buffer is what makes a
     // Retina capture cost ~24 MB per display, so it is dropped after the encode succeeds.
     internal void ReleasePixels()
