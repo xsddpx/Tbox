@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Tbox.Core;
 using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
+using Tbox.Desktop.Updates;
 using Tbox.Desktop.Views;
 
 namespace Tbox.Desktop;
@@ -140,6 +141,10 @@ public sealed class DesktopController : IDisposable
             PruneCache();
             await CaptureFrames.OpenAsync(_cache.DirectoryPath);
             RecordingWorkspace.CleanupExpired();
+            // Update downloads and macOS rollback stages outlive the process, so prune them on startup.
+            UpdateCache.CleanupDownloads(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates"));
+            if (OperatingSystem.IsMacOS())
+                UpdateCache.CleanupMacStages(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..")));
             if (migrationNotice is not null) Main.SetStatus(migrationNotice);
             if (SettingsLoadWarning is { } warning) Main.SetStatus(warning);
         }

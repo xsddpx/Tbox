@@ -25,6 +25,40 @@ public sealed class CaptureFrameHistoryTests
     }
 
     [AvaloniaFact]
+    public async Task SavedHistoryReleasesDecodedPixelsAndKeepsTheEncodedFrame()
+    {
+        using var folder = new TemporaryFolder();
+        var history = new CaptureFrameHistory();
+        await history.OpenAsync(folder.Path);
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, [])
+        {
+            BgraPixels = new byte[4 * 3 * 4], PixelWidth = 4, PixelHeight = 3
+        };
+        await history.AddAsync(new CaptureFrame([display], 1, new CaptureSelectionBounds(0, 0, 4, 3), new AnnotationDocument().Snapshot()));
+
+        var entry = Assert.Single(history.CompatibleWith([new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3))]));
+        Assert.NotNull(entry.Frame);
+        // A Retina capture costs ~24 MB per display while decoded; after the record is on disk it renders from PNG.
+        Assert.Null(entry.Frame!.Displays[0].BgraPixels);
+        Assert.NotEmpty(entry.Frame.Displays[0].Png);
+        Assert.Equal((4, 3), entry.Frame.Displays[0].HistoryPixelSize);
+    }
+
+    [AvaloniaFact]
+    public async Task UnsavedFramesKeepDecodedPixelsSoTheyCanStillBeShown()
+    {
+        var history = new CaptureFrameHistory();
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, [])
+        {
+            BgraPixels = new byte[4 * 3 * 4], PixelWidth = 4, PixelHeight = 3
+        };
+        await history.AddAsync(new CaptureFrame([display], 1, new CaptureSelectionBounds(0, 0, 4, 3), new AnnotationDocument().Snapshot()));
+
+        var entry = Assert.Single(history.CompatibleWith([new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3))]));
+        Assert.NotNull(entry.Frame!.Displays[0].BgraPixels);
+    }
+
+    [AvaloniaFact]
     public void RestoredAnnotationsKeepIndependentUndoAndRedoStacks()
     {
         var original = new AnnotationDocument();

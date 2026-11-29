@@ -75,6 +75,11 @@ private var lastFinderWindow: AXUIElement?
 
 @_cdecl("tbox_folder_permission") public func folderPermission() -> Int32 { AXIsProcessTrusted() ? 1 : 0 }
 
+// Cheap local query: the Finder directory can only change while Finder owns the front window.
+@_cdecl("tbox_finder_frontmost") public func finderFrontmost() -> Int32 {
+    NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder" ? 1 : 0
+}
+
 @_cdecl("tbox_finder_directory")
 public func finderDirectory(_ refresh: Int32) -> UnsafeMutablePointer<CChar>? {
     guard AXIsProcessTrusted() else { return response(["observed": false]) }
@@ -217,7 +222,16 @@ private func hasLocalFilePanel() -> Bool {
     }
 }
 
+// Every recognisable panel is backed by AppKit's Open/Save service, so its absence is authoritative:
+// scanning the front app's accessibility tree then can never find one, and costs cross-process IPC.
+func shouldScanForFolderPanel(serviceRunning: Bool) -> Bool { serviceRunning }
+
+private func panelServiceRunning() -> Bool {
+    !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.appkit.xpc.openAndSavePanelService").isEmpty
+}
+
 private func focusedStandardPanel() -> StandardPanel? {
+    guard shouldScanForFolderPanel(serviceRunning: panelServiceRunning()) else { return nil }
     guard let front = NSWorkspace.shared.frontmostApplication,
           !["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.LocalAuthenticationRemoteService"].contains(front.bundleIdentifier ?? "") else { return nil }
     let host = front.processIdentifier
