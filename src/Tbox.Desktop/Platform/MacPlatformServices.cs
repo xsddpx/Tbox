@@ -170,7 +170,7 @@ public sealed class MacPlatformServices : IPlatformServices
             using var document = JsonDocument.Parse(text);
             if (document.RootElement.TryGetProperty("error", out var error))
                 throw new InvalidOperationException(error.GetString());
-            return JsonSerializer.Deserialize<T>(text, JsonOptions) ?? throw new InvalidOperationException("系统服务结果无效。");
+            return document.RootElement.Deserialize<T>(JsonOptions) ?? throw new InvalidOperationException("系统服务结果无效。");
         }
         finally { NativeFree(pointer); }
     }

@@ -7,6 +7,8 @@ internal sealed record CaptureFrame(IReadOnlyList<CapturedDisplay> Displays, uin
     CaptureSelectionBounds Selection, AnnotationDocumentSnapshot Annotations)
 {
     public long Bytes => Displays.Sum(display => display.HistoryBytes);
+    // Frames that have been written to disk render from their PNG, so the decoded pixels can go.
+    internal void ReleasePixels() { foreach (var display in Displays) display.ReleasePixels(); }
 }
 
 // The desktop layout a record was captured on, kept so compatibility is known without reading its images.
@@ -65,6 +67,8 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
             var (directory, bytes) = await Task.Run(() => CaptureFrameStore.Save(CaptureFrameStore.Root(root), frame, entry.CapturedUtc));
             if (clears != _clears) { await Task.Run(() => CaptureFrameStore.TryDelete(directory)); return; }
             entry.Directory = directory; entry.DiskBytes = bytes;
+            // The record is readable from disk now; keeping decoded pixels would cost ~24 MB each.
+            frame.ReleasePixels();
             // A history folder read while this record was being written may already list it.
             _entries.RemoveAll(other => other != entry && string.Equals(other.Directory, directory, StringComparison.OrdinalIgnoreCase));
         }

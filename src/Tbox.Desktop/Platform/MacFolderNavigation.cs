@@ -27,7 +27,9 @@ internal sealed class MacFolderNavigation : IFolderNavigation
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
-                if (!HasPermission || !await _gate.WaitAsync(0, cancellationToken)) continue;
+                // Only Finder's front window can move. Polling while another app is frontmost costs a
+                // cross-process AX round trip three times a second for no new information.
+                if (!HasPermission || NativeFinderFrontmost() == 0 || !await _gate.WaitAsync(0, cancellationToken)) continue;
                 try { await Task.Run(() => Refresh(false), cancellationToken); }
                 catch (Exception error) when (error is not OperationCanceledException) { AppLog.Write("Finder observation: " + error.GetType().Name); }
                 finally { _gate.Release(); }
@@ -128,6 +130,7 @@ internal sealed class MacFolderNavigation : IFolderNavigation
     private sealed record OpenFolders(string[] Paths);
     private sealed record NativeJumpResult(bool Success, string? Message, string? Diagnostic);
     [DllImport("TboxNative", EntryPoint = "tbox_folder_permission")] private static extern int NativePermission();
+    [DllImport("TboxNative", EntryPoint = "tbox_finder_frontmost")] private static extern int NativeFinderFrontmost();
     [DllImport("TboxNative", EntryPoint = "tbox_enable_elements")] private static extern int NativeRequestPermission();
     [DllImport("TboxNative", EntryPoint = "tbox_finder_directory")] private static extern nint NativeDirectory(int refresh);
     [DllImport("TboxNative", EntryPoint = "tbox_folder_jump")] private static extern nint NativeJump([MarshalAs(UnmanagedType.LPUTF8Str)] string directory, int hotkeyCode);

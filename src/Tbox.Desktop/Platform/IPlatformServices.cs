@@ -8,7 +8,7 @@ public sealed record CapturedPixels(byte[] Pixels, int Width, int Height);
 public sealed record CapturedDisplay(uint Id, double Left, double Top, double Width, double Height, byte[] Png)
 {
     private byte[] _png = Png;
-    internal byte[]? BgraPixels { get; init; }
+    internal byte[]? BgraPixels { get; set; }
     internal int PixelWidth { get; init; }
     internal int PixelHeight { get; init; }
     // Compatibility for diagnostics/export. The interactive capture path never needs PNG encoding.
@@ -37,6 +37,14 @@ public sealed record CapturedDisplay(uint Id, double Left, double Top, double Wi
     }
     internal Models.Picture CreatePicture() => BgraPixels is { } pixels
         ? Models.Picture.FromPixels(pixels, PixelWidth, PixelHeight) : new Models.Picture(Png);
+    // History keeps the encoded frame once it is on disk; the raw BGRA buffer is what makes a
+    // Retina capture cost ~24 MB per display, so it is dropped after the encode succeeds.
+    internal void ReleasePixels()
+    {
+        if (BgraPixels is null) return;
+        _ = Png;
+        BgraPixels = null;
+    }
 }
 public sealed record DesktopPlacement(double Left, double Top, double Width, double Height);
 public sealed record DesktopPoint(double X, double Y);

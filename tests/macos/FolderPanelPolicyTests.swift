@@ -6,6 +6,7 @@ import Foundation
 @main struct FolderPanelPolicyTests {
     static func main() {
         verifyOverlayAndFloatingWindowPreparation()
+        verifyFolderPanelScanGate()
         verifyAXWorkRunsOnOwnerThread()
         let host: pid_t = 41
         let service: pid_t = 42
@@ -97,6 +98,13 @@ import Foundation
                              overlay: false, primaryScreenHeight: 982, orderFront: false)
         precondition(border.alphaValue == 1 && !border.hasShadow && !border.isOpaque && border.ignoresMouseEvents,
             "Transparent capture border overlay must stay shadowless and click-through when revealed")
+    }
+
+    private static func verifyFolderPanelScanGate() {
+        precondition(!shouldScanForFolderPanel(serviceRunning: false),
+            "Without AppKit's Open/Save service no folder panel can exist, so the front app's AX tree must not be scanned")
+        precondition(shouldScanForFolderPanel(serviceRunning: true),
+            "A running AppKit Open/Save service keeps folder panel detection enabled")
     }
 
     private static func verifyAXWorkRunsOnOwnerThread() {
