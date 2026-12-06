@@ -174,7 +174,11 @@ internal sealed class LongCaptureSession
                 _buffer.Width, _buffer.Height)
             : null;
         CloseWindows();
-        var picture = Picture.FromPixels(_buffer.Complete(), _buffer.Width, _buffer.Height, opaque: true);
+        var pixels = _buffer.Complete();
+        var width = _buffer.Width;
+        var height = _buffer.Height;
+        _buffer = null;
+        var picture = Picture.FromPixels(pixels, width, height, opaque: true);
         if (action is { } requested) await _controller.CompleteCaptureAsync(picture, _region, requested, pinPlacement: pinPlacement, restoreForeground: _restoreForeground);
         else
         {
@@ -195,11 +199,7 @@ internal sealed class LongCaptureSession
         _border.Close(); _toolbar.Close(); _preview.Close();
         _surface.Picture = null; _previewPicture?.Dispose(); _previewPicture = null;
         _closed();
-        _ = _loop.ContinueWith(_ =>
-        {
-            _buffer = null;
-            _stop.Dispose();
-        }, TaskScheduler.Default);
+        _ = _loop.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default);
     }
 
     // Outputs stay disabled until the first frame arrives; null opens the full-screen preview.
