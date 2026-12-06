@@ -44,7 +44,8 @@ internal sealed class VideoConverterView : UserControl
             header.Children.Add(Ui.Column(_restart, 1));
         }
         var options = Ui.Text("导出设置", 16); options.FontWeight = FontWeight.SemiBold;
-        var save = Ui.Primary("保存视频…", () => { }); save.IsEnabled = false;
+        var isStandalone = restartRecording is null;
+        var save = Ui.Primary(isStandalone ? "保存宫格图…" : "保存视频…", () => { }); save.IsEnabled = false;
         save.HorizontalAlignment = HorizontalAlignment.Stretch; save.HorizontalContentAlignment = HorizontalAlignment.Center;
         save.Resources["ButtonBackgroundDisabled"] = Brush.Parse("#DBE3EC");
         save.Resources["ButtonForegroundDisabled"] = Brush.Parse("#57667A");
@@ -57,7 +58,7 @@ internal sealed class VideoConverterView : UserControl
             { Ui.IconChip(IconKind.Film, ToolTone.Grey, 50, 25), emptyTitle, new TextBlock { Text = "支持 MP4、MOV、WebM、GIF、WebP 等", TextWrapping = TextWrapping.Wrap,
                 TextAlignment = TextAlignment.Center, Foreground = Brush.Parse("#5F6270"), FontSize = 12 }, _choose } };
         foreach (var child in dropContent.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
-        var formats = Ui.Segmented(["MP4", "GIF", "WebP", "宫格图"], 0, _ => { }, out _, out var enableFormats, equalWidth: true);
+        var formats = Ui.Segmented(isStandalone ? ["宫格图", "MP4", "GIF", "WebP"] : ["MP4", "GIF", "WebP", "宫格图"], 0, _ => { }, out _, out var enableFormats, equalWidth: true);
         enableFormats(false);
         var rate = new ComboBox { ItemsSource = new[] { "30 FPS" }, SelectedIndex = 0, IsEnabled = false, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         var size = new ComboBox { ItemsSource = new[] { "100%" }, SelectedIndex = 0, IsEnabled = false, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
