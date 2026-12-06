@@ -37,9 +37,13 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly TextBlock _range = new() { FontSize = DesignTokens.Caption, Foreground = Brush.Parse("#5F6270"), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = Ui.Description("");
     private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, Width = 140, CornerRadius = new CornerRadius(3), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
-    // Format choice is a segmented control (导出格式); MP4 first because it is the default.
-    internal static readonly RecordingExportFormat[] Formats = [RecordingExportFormat.Mp4, RecordingExportFormat.Gif, RecordingExportFormat.WebP, RecordingExportFormat.ContactSheet];
-    private static readonly string[] FormatNames = ["MP4", "GIF", "WebP", "宫格图"];
+    // Standalone video conversion defaults to ContactSheet first; recording review keeps MP4 first.
+    internal static readonly RecordingExportFormat[] RecordingFormats = [RecordingExportFormat.Mp4, RecordingExportFormat.Gif, RecordingExportFormat.WebP, RecordingExportFormat.ContactSheet];
+    internal static readonly RecordingExportFormat[] ConverterFormats = [RecordingExportFormat.ContactSheet, RecordingExportFormat.Mp4, RecordingExportFormat.Gif, RecordingExportFormat.WebP];
+    private static readonly string[] RecordingFormatNames = ["MP4", "GIF", "WebP", "宫格图"];
+    private static readonly string[] ConverterFormatNames = ["宫格图", "MP4", "GIF", "WebP"];
+    private readonly RecordingExportFormat[] _formats;
+    private readonly string[] _formatNames;
     private readonly Func<int> _formatIndex;
     private readonly Action<bool> _enableFormat;
     private readonly Control _frameRateGroup, _customGroup;
@@ -91,11 +95,13 @@ internal sealed class VideoConversionEditor : UserControl
     internal ComboBox Size { get; } = new() { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     internal TextBox CustomWidth { get; } = new() { Width = 64, MinWidth = 0, Height = 30, MinHeight = 30, FontSize = 13, MaxLength = 5,
         VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0) };
-    internal RecordingExportFormat Format => Formats[_formatIndex()];
+    internal RecordingExportFormat Format => _formats[_formatIndex()];
 
     public VideoConversionEditor(DesktopController controller, RecordingWorkspace workspace, VideoConversionSource source, Action remove, Func<Task> savedRecording)
     {
         _controller = controller; _workspace = workspace; _mediaSource = source; _savedRecording = savedRecording;
+        _formats = source.IsRecording ? RecordingFormats : ConverterFormats;
+        _formatNames = source.IsRecording ? RecordingFormatNames : ConverterFormatNames;
         AutomationProperties.SetName(_scrubImage, "录屏定位画面");
         // Only the video canvas stays dark; the frame is the light result-window frame.
         _play = Ui.IconButton(IconKind.Play, "播放 / 暂停 · Space", () => controller.Run(TogglePlaybackAsync));
@@ -124,9 +130,9 @@ internal sealed class VideoConversionEditor : UserControl
             control.Margin = new Thickness(0, 0, 8, 0);
             control.VerticalAlignment = VerticalAlignment.Center;
         }
-        var format = Ui.Segmented(FormatNames, 0, _ => { ApplyFormatDefaults(); UpdateRange(); }, out _formatIndex, out _enableFormat, equalWidth: true);
+        var format = Ui.Segmented(_formatNames, 0, _ => { ApplyFormatDefaults(); UpdateRange(); }, out _formatIndex, out _enableFormat, equalWidth: true);
         var chips = format.GetLogicalDescendants().OfType<Button>().ToArray();
-        for (var i = 0; i < chips.Length; i++) ToolTip.SetTip(chips[i], RecordingExportProfiles.Get(Formats[i]).Description);
+        for (var i = 0; i < chips.Length; i++) ToolTip.SetTip(chips[i], RecordingExportProfiles.Get(_formats[i]).Description);
         AutomationProperties.SetName(FrameRate, "导出帧率"); AutomationProperties.SetName(Size, "导出尺寸"); AutomationProperties.SetName(CustomWidth, "自定义宽度");
         AutomationProperties.SetName(_count, "取帧数量");
         _countGroup = Setting("取帧数量", _count);
@@ -248,8 +254,8 @@ internal sealed class VideoConversionEditor : UserControl
         var grid = format == RecordingExportFormat.ContactSheet;
         _frameRateGroup.IsVisible = !grid; _countGroup.IsVisible = grid; _gridPreview.IsVisible = grid;
         _syncSizeLabel(grid);
-        _outputType.Text = grid ? "JPG" : FormatNames[_formatIndex()];
-        _save.Content = "保存" + (format == RecordingExportFormat.Mp4 ? "视频" : FormatNames[_formatIndex()]) + "…";
+        _outputType.Text = grid ? "JPG" : _formatNames[_formatIndex()];
+        _save.Content = "保存" + (format == RecordingExportFormat.Mp4 ? "视频" : _formatNames[_formatIndex()]) + "…";
         AutomationProperties.SetName(_save, _save.Content!.ToString());
         FrameRate.SelectedIndex = Math.Max(0, RecordingExportProfiles.FrameRates.ToList().IndexOf(profile.DefaultFramesPerSecond));
         if (format == RecordingExportFormat.ContactSheet)
@@ -576,7 +582,7 @@ internal sealed class VideoConversionEditor : UserControl
             _cancelExport.IsVisible = true; _progress.IsVisible = true; _progress.Value = 0;
             var detail = options.Format == RecordingExportFormat.ContactSheet ? $"{ContactSheetPolicy.SheetSize(options.Size, options.FrameCount).Width} × {ContactSheetPolicy.SheetSize(options.Size, options.FrameCount).Height}"
                 : $"{options.Size.Width} × {options.Size.Height} · {options.FramesPerSecond} FPS";
-            _status.Text = $"正在保存 {FormatNames[_formatIndex()]} · {detail}";
+            _status.Text = $"正在保存 {_formatNames[_formatIndex()]} · {detail}";
             var exported = await RecordingExporter.ExportAsync(_mediaSource.Path, _workspace.ExportPath(options.Format), options, Source, _track.Duration,
                 new Progress<double>(value => _progress.Value = value), _exportCancellation.Token, _mediaSource);
             await RecordingExporter.SaveAtomicallyAsync(exported, path, _exportCancellation.Token);

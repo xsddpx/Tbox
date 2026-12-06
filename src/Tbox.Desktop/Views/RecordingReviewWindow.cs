@@ -14,7 +14,7 @@ internal sealed class RecordingReviewWindow : Window
     private Task<bool>? _closeRequest;
     private bool _allowClose, _restarting;
 
-    internal static IReadOnlyList<RecordingExportFormat> Formats => VideoConversionEditor.Formats;
+    internal static IReadOnlyList<RecordingExportFormat> Formats => VideoConversionEditor.RecordingFormats;
     private VideoConversionEditor Editor => _converter.Editor!;
     internal RecordingTrimBar Track => Editor.Track;
     internal ComboBox FrameRate => Editor.FrameRate;

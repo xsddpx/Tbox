@@ -83,7 +83,12 @@ public sealed class SettingsTests
                     Assert.Equal(1, actions.Count(name => name == "选择文件…"));
                     Assert.DoesNotContain("导入", actions);
                     Assert.DoesNotContain("重新录屏", actions);
-                    AssertConverterFits(window, "保存视频…");
+                    AssertConverterFits(window, "保存宫格图…");
+                    var order = window.CurrentPageView.GetVisualDescendants().OfType<Button>()
+                        .Select(AutomationProperties.GetName)
+                        .OfType<string>()
+                        .Where(name => name is "宫格图" or "MP4" or "GIF" or "WebP").ToArray();
+                    Assert.Equal(["宫格图", "MP4", "GIF", "WebP"], order);
                 }
                 // Model-service fields are intentional inputs, not the removed application-search box.
                 if (page is not (MainPage.Settings or MainPage.Translation))
@@ -134,8 +139,9 @@ public sealed class SettingsTests
                 var buttons = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Where(button => button.IsEffectivelyVisible).ToArray();
                 Assert.DoesNotContain(buttons, button => AutomationProperties.GetName(button) is "导入" or "选择文件…");
                 Assert.Contains(buttons, button => AutomationProperties.GetName(button) == "移除素材");
-                AssertConverterFits(window, "保存视频…");
+                AssertConverterFits(window, "保存宫格图…");
                 var editor = window.Converter.Editor!;
+                Assert.Equal(RecordingExportFormat.ContactSheet, editor.Format);
                 var track = editor.Track;
                 var trackEnd = track.TranslatePoint(new Point(track.Bounds.Width, track.Bounds.Height), window)!.Value;
                 Assert.InRange(trackEnd.Y, 0, window.ClientSize.Height - 18);
