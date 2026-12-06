@@ -20,6 +20,7 @@ public sealed class Picture : IDisposable
         }
     }
     internal bool HasEncodedPng => _png is not null;
+    internal bool IsKnownOpaque { get; private set; }
     public Bitmap Bitmap { get; }
     public string? CachePath { get; set; }
     private byte[]? _pixels;
@@ -30,9 +31,13 @@ public sealed class Picture : IDisposable
         Bitmap = new Bitmap(new MemoryStream(png, writable: false));
     }
 
-    private Picture(Bitmap bitmap) => Bitmap = bitmap;
+    private Picture(Bitmap bitmap, bool isKnownOpaque = false)
+    {
+        Bitmap = bitmap;
+        IsKnownOpaque = isKnownOpaque;
+    }
 
-    internal Picture Clone() => new Picture(CopyBitmap(Bitmap)) { CachePath = CachePath };
+    internal Picture Clone() => new Picture(CopyBitmap(Bitmap), IsKnownOpaque) { CachePath = CachePath };
 
     internal static Picture FromBitmap(Bitmap source) => new(CopyBitmap(source));
 
@@ -56,14 +61,14 @@ public sealed class Picture : IDisposable
         if (Bitmap.Format is { } format && (format == PixelFormat.Bgra8888 || format == PixelFormat.Rgba8888) &&
             Bitmap.AlphaFormat is { } alpha)
         {
-            try { return CopyRegion(Bitmap, region, format, alpha); }
+            try { return CopyRegion(Bitmap, region, format, alpha, IsKnownOpaque); }
             catch (NotSupportedException) { /* A transcoded bitmap may only support full-frame conversion. */ }
         }
         using var converted = CopyBitmap(Bitmap);
-        return CopyRegion(converted, region, PixelFormat.Bgra8888, AlphaFormat.Premul);
+        return CopyRegion(converted, region, PixelFormat.Bgra8888, AlphaFormat.Premul, IsKnownOpaque);
     }
 
-    private static Picture CopyRegion(Bitmap bitmap, PixelRegion region, PixelFormat format, AlphaFormat alpha)
+    private static Picture CopyRegion(Bitmap bitmap, PixelRegion region, PixelFormat format, AlphaFormat alpha, bool isKnownOpaque)
     {
         var target = new WriteableBitmap(new PixelSize(region.Width, region.Height), new Vector(96, 96), format, alpha);
         try
@@ -71,7 +76,7 @@ public sealed class Picture : IDisposable
             using (var frame = target.Lock())
                 bitmap.CopyPixels(new PixelRect(region.Left, region.Top, region.Width, region.Height),
                     frame.Address, checked(frame.RowBytes * region.Height), frame.RowBytes);
-            return new Picture(target);
+            return new Picture(target, isKnownOpaque);
         }
         catch { target.Dispose(); throw; }
     }
@@ -91,8 +96,27 @@ public sealed class Picture : IDisposable
         try
         {
             using (var target = bitmap.Lock())
-                for (var y = 0; y < height; y++) Marshal.Copy(pixels, y * width * 4, target.Address + y * target.RowBytes, width * 4);
-            return new Picture(bitmap);
+            {
+                var rowBytes = checked(width * 4);
+                unsafe
+                {
+                    fixed (byte* srcBase = pixels)
+                    {
+                        var dstBase = (byte*)target.Address;
+                        if (target.RowBytes == rowBytes)
+                        {
+                            var totalBytes = (long)rowBytes * height;
+                            Buffer.MemoryCopy(srcBase, dstBase, totalBytes, totalBytes);
+                        }
+                        else
+                        {
+                            for (var y = 0; y < height; y++)
+                                Buffer.MemoryCopy(srcBase + (long)y * rowBytes, dstBase + (long)y * target.RowBytes, target.RowBytes, rowBytes);
+                        }
+                    }
+                }
+            }
+            return new Picture(bitmap, opaque);
         }
         catch { bitmap.Dispose(); throw; }
     }
@@ -104,10 +128,27 @@ public sealed class Picture : IDisposable
         using var decoded = new WriteableBitmap(Bitmap.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
         using var frame = decoded.Lock();
         Bitmap.CopyPixels(frame, AlphaFormat.Unpremul);
-        var stride = checked(Bitmap.PixelSize.Width * 4);
-        var pixels = new byte[checked(stride * Bitmap.PixelSize.Height)];
-        for (var y = 0; y < Bitmap.PixelSize.Height; y++)
-            Marshal.Copy(frame.Address + y * frame.RowBytes, pixels, y * stride, stride);
+        var width = Bitmap.PixelSize.Width;
+        var height = Bitmap.PixelSize.Height;
+        var stride = checked(width * 4);
+        var pixels = GC.AllocateUninitializedArray<byte>(checked(stride * height));
+        unsafe
+        {
+            fixed (byte* dstBase = pixels)
+            {
+                var srcBase = (byte*)frame.Address;
+                if (frame.RowBytes == stride)
+                {
+                    var totalBytes = (long)stride * height;
+                    Buffer.MemoryCopy(srcBase, dstBase, totalBytes, totalBytes);
+                }
+                else
+                {
+                    for (var y = 0; y < height; y++)
+                        Buffer.MemoryCopy(srcBase + (long)y * frame.RowBytes, dstBase + (long)y * stride, stride, stride);
+                }
+            }
+        }
         return pixels;
     }
 }

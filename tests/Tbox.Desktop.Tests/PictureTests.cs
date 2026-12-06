@@ -143,4 +143,18 @@ public sealed class PictureTests
         Assert.True(twoLines.Bitmap.PixelSize.Height > oneLine.Bitmap.PixelSize.Height);
         Assert.Equal(new byte[] { 137, 80, 78, 71 }, twoLines.Png[..4]);
     }
+
+    [AvaloniaFact]
+    public void OpaqueFlagPersistsAcrossCropAndClone()
+    {
+        var pixels = Enumerable.Repeat((byte)255, 4 * 4 * 4).ToArray();
+        using var opaque = Picture.FromPixels(pixels, 4, 4, opaque: true);
+        using var nonOpaque = Picture.FromPixels(pixels, 4, 4, opaque: false);
+        using var cropped = opaque.Crop(new PixelRegion(0, 0, 2, 2));
+        using var cloned = opaque.Clone();
+        Assert.True(opaque.IsKnownOpaque);
+        Assert.True(cropped.IsKnownOpaque);
+        Assert.True(cloned.IsKnownOpaque);
+        Assert.False(nonOpaque.IsKnownOpaque);
+    }
 }

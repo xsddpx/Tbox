@@ -73,6 +73,7 @@ public sealed class MacPlatformServices : IPlatformServices
         if (picture.HasEncodedPng) return null;
         // Keep this full-size buffer only until the native request completes.
         var pixels = picture.CopyPixels();
+        if (picture.IsKnownOpaque) return pixels;
         for (var alpha = 3; alpha < pixels.Length; alpha += 4)
             if (pixels[alpha] != 255) return null;
         return pixels;

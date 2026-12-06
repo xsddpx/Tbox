@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Media.Immutable;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Platform;
 using Tbox.Core;
@@ -28,9 +29,18 @@ public static class AnnotationRenderer
 
     public static void Draw(DrawingContext context, Picture original, IEnumerable<AnnotationCommand> commands)
     {
+        Dictionary<uint, ImmutableSolidColorBrush>? brushes = null;
+        ImmutableSolidColorBrush GetBrush(uint argb)
+        {
+            brushes ??= [];
+            if (!brushes.TryGetValue(argb, out var cached))
+                brushes[argb] = cached = new ImmutableSolidColorBrush(Color.FromUInt32(argb));
+            return cached;
+        }
+
         foreach (var command in commands)
         {
-            var brush = new SolidColorBrush(Color.FromUInt32(command.Style.ColorArgb));
+            var brush = GetBrush(command.Style.ColorArgb);
             var pen = new Pen(brush, command.Style.StrokeWidthPixels) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
             var b = command.Bounds;
             var rect = new Rect(b.Left, b.Top, b.Width, b.Height);
@@ -83,19 +93,45 @@ public static class AnnotationRenderer
 
     private static void DrawMosaic(DrawingContext context, Picture original, MosaicAnnotationCommand mosaic)
     {
+        if (mosaic.Points.Count == 0) return;
         var bytes = original.GetPixels();
         var width = original.Bitmap.PixelSize.Width;
         var height = original.Bitmap.PixelSize.Height;
         var step = Math.Max(1, (int)Math.Round(mosaic.BlockSizePixels));
         var radius = mosaic.Style.StrokeWidthPixels / 2;
-        var bounds = mosaic.Bounds.Inflate(radius + step);
-        var startX = Math.Max(0, (int)Math.Floor(bounds.Left / step) * step);
-        var startY = Math.Max(0, (int)Math.Floor(bounds.Top / step) * step);
-        for (var y = startY; y < Math.Min(height, bounds.Bottom); y += step)
-        for (var x = startX; x < Math.Min(width, bounds.Right); x += step)
+        var margin = radius + step;
+        var tolerance = radius + step / 2d;
+        var visited = new HashSet<(int Y, int X)>();
+        var brushes = new Dictionary<uint, ImmutableSolidColorBrush>();
+
+        for (var i = 0; i < mosaic.Points.Count; i++)
         {
-            if (!AnnotationGeometry.HitTestPath(mosaic.Points, new AnnotationPoint(x + step / 2d, y + step / 2d), radius + step / 2d)) continue;
-            var brush = new SolidColorBrush(SampleMosaicColor(bytes, width, height, x, y, step));
+            var from = mosaic.Points[Math.Max(0, i - 1)];
+            var to = mosaic.Points[i];
+            var startX = (int)Math.Clamp(Math.Min(from.X, to.X) - margin, 0, width) / step * step;
+            var startY = (int)Math.Clamp(Math.Min(from.Y, to.Y) - margin, 0, height) / step * step;
+            var endX = Math.Min(width, Math.Max(from.X, to.X) + margin);
+            var endY = Math.Min(height, Math.Max(from.Y, to.Y) + margin);
+            for (var y = startY; y < endY; y += step)
+            for (var x = startX; x < endX; x += step)
+            {
+                if (visited.Contains((y, x))) continue;
+                var center = new AnnotationPoint(x + step / 2d, y + step / 2d);
+                if (AnnotationGeometry.DistanceToSegment(center, from, to) > tolerance) continue;
+                visited.Add((y, x));
+            }
+        }
+
+        if (visited.Count == 0) return;
+        // Match MosaicStrokePreview's top-to-bottom, left-to-right order, including antialiased edges at fractional zoom.
+        var cells = visited.ToArray();
+        Array.Sort(cells);
+        foreach (var (y, x) in cells)
+        {
+            var color = SampleMosaicColor(bytes, width, height, x, y, step);
+            var key = color.ToUInt32();
+            if (!brushes.TryGetValue(key, out var brush))
+                brushes[key] = brush = new ImmutableSolidColorBrush(color);
             context.FillRectangle(brush, new Rect(x, y, Math.Min(step, width - x), Math.Min(step, height - y)));
         }
     }
