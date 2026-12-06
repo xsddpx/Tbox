@@ -156,9 +156,12 @@ internal sealed class LongCaptureSession
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (!_finished) _size.Text = "采集已停止";
-            _controller.Main.SetStatus(error.Message);
-            ToolTip.SetTip(_size, error.Message);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_finished) _size.Text = "采集已停止";
+                _controller.Main.SetStatus(error.Message);
+                ToolTip.SetTip(_size, error.Message);
+            });
         }
     }
 
@@ -192,7 +195,11 @@ internal sealed class LongCaptureSession
         _border.Close(); _toolbar.Close(); _preview.Close();
         _surface.Picture = null; _previewPicture?.Dispose(); _previewPicture = null;
         _closed();
-        _ = _loop.ContinueWith(_ => _stop.Dispose(), TaskScheduler.Default);
+        _ = _loop.ContinueWith(_ =>
+        {
+            _buffer = null;
+            _stop.Dispose();
+        }, TaskScheduler.Default);
     }
 
     // Outputs stay disabled until the first frame arrives; null opens the full-screen preview.

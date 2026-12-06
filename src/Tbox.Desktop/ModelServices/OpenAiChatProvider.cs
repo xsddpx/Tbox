@@ -12,9 +12,17 @@ namespace Tbox.Desktop.ModelServices;
 internal sealed class OpenAiChatProvider : IDisposable
 {
     private readonly HttpClient _http;
-    public OpenAiChatProvider(HttpMessageHandler? handler = null)
+    private readonly TimeSpan _streamIdleTimeout;
+
+    public OpenAiChatProvider(HttpMessageHandler? handler = null, TimeSpan? streamIdleTimeout = null)
     {
-        _http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
+        _streamIdleTimeout = streamIdleTimeout ?? TimeSpan.FromSeconds(45);
+        _http = new HttpClient(handler ?? new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectTimeout = TimeSpan.FromSeconds(15)
+        }) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     private static bool IsDeepSeek(ModelConnection connection) =>
@@ -103,7 +111,7 @@ internal sealed class OpenAiChatProvider : IDisposable
         if (response.Content.Headers.ContentType?.MediaType != "text/event-stream") throw Invalid();
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        var lines = new BoundedLineReader(reader);
+        var lines = new BoundedLineReader(reader, _streamIdleTimeout);
         var data = new StringBuilder();
         string? finish = null;
         ModelUsage? usage = null;
@@ -181,7 +189,7 @@ internal sealed class OpenAiChatProvider : IDisposable
         return new(Token("prompt_tokens"), Token("completion_tokens"));
     }
 
-    private sealed class BoundedLineReader(StreamReader reader)
+    private sealed class BoundedLineReader(StreamReader reader, TimeSpan idleTimeout)
     {
         private readonly char[] _buffer = new char[4096];
         private int _offset, _count;
@@ -194,7 +202,9 @@ internal sealed class OpenAiChatProvider : IDisposable
                 ct.ThrowIfCancellationRequested();
                 if (_offset == _count)
                 {
-                    _count = await reader.ReadAsync(_buffer.AsMemory(), ct); _offset = 0;
+                    using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    idle.CancelAfter(idleTimeout);
+                    _count = await reader.ReadAsync(_buffer.AsMemory(), idle.Token); _offset = 0;
                     if (_count == 0) return line.Length == 0 ? null : line.ToString();
                 }
                 var next = _buffer[_offset++];

@@ -348,6 +348,26 @@ public sealed class ModelServiceTests
     internal static async Task<List<TextGenerationEvent>> Collect(IAsyncEnumerable<TextGenerationEvent> stream)
     { var events = new List<TextGenerationEvent>(); await foreach (var item in stream) events.Add(item); return events; }
 
+    [Fact]
+    public async Task StreamIdleTimeoutCancelsStalledSseResponse()
+    {
+        var gate = new TaskCompletionSource();
+        using var provider = new OpenAiChatProvider(
+            new Handler((_, _) =>
+            {
+                var content = new StreamContent(new GatedStream(gate.Task));
+                content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/event-stream");
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+            }),
+            streamIdleTimeout: TimeSpan.FromMilliseconds(50));
+        var connection = new ModelConnection(Guid.NewGuid(), "测试连接", "https://api.example.com/v1", ["text-one"]);
+        var request = new TextGenerationRequest([new("user", "hi")]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            await foreach (var _ in provider.GenerateAsync(connection, "text-one", "test-only-secret", request, CancellationToken.None)) { }
+        });
+    }
+
     // Legacy credential store holding keys saved before plaintext storage.
     internal sealed class Credentials : IModelCredentialStore
     {

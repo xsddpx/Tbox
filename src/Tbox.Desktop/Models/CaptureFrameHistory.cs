@@ -46,6 +46,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
     internal const int MemoryCount = 10;
     internal const long MemoryBytes = 256L * 1024 * 1024;
     private readonly Func<DateTime> _utcNow = utcNow ?? (() => DateTime.UtcNow);
+    private readonly SemaphoreSlim _diskLock = new(1, 1);
     private List<CaptureFrameEntry> _entries = [];
     private string? _root;
     // Bumped by ClearAsync so a save that finishes afterwards removes its files instead of reviving the record.
@@ -62,24 +63,30 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         TrimMemory();
         if (root is null) return;
         var clears = _clears;
+        await _diskLock.WaitAsync();
         try
         {
-            var (directory, bytes) = await Task.Run(() => CaptureFrameStore.Save(CaptureFrameStore.Root(root), frame, entry.CapturedUtc));
-            if (clears != _clears) { await Task.Run(() => CaptureFrameStore.TryDelete(directory)); return; }
-            entry.Directory = directory; entry.DiskBytes = bytes;
-            // The record is readable from disk now; keeping decoded pixels would cost ~24 MB each.
-            frame.ReleasePixels();
-            // A history folder read while this record was being written may already list it.
-            _entries.RemoveAll(other => other != entry && string.Equals(other.Directory, directory, StringComparison.OrdinalIgnoreCase));
+            if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            try
+            {
+                var (directory, bytes) = await Task.Run(() => CaptureFrameStore.Save(CaptureFrameStore.Root(root), frame, entry.CapturedUtc));
+                if (clears != _clears) { await Task.Run(() => CaptureFrameStore.TryDelete(directory)); return; }
+                entry.Directory = directory; entry.DiskBytes = bytes;
+                // The record is readable from disk now; keeping decoded pixels would cost ~24 MB each.
+                frame.ReleasePixels();
+                // A history folder read while this record was being written may already list it.
+                _entries.RemoveAll(other => other != entry && string.Equals(other.Directory, directory, StringComparison.OrdinalIgnoreCase));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // History is best effort: the screenshot itself has already been saved, copied or pinned.
+                AppLog.Write("Saving capture history failed: " + error.Message);
+            }
+            finally { entry.Saving = false; }
+            TrimMemory();
+            await PruneCoreAsync();
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            // History is best effort: the screenshot itself has already been saved, copied or pinned.
-            AppLog.Write("Saving capture history failed: " + error.Message);
-        }
-        finally { entry.Saving = false; }
-        TrimMemory();
-        await PruneAsync();
+        finally { _diskLock.Release(); }
     }
 
     // Switches to the history saved in a screenshot folder. Records in the previous folder stay where they are;
@@ -90,25 +97,38 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         if (string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
         if (_root is not null) _entries = [];
         _root = root;
-        List<CaptureFrameEntry> saved;
-        try { saved = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root))); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        await _diskLock.WaitAsync();
+        try
         {
-            AppLog.Write("Reading capture history failed: " + error.Message);
-            return;
+            if (!string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            List<CaptureFrameEntry> saved;
+            try { saved = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root))); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("Reading capture history failed: " + error.Message);
+                return;
+            }
+            if (!string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            // Captures completed while the folder was read are already in the list.
+            var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _entries = _entries.Concat(saved.Where(entry => !known.Contains(entry.Directory!)))
+                .OrderByDescending(entry => entry.CapturedUtc).ToList();
+            await PruneCoreAsync();
         }
-        if (!string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
-        // Captures completed while the folder was read are already in the list.
-        var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        _entries = _entries.Concat(saved.Where(entry => !known.Contains(entry.Directory!)))
-            .OrderByDescending(entry => entry.CapturedUtc).ToList();
-        await PruneAsync();
+        finally { _diskLock.Release(); }
     }
 
     public async Task ClearAsync()
     {
         _clears++; _entries = [];
-        if (_root is { } root) await Task.Run(() => CaptureFrameStore.DeleteAll(CaptureFrameStore.Root(root)));
+        var root = _root;
+        if (root is null) return;
+        await _diskLock.WaitAsync();
+        try
+        {
+            await Task.Run(() => CaptureFrameStore.DeleteAll(CaptureFrameStore.Root(root)));
+        }
+        finally { _diskLock.Release(); }
     }
 
     public IReadOnlyList<CaptureFrameEntry> CompatibleWith(IEnumerable<CapturedDisplay> displays)
@@ -143,7 +163,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         }
     }
 
-    private async Task PruneAsync()
+    private async Task PruneCoreAsync()
     {
         var keep = CaptureHistoryRetention.CountToKeep(
             _entries.Select(entry => (entry.CapturedUtc, entry.DiskBytes)).ToArray(), _utcNow());
