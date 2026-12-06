@@ -114,9 +114,7 @@ public sealed class ScrollCaptureStitcher
                 ViewportTop);
         }
 
-        var downward = FindBestShift(_lastFrame, bgraPixels, ScrollCaptureDirection.Down);
-        var upward = FindBestShift(_lastFrame, bgraPixels, ScrollCaptureDirection.Up);
-        var match = ChooseMatch(downward, upward);
+        var match = FindMatch(_lastFrame, bgraPixels);
         if (difference.MeanError <= SimilarFrameErrorThreshold &&
             difference.ChangedRatio <= 0.02 &&
             match.Error >= difference.MeanError * 0.6)
@@ -333,6 +331,26 @@ public sealed class ScrollCaptureStitcher
     private static int Luma(ReadOnlySpan<byte> pixels, int index) =>
         (pixels[index] * 29 + pixels[index + 1] * 150 + pixels[index + 2] * 77) >> 8;
 
+    private ScrollMatch FindMatch(ReadOnlySpan<byte> previous, ReadOnlySpan<byte> current)
+    {
+        const double fastPathErrorThreshold = 2.0;
+        if (_lastDirection != ScrollCaptureDirection.None)
+        {
+            var primary = FindBestShift(previous, current, _lastDirection);
+            if (primary.Shift > 0 && primary.Error <= fastPathErrorThreshold) return primary;
+            var secondaryDirection = _lastDirection == ScrollCaptureDirection.Down
+                ? ScrollCaptureDirection.Up
+                : ScrollCaptureDirection.Down;
+            var secondary = FindBestShift(previous, current, secondaryDirection);
+            return _lastDirection == ScrollCaptureDirection.Down
+                ? ChooseMatch(primary, secondary)
+                : ChooseMatch(secondary, primary);
+        }
+        return ChooseMatch(
+            FindBestShift(previous, current, ScrollCaptureDirection.Down),
+            FindBestShift(previous, current, ScrollCaptureDirection.Up));
+    }
+
     private ScrollMatch ChooseMatch(ScrollMatch downward, ScrollMatch upward)
     {
         const double equivalentErrorTolerance = 0.05;
@@ -358,7 +376,7 @@ public sealed class ScrollCaptureStitcher
         var requestedRows = Math.Max(0, requiredBottom - Height);
         if (requestedRows == 0)
         {
-            _lastFrame = bgraPixels.ToArray();
+            bgraPixels.CopyTo(_lastFrame!);
             _lastDirection = ScrollCaptureDirection.Down;
             ViewportTop = nextViewportTop;
             return new ScrollCaptureFrameResult(
@@ -386,7 +404,7 @@ public sealed class ScrollCaptureStitcher
         var sourceOffset = checked(sourceRow * _width * 4);
         var segmentLength = checked(allowedRows * _width * 4);
         _segments.Add(bgraPixels.Slice(sourceOffset, segmentLength).ToArray());
-        _lastFrame = bgraPixels.ToArray();
+        bgraPixels.CopyTo(_lastFrame!);
         _lastDirection = ScrollCaptureDirection.Down;
         Height += allowedRows;
         ViewportTop = Math.Clamp(nextViewportTop, 0, Math.Max(0, Height - _frameHeight));
@@ -411,7 +429,7 @@ public sealed class ScrollCaptureStitcher
         var requestedRows = Math.Max(0, -nextViewportTop);
         if (requestedRows == 0)
         {
-            _lastFrame = bgraPixels.ToArray();
+            bgraPixels.CopyTo(_lastFrame!);
             _lastDirection = ScrollCaptureDirection.Up;
             ViewportTop = nextViewportTop;
             return new ScrollCaptureFrameResult(
@@ -439,7 +457,7 @@ public sealed class ScrollCaptureStitcher
         var sourceOffset = checked(sourceRow * _width * 4);
         var segmentLength = checked(allowedRows * _width * 4);
         _segments.Insert(0, bgraPixels.Slice(sourceOffset, segmentLength).ToArray());
-        _lastFrame = bgraPixels.ToArray();
+        bgraPixels.CopyTo(_lastFrame!);
         _lastDirection = ScrollCaptureDirection.Up;
         Height += allowedRows;
         ViewportTop = Math.Max(0, nextViewportTop + allowedRows);

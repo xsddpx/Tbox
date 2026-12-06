@@ -156,9 +156,12 @@ internal sealed class LongCaptureSession
         catch (OperationCanceledException) { }
         catch (Exception error)
         {
-            if (!_finished) _size.Text = "采集已停止";
-            _controller.Main.SetStatus(error.Message);
-            ToolTip.SetTip(_size, error.Message);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!_finished) _size.Text = "采集已停止";
+                _controller.Main.SetStatus(error.Message);
+                ToolTip.SetTip(_size, error.Message);
+            });
         }
     }
 
@@ -171,7 +174,11 @@ internal sealed class LongCaptureSession
                 _buffer.Width, _buffer.Height)
             : null;
         CloseWindows();
-        var picture = Picture.FromPixels(_buffer.Complete(), _buffer.Width, _buffer.Height, opaque: true);
+        var pixels = _buffer.Complete();
+        var width = _buffer.Width;
+        var height = _buffer.Height;
+        _buffer = null;
+        var picture = Picture.FromPixels(pixels, width, height, opaque: true);
         if (action is { } requested) await _controller.CompleteCaptureAsync(picture, _region, requested, pinPlacement: pinPlacement, restoreForeground: _restoreForeground);
         else
         {

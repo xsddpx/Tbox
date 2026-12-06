@@ -34,7 +34,7 @@ internal sealed class QuickLookActivation : IDisposable
         _thread = new Thread(Pump) { IsBackground = true, Name = "Tbox QuickLook keyboard" };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
-        _ready.Task.Wait();
+        _ready.Task.GetAwaiter().GetResult();
     }
 
     public void Configure(bool spaceMode, Shortcut shortcut, Action<nint>? activated)
@@ -45,15 +45,26 @@ internal sealed class QuickLookActivation : IDisposable
 
     private void Pump()
     {
-        _threadId = NativeMethods.GetCurrentThreadId();
-        _hook = SetWindowsHookEx(WhKeyboardLl, _hookProc, GetModuleHandle(null), 0);
-        _foregroundHook = NativeMethods.SetWinEventHook(NativeMethods.EventSystemForeground, NativeMethods.EventSystemForeground, 0, _foregroundProc, 0, 0, NativeMethods.WineventOutofcontext);
-        _debounce = new System.Threading.Timer(_ => UpdateActivatable());
-        UpdateActivatable();
-        _ready.TrySetResult();
-        while (GetMessage(out var message, 0, 0, 0) > 0) { TranslateMessage(ref message); DispatchMessage(ref message); }
-        if (_hook != 0) UnhookWindowsHookEx(_hook);
-        if (_foregroundHook != 0) NativeMethods.UnhookWinEvent(_foregroundHook);
+        try
+        {
+            _threadId = NativeMethods.GetCurrentThreadId();
+            _hook = SetWindowsHookEx(WhKeyboardLl, _hookProc, GetModuleHandle(null), 0);
+            _foregroundHook = NativeMethods.SetWinEventHook(NativeMethods.EventSystemForeground, NativeMethods.EventSystemForeground, 0, _foregroundProc, 0, 0, NativeMethods.WineventOutofcontext);
+            _debounce = new System.Threading.Timer(_ => UpdateActivatable());
+            UpdateActivatable();
+            _ready.TrySetResult();
+            while (GetMessage(out var message, 0, 0, 0) > 0) { TranslateMessage(ref message); DispatchMessage(ref message); }
+        }
+        catch (Exception error)
+        {
+            _ready.TrySetException(error);
+        }
+        finally
+        {
+            _debounce?.Dispose();
+            if (_hook != 0) UnhookWindowsHookEx(_hook);
+            if (_foregroundHook != 0) NativeMethods.UnhookWinEvent(_foregroundHook);
+        }
     }
 
     private void OnForeground(nint hook, uint eventType, nint hwnd, int objectId, int childId, uint threadId, uint time) =>

@@ -129,7 +129,10 @@ internal static partial class CaptureFrameStore
         for (var attempt = 1; ; attempt++)
         {
             try { Directory.Move(source, target); return; }
-            catch (Exception error) when (attempt < 20 && error is IOException or UnauthorizedAccessException) { Thread.Sleep(50); }
+            catch (Exception error) when (attempt < 20 && error is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(attempt <= 4 ? 10 : 50);
+            }
         }
     }
 

@@ -166,11 +166,26 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
                 var status = codec.GetPixels(info, bitmap.GetPixels(), options);
                 if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) { bitmap.Dispose(); break; }
                 decoded.Add(bitmap);
-                var pixels = bitmap.Bytes;
                 var avalonia = new WriteableBitmap(new PixelSize(info.Width, info.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
                 using (var target = avalonia.Lock())
-                    for (var row = 0; row < info.Height; row++)
-                        System.Runtime.InteropServices.Marshal.Copy(pixels, row * info.RowBytes, target.Address + row * target.RowBytes, info.Width * 4);
+                {
+                    unsafe
+                    {
+                        var src = (byte*)bitmap.GetPixels();
+                        var dst = (byte*)target.Address;
+                        var rowBytes = info.Width * 4;
+                        if (info.RowBytes == target.RowBytes)
+                        {
+                            var totalBytes = (long)info.RowBytes * info.Height;
+                            Buffer.MemoryCopy(src, dst, totalBytes, totalBytes);
+                        }
+                        else
+                        {
+                            for (var row = 0; row < info.Height; row++)
+                                Buffer.MemoryCopy(src + (long)row * info.RowBytes, dst + (long)row * target.RowBytes, target.RowBytes, rowBytes);
+                        }
+                    }
+                }
                 // Browsers treat very short frame delays as 100 ms.
                 var duration = frames[index].Duration <= 10 ? 100 : frames[index].Duration;
                 result.Add(new Frame(avalonia, TimeSpan.FromMilliseconds(duration)));

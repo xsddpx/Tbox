@@ -1,3 +1,5 @@
+using System.Text;
+
 namespace Tbox.Desktop.Platform;
 
 internal static class AppLog
@@ -12,23 +14,36 @@ internal static class AppLog
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Tbox",
         "tbox.previous.log");
+    private static bool _directoryCreated;
+    private static long _currentBytes = -1;
 
     internal static void Write(string message)
     {
         try
         {
+            var line = $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}";
+            var byteCount = Encoding.UTF8.GetByteCount(line);
             lock (Sync)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
-                if (File.Exists(LogPath) && new FileInfo(LogPath).Length >= MaximumLogBytes)
+                if (!_directoryCreated)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(LogPath)!);
+                    _directoryCreated = true;
+                }
+                if (_currentBytes < 0)
+                    _currentBytes = File.Exists(LogPath) ? new FileInfo(LogPath).Length : 0;
+                if (_currentBytes >= MaximumLogBytes)
                 {
                     File.Move(LogPath, PreviousLogPath, overwrite: true);
+                    _currentBytes = 0;
                 }
-                File.AppendAllText(LogPath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+                File.AppendAllText(LogPath, line);
+                _currentBytes += byteCount;
             }
         }
         catch
         {
+            _currentBytes = -1;
             // Diagnostics must never break the utility.
         }
     }
