@@ -43,7 +43,15 @@
 
 Windows 加密 PFX、原 Mac 身份导出的加密 P12 均备份在本机持久签名目录，密码保存在登录钥匙串。仅导出匹配 Tbox 指纹的身份，没有导出其他钥匙串身份。四个证书 Secrets 和两平台指纹变量已配置。单仓库发布改用当前仓库范围内的 `GITHUB_TOKEN`，不再需要 `TBOX_RELEASE_TOKEN`；旧的跨仓库令牌应撤销，Secret 应删除。
 
-当前本机 Mac 指纹为 `FA0F60B5D7C8EE3DCFE356A0D564F8F0B1BE2EE6`。只传同一个身份，不重新生成证书。不能把本机 `gh` 的广泛账号令牌直接保存为发布 Secret。
+当前统一 Mac 签名证书信息（2026-12-06 起本机钥匙串与 GitHub Actions Secrets/Variables 统一为同一身份）：
+- Identity：`Tbox Local Development`（`CN=Tbox Local Development, O=Tbox, OU=Local Development`）
+- SHA-1 指纹：`4B2D4179C2B2ACA858E1C69D94511DCB41A97E9C`
+- SHA-256 指纹：`E818D54AD235E8AEC244E31EA677C4E7ED02D95093B4B789117331C21A62DEB6`
+- 有效期：`2026-11-20 19:54:38 GMT` 至 `2036-11-17 19:54:38 GMT`
+
+2026-12-06 证书统一记录：原 GitHub Actions 证书指纹为 `FA0F60B5D7C8EE3DCFE356A0D564F8F0B1BE2EE6`，因本机钥匙串重建后生成了同名不同指纹的本地证书 `4B2D4179...` 且本地无旧 `.p12` 备份，导致本机构建覆盖 GitHub 发布包后 macOS TCC 校验 `certificate root` 不匹配、屏幕录制与辅助功能权限同时失效。现已将本机持久身份（仅此 1 个身份）导出并同步到 `TBOX_MAC_P12_BASE64` / `TBOX_MAC_P12_PASSWORD` / `TBOX_MAC_CERT_SHA1`，并在 `scripts/build-macos.sh` 强制校验本机证书 SHA-1 与项目约定指纹一致，防止再次出现本地与 CI 证书分裂。
+
+安全备份约束：本仓库为公开仓库，**严禁将私钥或 `.p12`（即使已加密）提交到 Git 仓库或 `docs/` 目录**；文档仅记录公钥指纹、有效期与恢复步骤。换机或重装系统时，应从本机非 Git 安全备份目录或密码管理器导入同一 `.p12` 到登录钥匙串（`security import <path>.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign`），不要直接运行 `scripts/setup-macos-signing.sh` 生成新证书。只传同一个身份，不重新生成证书。不能把本机 `gh` 的广泛账号令牌直接保存为发布 Secret。
 
 Windows 包装脚本只在一次性的 GitHub 托管 runner 导入指定证书，并把对应叶证书放入本地计算机“受信任人”（LocalMachine\TrustedPeople），结束后删除。Mac 使用一次性钥匙串，结束后删除；不清空用户设备授权、不修改系统根证书信任。
 

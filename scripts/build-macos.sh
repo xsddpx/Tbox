@@ -11,7 +11,15 @@ fi
 SIGN_IDENTITY="${TBOX_SIGN_IDENTITY:-Tbox Local Development}"
 if [[ "$SIGN_IDENTITY" == "-" ]]; then echo "禁止使用临时签名，以免升级丢失权限。" >&2; exit 1; fi
 if ! security find-certificate -c "$SIGN_IDENTITY" >/dev/null 2>&1; then
-  echo "缺少持久签名证书。首次运行 bash scripts/setup-macos-signing.sh；不要每轮重新生成证书。" >&2; exit 1
+  echo "缺少持久签名证书。请先导入已备份的持久签名证书；仅首次初始化可运行 bash scripts/setup-macos-signing.sh，不要每轮重新生成证书。" >&2; exit 1
+fi
+EXPECTED_CERT_SHA1="$(printf '%s' "${TBOX_MAC_CERT_SHA1:-4B2D4179C2B2ACA858E1C69D94511DCB41A97E9C}" | tr 'a-f' 'A-F')"
+CERT_SHA1="$(security find-certificate -c "$SIGN_IDENTITY" -p | openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':' | tr 'a-f' 'A-F')"
+[[ "$CERT_SHA1" =~ ^[A-F0-9]{40}$ ]] || { echo "无法读取持久签名证书指纹。" >&2; exit 1; }
+if [[ "${TBOX_ALLOW_UNEXPECTED_CERT_SHA1:-false}" != true && "$CERT_SHA1" != "$EXPECTED_CERT_SHA1" ]]; then
+  echo "本机签名证书指纹 ($CERT_SHA1) 与项目持久发布证书 ($EXPECTED_CERT_SHA1) 不一致，停止构建以免覆盖升级丢失 macOS 权限。" >&2
+  echo "请先导入统一的持久签名证书后再构建；如确实有意迁移证书，请同步更新 GitHub Secrets/Variables 并设置 TBOX_ALLOW_UNEXPECTED_CERT_SHA1=true。" >&2
+  exit 1
 fi
 bash scripts/prepare-macos-media.sh
 DOTNET="${TBOX_DOTNET:-$(command -v dotnet || true)}"
@@ -43,8 +51,6 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 rm -rf "$APP/Contents/MacOS/ThirdParty"
 LID_SERVICE=com.xsddpx.tbox.lid-sleep
 # Both ends authenticate the actual code signature, including the stable local signing certificate.
-CERT_SHA1="$(security find-certificate -c "$SIGN_IDENTITY" -p | openssl x509 -noout -fingerprint -sha1 | cut -d= -f2 | tr -d ':')"
-[[ "$CERT_SHA1" =~ ^[a-fA-F0-9]{40}$ ]] || { echo "无法读取合盖唤醒组件的签名证书。"; exit 1; }
 REQUIREMENTS="$BUILD/LidSleepRequirements.swift"
 cat > "$REQUIREMENTS" <<EOF
 let lidSleepAppRequirement = #"identifier "com.xsddpx.tbox" and certificate leaf = H"$CERT_SHA1""#

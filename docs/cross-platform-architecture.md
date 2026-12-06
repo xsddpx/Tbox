@@ -86,11 +86,13 @@ python3 -m unittest discover -s tests/release -v
 需要 Apple Command Line Tools、`make` 和 `pkg-config`（`brew install pkgconf`）。首次构建会校验并下载固定版本的媒体源码，构建 FFmpeg 与 libwebp 并准备 VLC 回放插件。后续构建复用 `TEMP/` 中的媒体依赖。SDK 不在 PATH 时可设置 `TBOX_DOTNET=/完整路径/dotnet`。
 
 ```bash
-bash scripts/setup-macos-signing.sh   # 仅首次配置持久本地签名身份
+bash scripts/setup-macos-signing.sh   # 仅全新项目首次生成证书；换机/重装应导入已备份的持久 .p12，勿重新生成
 bash scripts/build-macos.sh osx-arm64
 bash scripts/package-macos.sh osx-arm64
 bash scripts/install-macos.sh
 ```
+
+`scripts/build-macos.sh` 会在构建前校验本机登录钥匙串中 `Tbox Local Development` 的 SHA-1 指纹与项目统一发布证书（`4B2D4179C2B2ACA858E1C69D94511DCB41A97E9C`，见 [自动发布说明](automatic-releases.md)）一致，防止本机构建与 GitHub Release 使用不同证书导致 macOS 隐私权限（屏幕录制、辅助功能）在覆盖升级后失效。
 
 构建产物为 `TEMP/build.noindex/osx-arm64/Tbox.app`。打包脚本运行测试、构建、签名和验签，启动应用验证离线 OCR 与像素裁剪，再在 `artifacts/` 生成 ZIP 并登记哈希。安装脚本发现单份已有 Tbox 时沿用原路径，全新安装默认使用 `~/Applications/Tbox.app`。若系统和用户 Applications 目录各有一份，使用 `bash scripts/install-macos.sh --destination /Applications/Tbox.app`（或明确指定用户目录中的副本）选择要升级的实例。脚本先显示目标路径，覆盖前检查同一签名身份。升级后的权限检查见 [权限升级验证](macos-permission-upgrade-verification.md)。
 
