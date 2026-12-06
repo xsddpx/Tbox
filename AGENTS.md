@@ -1,4 +1,4 @@
-开始处理本项目的任何任务前，先读取[用户全局协作规则（AGENT.md）](https://gist.githubusercontent.com/xsddpx/6863fc3b161276cd0116c098acaa82fc/raw/AGENT.md)的最新内容。
+开始处理本项目的任何任务前，先读取[用户全局协作规则（XAGENT.md）](https://gist.githubusercontent.com/xsddpx/6863fc3b161276cd0116c098acaa82fc/raw/XAGENT.md)的最新内容。
 
 # Repository Guidelines
 
