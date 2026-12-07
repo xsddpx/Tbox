@@ -55,6 +55,7 @@ Mac 必须复用登录钥匙串中的持久签名身份，保持 Bundle ID 和�
 
 - 每个交付包都使用一个从未打包过的新版本号；默认递增补丁版本，禁止覆盖同版本安装包。
 - 每轮应用代码修改完成后，必须生成新版本安装包，并覆盖升级安装到当前电脑；仅完成源码修改不算交付完成。
+- 每次交付新功能或修复并合入 `main` 后，如无明确说明仅保留本地，应及时使用未打包过的新版本号补充 `docs/releases/vX.Y.Z.md` 并推送 `vX.Y.Z` 标签完成 GitHub 正式发布（随后合并自动生成的发布记录 PR），避免 GitHub Releases 长期落后于主线。
 - 打包前同步更新 `src/Tbox.Desktop/Tbox.Desktop.csproj` 的 `Version`、`AssemblyVersion`、`FileVersion`，`Platform/windows/Package.appxmanifest` 的包版本，以及 `Platform/macos/Info.plist` 的版本。
 - 每次成功打包后，将版本、打包时间和 SHA-256 记录到 `docs/release-history.md`，并随源码提交。
 - 打包脚本必须拒绝版本不一致、Release 二进制版本过期或目标版本安装包已存在的情况。
