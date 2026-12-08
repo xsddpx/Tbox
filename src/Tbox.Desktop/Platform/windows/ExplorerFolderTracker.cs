@@ -8,8 +8,9 @@ internal sealed class ExplorerFolderTracker : IDisposable
 {
     private readonly NativeMethods.WinEventDelegate _callback;
     private readonly string _userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-    private readonly object _captureLock = new();
     private readonly object _stateLock = new();
+    private readonly Queue<Action> _staQueue = new();
+    private Thread? _staThread;
     private IntPtr _hook;
     private IntPtr _pendingWindow;
     private IntPtr _lastExplorerWindow;
@@ -98,7 +99,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
         var scheduleWorker = false;
         lock (_stateLock)
         {
-            if (_stopRequested) return;
+            if (_disposed || _stopRequested) return;
             if (rememberWindow) _lastExplorerWindow = explorerWindow;
             _pendingWindow = explorerWindow;
             if (!_captureWorkerScheduled)
@@ -109,7 +110,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
         }
         if (scheduleWorker)
         {
-            ThreadPool.QueueUserWorkItem(_ => DrainCaptures());
+            EnqueueSta(DrainCaptures);
         }
     }
 
@@ -128,12 +129,18 @@ internal sealed class ExplorerFolderTracker : IDisposable
         }
         if (explorerWindow != IntPtr.Zero)
         {
-            CaptureSerialized(explorerWindow);
+            RunOnSta(() => Capture(explorerWindow), CancellationToken.None);
         }
         return CurrentFolder;
     }
 
     internal IReadOnlyList<string> ReadOpenFolders(CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return RunOnSta(() => ReadOpenFoldersCore(cancellationToken), cancellationToken);
+    }
+
+    private IReadOnlyList<string> ReadOpenFoldersCore(CancellationToken cancellationToken)
     {
         var paths = new List<string>();
         object? shellObject = null;
@@ -166,6 +173,70 @@ internal sealed class ExplorerFolderTracker : IDisposable
         catch (COMException error) { AppLog.Write("Open Explorer directories: " + error.GetType().Name); }
         finally { ReleaseComObject(windowsObject); ReleaseComObject(shellObject); }
         return FolderJumpList.OrderOpened(paths, Volatile.Read(ref _recentPaths)).ToArray();
+    }
+
+    private bool EnqueueSta(Action work)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed) return false;
+            EnsureStaThreadLocked();
+            _staQueue.Enqueue(work);
+            Monitor.Pulse(_stateLock);
+            return true;
+        }
+    }
+
+    private void RunOnSta(Action work, CancellationToken cancellationToken) => RunOnSta(() => { work(); return 0; }, cancellationToken);
+
+    private T RunOnSta<T>(Func<T> work, CancellationToken cancellationToken)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+        var enqueued = EnqueueSta(() =>
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                completion.TrySetCanceled(cancellationToken);
+                return;
+            }
+            try { completion.TrySetResult(work()); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { completion.TrySetCanceled(cancellationToken); }
+            catch (Exception error) { completion.TrySetException(error); }
+        });
+        if (!enqueued) throw new ObjectDisposedException(nameof(ExplorerFolderTracker));
+        return completion.Task.GetAwaiter().GetResult();
+    }
+
+    private void EnsureStaThreadLocked()
+    {
+        if (_staThread is not null) return;
+        _staThread = new Thread(StaLoop)
+        {
+            IsBackground = true,
+            Name = "Tbox Explorer COM"
+        };
+        _staThread.SetApartmentState(ApartmentState.STA);
+        _staThread.Start();
+    }
+
+    private void StaLoop()
+    {
+        while (true)
+        {
+            Action work;
+            lock (_stateLock)
+            {
+                while (_staQueue.Count == 0)
+                {
+                    if (_disposed) return;
+                    Monitor.Wait(_stateLock);
+                }
+                work = _staQueue.Dequeue();
+            }
+            try { work(); }
+            catch (Exception error) { AppLog.Write("Explorer STA worker failed: " + error.GetType().Name); }
+        }
     }
 
     private static void ReleaseComObject(object? value)
@@ -207,7 +278,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
             }
             try
             {
-                CaptureSerialized(window);
+                Capture(window);
             }
             catch (Exception exception)
             {
@@ -215,14 +286,6 @@ internal sealed class ExplorerFolderTracker : IDisposable
                 // disable future capture scheduling.
                 AppLog.Write($"Explorer capture worker failed: {exception}");
             }
-        }
-    }
-
-    private void CaptureSerialized(IntPtr hwnd)
-    {
-        lock (_captureLock)
-        {
-            Capture(hwnd);
         }
     }
 
@@ -280,6 +343,10 @@ internal sealed class ExplorerFolderTracker : IDisposable
                     {
                         // Explorer windows may disappear while enumerating.
                     }
+                    finally
+                    {
+                        ReleaseComObject(itemObject);
+                    }
                 }
 
                 var titleAfterCapture = GetWindowTitle(targetRoot);
@@ -317,6 +384,11 @@ internal sealed class ExplorerFolderTracker : IDisposable
             {
                 AppLog.Write($"Explorer capture retry #{attempt} failed: {exception.GetType().Name}");
             }
+            finally
+            {
+                ReleaseComObject(windowsObject);
+                ReleaseComObject(shellObject);
+            }
 
             if (attempt < 3) Thread.Sleep(25);
         }
@@ -339,9 +411,22 @@ internal sealed class ExplorerFolderTracker : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        Stop();
-        _disposed = true;
+        Thread? staThread;
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _stopRequested = true;
+            _pendingWindow = IntPtr.Zero;
+            staThread = _staThread;
+            Monitor.PulseAll(_stateLock);
+        }
+        if (_hook != IntPtr.Zero)
+        {
+            NativeMethods.UnhookWinEvent(_hook);
+            _hook = IntPtr.Zero;
+        }
+        staThread?.Join(1000);
     }
 }
 #endif

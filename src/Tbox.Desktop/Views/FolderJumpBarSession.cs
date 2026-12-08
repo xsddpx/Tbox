@@ -153,7 +153,7 @@ internal sealed class FolderJumpBarSession : IDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { AppLog.Write("Folder bar open directories: " + error.GetType().Name); }
-        finally { _refreshAfter = Environment.TickCount64 + 2000; _refreshing = false; }
+        finally { _refreshAfter = Environment.TickCount64 + 3000; _refreshing = false; }
     }
 
     private nint ActiveBar => _bar is { IsActive: true, IsVisible: true } ? _bar.TryGetPlatformHandle()?.Handle ?? 0 : 0;

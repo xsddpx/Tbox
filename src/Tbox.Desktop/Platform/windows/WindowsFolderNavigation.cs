@@ -40,11 +40,8 @@ internal sealed class WindowsFolderNavigation(WindowsFolderPicker picker, Window
         catch (System.ComponentModel.Win32Exception) { return null; }
     }
 
-    public Task<IReadOnlyList<string>> GetOpenFoldersAsync(CancellationToken cancellationToken) => Task.Run(() =>
-    {
-        _tracker.RefreshCurrentFolder();
-        return _tracker.ReadOpenFolders(cancellationToken);
-    }, cancellationToken);
+    public Task<IReadOnlyList<string>> GetOpenFoldersAsync(CancellationToken cancellationToken) =>
+        Task.Run(() => _tracker.ReadOpenFolders(cancellationToken), cancellationToken);
 
     public Task<IReadOnlyList<string>> SearchFoldersAsync(string query, CancellationToken cancellationToken) =>
         Task.Run(() => WindowsFolderIndex.Search(query, cancellationToken), cancellationToken);
