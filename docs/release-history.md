@@ -151,6 +151,7 @@
 | 1.1.164 | macOS osx-arm64 | 2026-11-29 21:25:03 +0800 | `785fc8fdd0f3db9f1f829316a8684ba042c050e79b32021a08a8e2bfca4a542c` |
 | 1.1.166 | macOS osx-arm64 | 2026-12-06 11:17:30 +0800 | `0d159d882620ee18ba2193b4db5251b5fbd0038125cd5f6877ec82b8550ecf5e` |
 | 1.1.167 | macOS osx-arm64 | 2026-12-06 12:16:05 +0800 | `620d7a745da7bb4d6c263f64a850fc5e4e0d929ccb027531bfd672b3cf57f8f9` |
+| 1.1.169 | macOS osx-arm64 | 2026-12-08 23:53:19 +0800 | `7ab8d402fa7e324418ec751dcb6d4efe7e289d76937d57c7246bf7c4febdddc2` |
 
 ## Windows 共用桌面开发包
 
@@ -671,3 +672,11 @@ Mac 使用原签名覆盖安装，升级后实际取帧通过。实机验证独�
 | --- | --- | --- | --- |
 | 1.1.168 | macOS osx-arm64 | 2026-12-08 23:06:47 +0800 | `a8c968acd88fef6718bef8ce2287b6f20a206479350717a9261211ed3033e47d` |
 | 1.1.168.0 | Windows win-x64 | 2026-12-07 23:58:15 +0800 | `820b34deb9875f2741a95075e7f50c70b29397b5326b882b944de2d5276c4d19` |
+
+## 本地发布 v1.1.169
+
+macOS 使用登录钥匙串持久证书 `Tbox Local Development` 签名并已覆盖安装，Windows 端待 GitHub Actions 自动发布补齐。
+
+| 版本 | 平台 | 打包时间（Asia/Shanghai） | SHA-256 |
+| --- | --- | --- | --- |
+| 1.1.169 | macOS osx-arm64 | 2026-12-08 23:53:28 +0800 | `7ab8d402fa7e324418ec751dcb6d4efe7e289d76937d57c7246bf7c4febdddc2` |
