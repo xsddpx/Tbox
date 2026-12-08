@@ -28,6 +28,8 @@ internal static class ExplorerShellViewResolver
     internal static IntPtr TryGetTabWindow(object shellWindow, IntPtr explorerRoot)
     {
         IntPtr browserPointer = IntPtr.Zero;
+        object? browserObject = null;
+        IShellViewNative? shellView = null;
         try
         {
             var provider = (IServiceProviderNative)shellWindow;
@@ -39,9 +41,9 @@ internal static class ExplorerShellViewResolver
                 out browserPointer);
             if (result < 0 || browserPointer == IntPtr.Zero) return IntPtr.Zero;
 
-            var browserObject = Marshal.GetObjectForIUnknown(browserPointer);
+            browserObject = Marshal.GetObjectForIUnknown(browserPointer);
             var browser = (IShellBrowserNative)browserObject;
-            result = browser.QueryActiveShellView(out var shellView);
+            result = browser.QueryActiveShellView(out shellView);
             if (result < 0 || shellView is null) return IntPtr.Zero;
             result = shellView.GetWindow(out var viewWindow);
             if (result < 0 || viewWindow == IntPtr.Zero) return IntPtr.Zero;
@@ -62,6 +64,14 @@ internal static class ExplorerShellViewResolver
         }
         finally
         {
+            if (shellView is not null && Marshal.IsComObject(shellView))
+            {
+                Marshal.ReleaseComObject(shellView);
+            }
+            if (browserObject is not null && Marshal.IsComObject(browserObject))
+            {
+                Marshal.ReleaseComObject(browserObject);
+            }
             if (browserPointer != IntPtr.Zero)
             {
                 Marshal.Release(browserPointer);
