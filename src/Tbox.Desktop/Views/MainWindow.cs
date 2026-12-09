@@ -91,6 +91,7 @@ public sealed class MainWindow : Window
     private readonly ModelServicesPage _models;
     private readonly TranslationPage _translation;
     internal VideoConverterView Converter { get; }
+    internal ImageResizerView ImageResizer { get; }
 
     internal static string Version => typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "";
     internal MainPage CurrentPage { get; private set; }
@@ -142,6 +143,7 @@ public sealed class MainWindow : Window
             await controller.Models.InitializeAsync(); return controller.Models.Configuration;
         }, () => { Navigate(MainPage.Settings); _models.BringIntoView(); });
         Converter = new VideoConverterView(controller);
+        ImageResizer = new ImageResizerView(controller);
         _update.AvailabilityChanged += RefreshDots;
         Wire();
         BuildPages();
@@ -427,6 +429,7 @@ public sealed class MainWindow : Window
             return item;
         }
         Group("工具"); items.Children.Add(Item(MainPage.Capture, IconKind.Capture, "截图")); items.Children.Add(Item(MainPage.VideoConverter, IconKind.Film, "视频转换"));
+        items.Children.Add(Item(MainPage.ImageResizer, IconKind.ImageResize, "图片缩放"));
         items.Children.Add(Item(MainPage.Folders, IconKind.Jump, "文件夹跳转"));
         if (_controller.SupportsQuickLook) items.Children.Add(Item(MainPage.QuickLook, IconKind.QuickLook, "速览"));
         if (_controller.WindowTopmost is not null) items.Children.Add(Item(MainPage.WindowTopmost, IconKind.Pin, "窗口置顶"));
@@ -454,6 +457,13 @@ public sealed class MainWindow : Window
         _pages[MainPage.VideoConverter] = new ScrollViewer
         {
             Content = Converter, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+        };
+        ImageResizer.Margin = new Thickness(26, 20, 26, 20);
+        _pages[MainPage.ImageResizer] = new ScrollViewer
+        {
+            Content = ImageResizer, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
         };

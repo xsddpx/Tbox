@@ -1,0 +1,129 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Styling;
+using Avalonia.Themes.Fluent;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using SkiaSharp;
+using Tbox.Core;
+using Tbox.Desktop.Models;
+using Tbox.Desktop.Views;
+using Xunit;
+
+namespace Tbox.Desktop.Tests;
+
+public sealed class ImageResizerTests
+{
+    private static void CreateTestPng(string path, int width, int height)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.CornflowerBlue);
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var fs = File.Create(path);
+        data.SaveTo(fs);
+    }
+
+    [Fact]
+    public async Task batchResizerUpscalesAndDownscalesImagesIntoSubfolder()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tbox-img-test-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var img1 = Path.Combine(tempDir, "small.png");
+            var img2 = Path.Combine(tempDir, "nested", "large.png");
+            CreateTestPng(img1, 100, 50);
+            CreateTestPng(img2, 400, 200);
+            var ignored = Path.Combine(tempDir, "readme.txt");
+            await File.WriteAllTextAsync(ignored, "ignore");
+
+            var collected = ImageResizer.CollectImageFiles([tempDir, img1]);
+            Assert.Equal(2, collected.Count);
+
+            var items = collected.Select(ImageResizer.TryReadItem).Where(i => i is not null).Cast<ImageQueueItem>().ToArray();
+            Assert.Equal(2, items.Length);
+
+            // Upscale 200%
+            var upscaleResults = await ImageResizer.ResizeBatchAsync(
+                items,
+                new ImageResizeOptions(ImageResizeMode.Percentage, Percentage: 200, OutputFormat: ImageOutputFormat.Png));
+            Assert.All(upscaleResults, r => Assert.True(r.Succeeded));
+
+            var outSmall = ImageResizer.TryReadItem(upscaleResults[0].OutputPath!);
+            var outLarge = ImageResizer.TryReadItem(upscaleResults[1].OutputPath!);
+            Assert.Equal((200, 100), (outSmall!.Width, outSmall.Height));
+            Assert.Equal((800, 400), (outLarge!.Width, outLarge.Height));
+
+            // Downscale to 100x50 by dimensions
+            var downscaleResults = await ImageResizer.ResizeBatchAsync(
+                items,
+                new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: 100, OutputFormat: ImageOutputFormat.Jpeg, Quality: 85));
+            Assert.All(downscaleResults, r => Assert.True(r.Succeeded));
+
+            var downSmall = ImageResizer.TryReadItem(downscaleResults[0].OutputPath!);
+            var downLarge = ImageResizer.TryReadItem(downscaleResults[1].OutputPath!);
+            Assert.Equal((100, 50), (downSmall!.Width, downSmall.Height));
+            Assert.Equal((100, 50), (downLarge!.Width, downLarge.Height));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task imageResizerViewLoadsQueueAndUpdatesTargetPreview()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tbox-img-ui-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var imgPath = Path.Combine(tempDir, "sample.png");
+        CreateTestPng(imgPath, 300, 150);
+
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+        var main = controller.Main = new MainWindow(controller);
+        main.RequestedThemeVariant = ThemeVariant.Light;
+        main.Show();
+        try
+        {
+            main.Navigate(MainPage.ImageResizer);
+            main.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            await main.ImageResizer.AddPathsAsync([imgPath]);
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+
+            var texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Assert.Contains("共 1 张图片", texts);
+            Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 150 × 75"));
+
+            var pctCombo = main.CurrentPageView.GetVisualDescendants().OfType<ComboBox>()
+                .Single(c => AutomationProperties.GetName(c) == "缩放比例");
+            pctCombo.SelectedIndex = 6; // 自定义…
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+
+            var pctBox = main.CurrentPageView.GetVisualDescendants().OfType<TextBox>()
+                .Single(t => AutomationProperties.GetName(t) == "自定义比例");
+            pctBox.Text = "200";
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+
+            texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 600 × 300"));
+        }
+        finally
+        {
+            controller.Dispose();
+            main.Close();
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+}

@@ -69,7 +69,7 @@ public sealed class SettingsTests
             {
                 window.Navigate(page); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
                 Assert.Empty(window.GetVisualDescendants().OfType<SplitView>());
-                if (page is not (MainPage.Settings or MainPage.VideoConverter))
+                if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer))
                 {
                     var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                     Assert.True(banner.IsEffectivelyVisible);
@@ -91,10 +91,12 @@ public sealed class SettingsTests
                     Assert.Equal(["宫格图", "MP4", "GIF", "WebP"], order);
                 }
                 // Model-service fields are intentional inputs, not the removed application-search box.
-                if (page is not (MainPage.Settings or MainPage.Translation))
+                if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
                     Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
                 else if (page == MainPage.Settings)
                     AssertModelPageOffersAKeyField(window);
+                else if (page == MainPage.ImageResizer)
+                    Assert.Contains(window.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible && AutomationProperties.GetName(c) == "缩放比例");
                 else
                     Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "翻译原文");
                 Assert.True(window.CurrentPageView.Bounds.Width > width - 208 - 10 - 10);

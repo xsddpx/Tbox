@@ -1,0 +1,679 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Tbox.Core;
+using Tbox.Desktop.Models;
+
+namespace Tbox.Desktop.Views;
+
+internal sealed class ImageResizerView : UserControl
+{
+    private static readonly FilePickerFileType ImageFileType = new("图片文件")
+    {
+        Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
+    };
+
+    private static readonly double[] PercentagePresets = [25, 50, 75, 125, 150, 200];
+    private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
+
+    private readonly DesktopController _controller;
+    private readonly List<ImageQueueItem> _items = [];
+    private readonly Dictionary<string, ImageResizeItemResult> _results = new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly ContentControl _leftBody = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    private readonly Control _emptyDropzone;
+    private readonly Rectangle _dropSurface;
+    private readonly DockPanel _queueDock;
+    private readonly StackPanel _queueList = new() { Spacing = 6 };
+    private readonly TextBlock _queueSummary = Ui.Description("");
+    private readonly Button _headerAdd;
+    private readonly Button _headerClear;
+
+    private readonly Func<int> _modeIndex;
+    private readonly Action<bool> _enableModes;
+    private readonly Control _percentageSection;
+    private readonly Grid _customPercentageRow;
+    private readonly Control _dimensionsSection;
+
+    private readonly ComboBox _percentageCombo;
+    private readonly TextBox _percentageBox;
+    private readonly TextBox _widthBox;
+    private readonly TextBox _heightBox;
+    private readonly CheckBox _keepAspectCheck;
+    private readonly CheckBox _onlyShrinkCheck;
+
+    private readonly ComboBox _formatCombo;
+    private readonly ComboBox _qualityCombo;
+    private readonly Grid _qualityRow;
+    private readonly ComboBox _destinationCombo;
+    private readonly Grid _customFolderRow;
+    private readonly TextBlock _customFolderLabel;
+
+    private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Value = 0, Height = 6, CornerRadius = new CornerRadius(3), IsVisible = false };
+    private readonly TextBlock _status = Ui.Description("等待导入图片");
+    private readonly Button _openOutput;
+    private readonly Button _actionButton;
+
+    private string? _customOutputDirectory;
+    private string? _lastOutputDirectory;
+    private CancellationTokenSource? _batchCancellation;
+    private bool _running;
+
+    internal ImageResizerView(DesktopController controller)
+    {
+        _controller = controller;
+
+        var title = Ui.Text("图片缩放", 25);
+        title.FontWeight = FontWeight.SemiBold;
+        title.VerticalAlignment = VerticalAlignment.Center;
+
+        _headerAdd = Ui.Button("添加图片…", () => _controller.Run(PickFilesAsync));
+        _headerClear = Ui.Button("清空", ClearQueue);
+        _headerAdd.IsVisible = false;
+        _headerClear.IsVisible = false;
+
+        var headerActions = Ui.Row(_headerAdd, _headerClear);
+        headerActions.VerticalAlignment = VerticalAlignment.Center;
+        var header = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"),
+            MinHeight = 34,
+            Margin = new Thickness(0, 0, 0, 12),
+            Children = { Ui.WindowDragRegion(title), Ui.Column(headerActions, 1) }
+        };
+
+        // Empty dropzone (left card)
+        _dropSurface = new Rectangle
+        {
+            Fill = Brush.Parse("#F7FAFF"),
+            Stroke = Brush.Parse("#AEBED0"),
+            StrokeThickness = 1,
+            StrokeDashArray = [5, 4],
+            RadiusX = 9,
+            RadiusY = 9,
+            IsHitTestVisible = false
+        };
+        var choose = Ui.Button("选择图片…", () => _controller.Run(PickFilesAsync));
+        choose.HorizontalAlignment = HorizontalAlignment.Center;
+        var emptyTitle = Ui.Text("拖入图片或文件夹", DesignTokens.PageTitle);
+        emptyTitle.FontWeight = FontWeight.SemiBold;
+        var dropContent = new StackPanel
+        {
+            Spacing = 8,
+            Margin = new Thickness(12),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                Ui.IconChip(IconKind.ImageResize, ToolTone.Grey, 50, 25),
+                emptyTitle,
+                new TextBlock
+                {
+                    Text = "支持 PNG、JPG、WebP、BMP，可批量放大或缩小",
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center,
+                    Foreground = Brush.Parse("#5F6270"),
+                    FontSize = 12
+                },
+                choose
+            }
+        };
+        foreach (var child in dropContent.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
+        _emptyDropzone = new Grid { Children = { _dropSurface, dropContent } };
+
+        // Loaded queue view (left card)
+        var queueHeader = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"),
+            Margin = new Thickness(4, 2, 4, 8),
+            Children = { _queueSummary }
+        };
+        _queueSummary.VerticalAlignment = VerticalAlignment.Center;
+        var scroll = new ScrollViewer
+        {
+            Content = _queueList,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        _queueDock = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(queueHeader, Dock.Top);
+        _queueDock.Children.Add(queueHeader);
+        _queueDock.Children.Add(scroll);
+        _leftBody.Content = _emptyDropzone;
+
+        var leftCard = new Border
+        {
+            Padding = new Thickness(10),
+            Background = Brushes.White,
+            BorderBrush = Brush.Parse("#DCE4EC"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new(DesignTokens.CardRadius),
+            Child = _leftBody
+        };
+
+        // Right settings panel
+        var optionsTitle = Ui.Text("缩放设置", DesignTokens.SectionTitle);
+        optionsTitle.FontWeight = FontWeight.SemiBold;
+
+        var modes = Ui.Segmented(["按比例", "按尺寸"], 0, _ => OnOptionsChanged(), out _modeIndex, out _enableModes, equalWidth: true);
+
+        _percentageCombo = StyledCombo(["25%", "50%", "75%", "125%", "150%", "200%", "自定义…"], 1, "缩放比例");
+        _percentageCombo.SelectionChanged += (_, _) => OnOptionsChanged();
+
+        _percentageBox = NumberBox("50", "1 - 1000", "自定义比例");
+        _percentageBox.TextChanged += (_, _) => OnOptionsChanged();
+        _customPercentageRow = Setting("自定义 (%)", _percentageBox);
+        _customPercentageRow.IsVisible = false;
+
+        _percentageSection = new StackPanel
+        {
+            Spacing = 7,
+            Children = { Setting("比例", _percentageCombo), _customPercentageRow }
+        };
+
+        _widthBox = NumberBox("", "留空按比例", "目标宽度");
+        _heightBox = NumberBox("", "留空按比例", "目标高度");
+        _widthBox.TextChanged += (_, _) => OnOptionsChanged();
+        _heightBox.TextChanged += (_, _) => OnOptionsChanged();
+        _keepAspectCheck = new CheckBox { Content = "保持宽高比", IsChecked = true, FontSize = 12, MinHeight = 22 };
+        _keepAspectCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
+        _dimensionsSection = new StackPanel
+        {
+            Spacing = 7,
+            IsVisible = false,
+            Children = { Setting("宽度 (px)", _widthBox), Setting("高度 (px)", _heightBox), _keepAspectCheck }
+        };
+
+        _onlyShrinkCheck = new CheckBox { Content = "仅缩小不放大", IsChecked = false, FontSize = 12, MinHeight = 22 };
+        _onlyShrinkCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
+
+        var sectionDivider = new Border { Height = 1, Background = Brush.Parse("#E3E8EE"), Margin = new Thickness(0, 2) };
+
+        _formatCombo = StyledCombo(["原格式", "PNG", "JPEG", "WebP"], 0, "输出格式");
+        _formatCombo.SelectionChanged += (_, _) => OnOptionsChanged();
+
+        _qualityCombo = StyledCombo(["75%", "85%", "90%", "95%", "100%"], 2, "画质");
+        _qualityRow = Setting("画质", _qualityCombo);
+
+        _destinationCombo = StyledCombo(["子文件夹", "指定目录…", "覆盖原图"], 0, "保存位置");
+        _destinationCombo.SelectionChanged += (_, _) => OnDestinationChanged();
+
+        _customFolderLabel = Ui.Description("未选择文件夹");
+        _customFolderLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+        _customFolderLabel.VerticalAlignment = VerticalAlignment.Center;
+        var browseFolder = Ui.Button("浏览…", () => _controller.Run(PickOutputFolderAsync));
+        browseFolder.Padding = new Thickness(10, 4);
+        browseFolder.MinHeight = 28;
+        _customFolderRow = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"),
+            ColumnSpacing = 6,
+            IsVisible = false,
+            Children = { _customFolderLabel, Ui.Column(browseFolder, 1) }
+        };
+
+        _openOutput = Ui.Link("打开输出文件夹", OpenLastOutputFolder);
+        _openOutput.IsVisible = false;
+        _openOutput.HorizontalAlignment = HorizontalAlignment.Left;
+
+        _actionButton = Ui.Primary("开始缩放", () => _controller.Run(ExecuteOrCancelAsync));
+        _actionButton.IsEnabled = false;
+        _actionButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+        _actionButton.HorizontalContentAlignment = HorizontalAlignment.Center;
+        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse("#DBE3EC");
+        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse("#57667A");
+        _actionButton.Classes.Remove("accent");
+
+        var bottomDock = new StackPanel
+        {
+            Spacing = 6,
+            Margin = new Thickness(0, 8, 0, 0),
+            Children = { _progress, _status, _openOutput, _actionButton }
+        };
+
+        var settingsBody = new StackPanel
+        {
+            Spacing = 7,
+            Children =
+            {
+                optionsTitle,
+                modes,
+                _percentageSection,
+                _dimensionsSection,
+                _onlyShrinkCheck,
+                sectionDivider,
+                Setting("输出格式", _formatCombo),
+                _qualityRow,
+                Setting("保存位置", _destinationCombo),
+                _customFolderRow
+            }
+        };
+
+        var settingsDock = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(bottomDock, Dock.Bottom);
+        settingsDock.Children.Add(bottomDock);
+        settingsDock.Children.Add(new ScrollViewer
+        {
+            Content = settingsBody,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        });
+
+        var rightCard = new Border
+        {
+            Background = Brush.Parse("#F4F7FA"),
+            Padding = new Thickness(14),
+            CornerRadius = new(DesignTokens.CardRadius),
+            BorderBrush = Brush.Parse("#DCE4EC"),
+            BorderThickness = new Thickness(1),
+            Child = settingsDock
+        };
+
+        var workspace = VideoConverterView.Workspace(leftCard, rightCard);
+        Grid.SetRow(workspace, 1);
+        var layout = new Grid { RowDefinitions = new("Auto,*"), Children = { header, workspace } };
+        Content = layout;
+
+        DragDrop.SetAllowDrop(layout, true);
+        layout.AddHandler(DragDrop.DragOverEvent, OnDragOver);
+        layout.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Highlight(false));
+        layout.AddHandler(DragDrop.DropEvent, OnDrop);
+
+        UpdateModeVisibility();
+        UpdateQualityVisibility();
+    }
+
+    private static ComboBox StyledCombo(IReadOnlyList<string> items, int selectedIndex, string name)
+    {
+        var combo = new ComboBox
+        {
+            ItemsSource = items,
+            SelectedIndex = selectedIndex,
+            MinWidth = 0,
+            MinHeight = 30,
+            Height = 30,
+            FontSize = 12.5,
+            CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        AutomationProperties.SetName(combo, name);
+        return combo;
+    }
+
+    private static TextBox NumberBox(string text, string watermark, string name)
+    {
+        var box = new TextBox
+        {
+            Text = text,
+            Watermark = watermark,
+            MinHeight = 30,
+            Height = 30,
+            FontSize = 12.5,
+            CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
+            Padding = new Thickness(8, 4),
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        AutomationProperties.SetName(box, name);
+        return box;
+    }
+
+    private static Grid Setting(string name, Control control)
+    {
+        var label = Ui.Description(name);
+        label.FontSize = 12.5;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        return new Grid { ColumnDefinitions = new("*,1.65*"), ColumnSpacing = 6, Children = { label, Ui.Column(control, 1) } };
+    }
+
+    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? "#41678F" : "#AEBED0");
+
+#pragma warning disable CS0618
+    private void OnDragOver(object? sender, DragEventArgs args)
+    {
+        var canDrop = !_running && args.Data.Contains(DataFormats.Files);
+        args.DragEffects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
+        Highlight(canDrop);
+        args.Handled = true;
+    }
+
+    private void OnDrop(object? sender, DragEventArgs args)
+    {
+        Highlight(false);
+        args.Handled = true;
+        if (_running) return;
+        var paths = args.Data.GetFiles()?
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
+        if (paths is { Length: > 0 })
+            _controller.Run(() => AddPathsAsync(paths));
+    }
+#pragma warning restore CS0618
+
+    private async Task PickFilesAsync()
+    {
+        if (_running || TopLevel.GetTopLevel(this) is not { } owner) return;
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择要缩放的图片",
+            AllowMultiple = true,
+            FileTypeFilter = [ImageFileType]
+        });
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => p is not null).Cast<string>().ToArray();
+        if (paths.Length > 0) await AddPathsAsync(paths);
+    }
+
+    private async Task PickOutputFolderAsync()
+    {
+        if (_running || TopLevel.GetTopLevel(this) is not { } owner) return;
+        var folders = await owner.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择输出文件夹",
+            AllowMultiple = false
+        });
+        if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder)
+        {
+            _customOutputDirectory = folder;
+            _customFolderLabel.Text = folder;
+            ToolTip.SetTip(_customFolderLabel, folder);
+        }
+    }
+
+    internal async Task AddPathsAsync(IEnumerable<string> paths)
+    {
+        var collected = await Task.Run(() => ImageResizer.CollectImageFiles(paths));
+        if (collected.Count == 0)
+        {
+            if (_items.Count == 0) _status.Text = "未找到支持的图片（PNG/JPG/WebP/BMP）";
+            return;
+        }
+
+        var existing = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
+        var toRead = collected.Where(p => !existing.Contains(p)).ToArray();
+        if (toRead.Length == 0) return;
+
+        var loaded = await Task.Run(() => toRead.Select(ImageResizer.TryReadItem).Where(i => i is not null).Cast<ImageQueueItem>().ToList());
+        if (loaded.Count == 0)
+        {
+            _status.Text = "无法读取所选图片";
+            return;
+        }
+
+        _items.AddRange(loaded);
+        _results.Clear();
+        _openOutput.IsVisible = false;
+        RefreshQueueView();
+        UpdateActionState();
+    }
+
+    internal ImageResizeOptions BuildOptions()
+    {
+        var mode = _modeIndex() == 1 ? ImageResizeMode.Dimensions : ImageResizeMode.Percentage;
+
+        double percentage;
+        var presetIdx = _percentageCombo.SelectedIndex;
+        if (presetIdx >= 0 && presetIdx < PercentagePresets.Length)
+            percentage = PercentagePresets[presetIdx];
+        else
+            percentage = double.TryParse(_percentageBox.Text, out var pct) && pct > 0 ? pct : 50;
+
+        int? width = int.TryParse(_widthBox.Text, out var w) && w > 0 ? w : null;
+        int? height = int.TryParse(_heightBox.Text, out var h) && h > 0 ? h : null;
+
+        var format = _formatCombo.SelectedIndex switch
+        {
+            1 => ImageOutputFormat.Png,
+            2 => ImageOutputFormat.Jpeg,
+            3 => ImageOutputFormat.Webp,
+            _ => ImageOutputFormat.KeepOriginal
+        };
+
+        var qualityIdx = Math.Clamp(_qualityCombo.SelectedIndex, 0, QualityValues.Length - 1);
+        var quality = QualityValues[qualityIdx];
+
+        var dest = _destinationCombo.SelectedIndex switch
+        {
+            1 => ImageOutputDestination.CustomFolder,
+            2 => ImageOutputDestination.OverwriteOriginal,
+            _ => ImageOutputDestination.Subfolder
+        };
+
+        return new ImageResizeOptions(
+            Mode: mode,
+            Percentage: percentage,
+            TargetWidth: width,
+            TargetHeight: height,
+            KeepAspectRatio: _keepAspectCheck.IsChecked ?? true,
+            OnlyShrink: _onlyShrinkCheck.IsChecked ?? false,
+            OutputFormat: format,
+            Quality: quality,
+            Destination: dest,
+            CustomOutputDirectory: _customOutputDirectory);
+    }
+
+    private void OnOptionsChanged()
+    {
+        UpdateModeVisibility();
+        UpdateQualityVisibility();
+        RefreshQueueView();
+    }
+
+    private void UpdateModeVisibility()
+    {
+        var isDimensions = _modeIndex() == 1;
+        _percentageSection.IsVisible = !isDimensions;
+        _dimensionsSection.IsVisible = isDimensions;
+        _customPercentageRow.IsVisible = !isDimensions && _percentageCombo.SelectedIndex >= PercentagePresets.Length;
+    }
+
+    private void UpdateQualityVisibility()
+    {
+        // PNG is lossless; quality applies to JPEG, WebP, or KeepOriginal.
+        _qualityRow.IsVisible = _formatCombo.SelectedIndex != 1;
+    }
+
+    private void OnDestinationChanged()
+    {
+        _customFolderRow.IsVisible = _destinationCombo.SelectedIndex == 1;
+        if (_destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
+            _controller.Run(PickOutputFolderAsync);
+    }
+
+    private void RefreshQueueView()
+    {
+        var hasItems = _items.Count > 0;
+        _headerAdd.IsVisible = hasItems;
+        _headerClear.IsVisible = hasItems;
+        _leftBody.Content = hasItems ? _queueDock : _emptyDropzone;
+
+        if (!hasItems)
+        {
+            _queueList.Children.Clear();
+            _status.Text = "等待导入图片";
+            return;
+        }
+
+        _queueSummary.Text = $"共 {_items.Count} 张图片";
+        var options = BuildOptions();
+        _queueList.Children.Clear();
+
+        foreach (var item in _items)
+        {
+            var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
+            var sizeText = $"{item.Width} × {item.Height} → {target.Width} × {target.Height}";
+
+            string? resultText = null;
+            IBrush resultBrush = Brush.Parse(DesignTokens.Hint);
+            if (_results.TryGetValue(item.SourcePath, out var res))
+            {
+                if (res.Succeeded)
+                {
+                    resultText = "已完成";
+                    resultBrush = Brush.Parse(DesignTokens.Ready);
+                }
+                else
+                {
+                    resultText = $"失败：{res.ErrorMessage}";
+                    resultBrush = Brush.Parse(DesignTokens.Error);
+                }
+            }
+
+            var nameBlock = Ui.Text(item.FileName, 13);
+            nameBlock.FontWeight = FontWeight.Medium;
+            nameBlock.TextTrimming = TextTrimming.CharacterEllipsis;
+
+            var detailText = resultText is null ? sizeText : $"{sizeText} · {resultText}";
+            var detailBlock = Ui.Caption(detailText);
+            detailBlock.Foreground = resultBrush;
+
+            var info = new StackPanel { Spacing = 2, Children = { nameBlock, detailBlock } };
+            var remove = Ui.IconButton(IconKind.Close, $"移除 {item.FileName}", () => RemoveItem(item.SourcePath));
+            remove.IsEnabled = !_running;
+
+            var row = new Grid
+            {
+                ColumnDefinitions = new("*,Auto"),
+                ColumnSpacing = 8,
+                Children = { info, Ui.Column(remove, 1) }
+            };
+            _queueList.Children.Add(new Border
+            {
+                Padding = new Thickness(10, 8),
+                CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
+                Background = Brush.Parse("#F7F9FB"),
+                BorderBrush = Brush.Parse("#E6ECF2"),
+                BorderThickness = new Thickness(1),
+                Child = row
+            });
+        }
+
+        if (!_running && _results.Count == 0)
+            _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
+    }
+
+    private void RemoveItem(string sourcePath)
+    {
+        if (_running) return;
+        _items.RemoveAll(i => string.Equals(i.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        _results.Remove(sourcePath);
+        RefreshQueueView();
+        UpdateActionState();
+    }
+
+    private void ClearQueue()
+    {
+        if (_running) return;
+        _items.Clear();
+        _results.Clear();
+        _progress.IsVisible = false;
+        _openOutput.IsVisible = false;
+        RefreshQueueView();
+        UpdateActionState();
+    }
+
+    private void UpdateActionState()
+    {
+        var canRun = _running || _items.Count > 0;
+        _actionButton.IsEnabled = canRun;
+        _actionButton.Classes.Set("accent", canRun);
+        _actionButton.Content = _running ? "取消缩放" : "开始缩放";
+        _headerAdd.IsEnabled = !_running;
+        _headerClear.IsEnabled = !_running;
+        _enableModes(!_running);
+        _percentageCombo.IsEnabled = !_running;
+        _percentageBox.IsEnabled = !_running;
+        _widthBox.IsEnabled = !_running;
+        _heightBox.IsEnabled = !_running;
+        _keepAspectCheck.IsEnabled = !_running;
+        _onlyShrinkCheck.IsEnabled = !_running;
+        _formatCombo.IsEnabled = !_running;
+        _qualityCombo.IsEnabled = !_running;
+        _destinationCombo.IsEnabled = !_running;
+    }
+
+    private async Task ExecuteOrCancelAsync()
+    {
+        if (_running)
+        {
+            _batchCancellation?.Cancel();
+            return;
+        }
+
+        if (_items.Count == 0) return;
+
+        var options = BuildOptions();
+        if (options.Destination == ImageOutputDestination.CustomFolder && string.IsNullOrWhiteSpace(options.CustomOutputDirectory))
+        {
+            await PickOutputFolderAsync();
+            options = BuildOptions();
+            if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
+        }
+
+        if (options.Destination == ImageOutputDestination.OverwriteOriginal && TopLevel.GetTopLevel(this) is Window owner)
+        {
+            var confirmed = await new ConfirmWindow(
+                "覆盖原文件？",
+                "覆盖原文件",
+                $"将直接替换选中的 {_items.Count} 张原图，无法撤销。",
+                destructive: true).ShowDialog<bool>(owner);
+            if (!confirmed) return;
+        }
+
+        _running = true;
+        _results.Clear();
+        _openOutput.IsVisible = false;
+        _progress.Value = 0;
+        _progress.IsVisible = true;
+        _status.Text = $"正在缩放 0 / {_items.Count}…";
+        UpdateActionState();
+        RefreshQueueView();
+
+        using var cts = _batchCancellation = new CancellationTokenSource();
+        try
+        {
+            var progress = new Progress<ImageBatchProgress>(p =>
+            {
+                _results[p.LastResult.SourcePath] = p.LastResult;
+                _progress.Value = p.Total > 0 ? p.Completed * 100.0 / p.Total : 100;
+                _status.Text = $"正在缩放 {p.Completed} / {p.Total}…";
+                RefreshQueueView();
+            });
+
+            var results = await ImageResizer.ResizeBatchAsync(_items.ToArray(), options, progress, cts.Token);
+            var succeeded = results.Count(r => r.Succeeded);
+            var failed = results.Count - succeeded;
+            var firstOut = results.FirstOrDefault(r => r.Succeeded && r.OutputPath is not null)?.OutputPath;
+            _lastOutputDirectory = firstOut is not null ? System.IO.Path.GetDirectoryName(firstOut) : null;
+            _openOutput.IsVisible = _lastOutputDirectory is not null;
+
+            _status.Text = failed == 0
+                ? $"已完成 {succeeded} 张图片缩放"
+                : $"完成 {succeeded} 张，失败 {failed} 张";
+        }
+        catch (OperationCanceledException)
+        {
+            _status.Text = "已取消缩放";
+        }
+        finally
+        {
+            _batchCancellation = null;
+            _running = false;
+            UpdateActionState();
+            RefreshQueueView();
+        }
+    }
+
+    private void OpenLastOutputFolder()
+    {
+        if (string.IsNullOrWhiteSpace(_lastOutputDirectory) || !Directory.Exists(_lastOutputDirectory)) return;
+        Process.Start(new ProcessStartInfo(_lastOutputDirectory) { UseShellExecute = true });
+    }
+}
