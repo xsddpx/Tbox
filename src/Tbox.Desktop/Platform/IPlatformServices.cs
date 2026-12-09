@@ -91,6 +91,7 @@ public interface IPlatformServices : IDisposable
     void PrepareCaptureOverlay(nint handle, bool clickThrough);
     IRegionRecorder CreateRecorder(RecordingArea area, bool systemAudio, bool cursor, int framesPerSecond);
     IFolderNavigation CreateFolderNavigation();
+    bool SupportsNewFolderWithSelection => false;
     IStartupRegistration CreateStartupRegistration();
     // 速览 is Windows only; other platforms keep their own file previews.
     IQuickLookSource? CreateQuickLook() => null;

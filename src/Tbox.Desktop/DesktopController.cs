@@ -82,6 +82,7 @@ public sealed class DesktopController : IDisposable
         : HasHotkeyConflictFor(HotkeyAction.Folder);
     public bool HasHotkeyConflictFor(HotkeyAction action) => _hotkeys.Conflicts.Contains(action);
     internal bool SupportsQuickLook => _quickLook is not null;
+    internal bool SupportsNewFolderWithSelection => Platform.SupportsNewFolderWithSelection;
     internal QuickLookWindow? QuickLookWindow => _quickLookWindow;
     public Shortcut ShortcutFor(HotkeyAction action) => ShortcutPolicy.Effective(_settings.Hotkeys, action, OperatingSystem.IsMacOS());
     public bool IsDefaultShortcut(HotkeyAction action) => ShortcutFor(action) == ShortcutPolicy.Default(action, OperatingSystem.IsMacOS());
@@ -336,6 +337,9 @@ public sealed class DesktopController : IDisposable
         await UpdateSettingsAsync(settings => settings with { ShowFolderJumpBar = enabled });
         _folderBar.Sync();
     }
+
+    public Task SetNewFolderWithSelectionAsync(bool enabled) =>
+        UpdateSettingsAsync(settings => settings with { NewFolderWithSelectionEnabled = enabled });
 
     internal async Task SetQuickLookAsync(QuickLookSettings settings)
     {

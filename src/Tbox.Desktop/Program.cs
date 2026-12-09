@@ -10,6 +10,14 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args.Contains("--quit")) { SingleInstance.RequestExit(); return 0; }
+        if (args.Contains("--com-server"))
+        {
+#if WINDOWS
+            return Platform.WindowsExplorerCommandServer.Run();
+#else
+            return 0;
+#endif
+        }
         if (args.Contains("--version"))
         {
             Console.WriteLine(typeof(Program).Assembly.GetName().Version);

@@ -2,10 +2,12 @@
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+  xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 rescap">
+  IgnorableNamespaces="uap uap5 com desktop4 rescap">
   <!-- Retain the original family and App ID so this is an upgrade, not a second app. -->
-  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.176.0" ProcessorArchitecture="x64" />
+  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.177.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Tbox</DisplayName>
     <PublisherDisplayName>Tbox</PublisherDisplayName>
@@ -28,6 +30,23 @@
         <uap5:Extension Category="windows.startupTask" Executable="Tbox.Desktop.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask TaskId="TboxStartupTask" Enabled="false" DisplayName="Tbox" />
         </uap5:Extension>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="Tbox.Desktop.exe" Arguments="--com-server" DisplayName="Tbox Shell Extension">
+              <com:Class Id="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <desktop4:ItemType Type="*">
+              <desktop4:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+            </desktop4:ItemType>
+            <desktop4:ItemType Type="Directory">
+              <desktop4:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+            </desktop4:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
       </Extensions>
     </Application>
   </Applications>

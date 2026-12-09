@@ -21,6 +21,7 @@ public sealed record AppSettings
 {
     public bool FolderJumpEnabled { get; init; } = true;
     public bool ShowFolderJumpBar { get; init; } = true;
+    public bool NewFolderWithSelectionEnabled { get; init; } = true;
     public string[]? FavoriteFolders { get; init; }
     public string[]? RecentFolderJumps { get; init; }
     public bool ScreenPasteEnabled { get; init; } = true;

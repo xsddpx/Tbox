@@ -52,6 +52,7 @@ public sealed class MainWindow : Window
     // 文件夹跳转
     private readonly ToggleSwitch _folderToggle = Switch("启用文件夹跳转");
     private readonly ToggleSwitch _folderBarToggle = Switch("显示文件对话框跳转栏");
+    private readonly ToggleSwitch _newFolderWithSelectionToggle = Switch("用所选项目新建文件夹");
     private readonly Button _folderPermission;
     private readonly ToolBanner _folderHero;
     // 速览 (Windows only)
@@ -247,6 +248,7 @@ public sealed class MainWindow : Window
         _captureToggle.IsChecked = capture; _folderToggle.IsChecked = folders;
         _folderBarToggle.IsChecked = settings.ShowFolderJumpBar;
         _folderBarToggle.IsEnabled = folders;
+        _newFolderWithSelectionToggle.IsChecked = settings.NewFolderWithSelectionEnabled;
         _startupToggle.IsChecked = _controller.Startup.Enabled; _failureToggle.IsChecked = settings.ShowFailureNotifications;
         _systemScreenshotShortcutToggle.IsChecked = settings.TakeOverSystemScreenshotShortcut;
         _updating = false;
@@ -383,6 +385,7 @@ public sealed class MainWindow : Window
         On(_systemScreenshotShortcutToggle, _controller.SetSystemScreenshotShortcutTakeoverAsync);
         On(_folderToggle, enabled => _controller.SetModulesAsync(null, enabled));
         On(_folderBarToggle, _controller.SetFolderJumpBarAsync);
+        On(_newFolderWithSelectionToggle, _controller.SetNewFolderWithSelectionAsync);
         On(_startupToggle, _controller.SetStartupAsync);
         On(_failureToggle, _controller.SetFailureNotificationsAsync);
         On(_quickLookToggle, enabled => _controller.SetQuickLookAsync(_controller.Settings.QuickLook with { Enabled = enabled }));
@@ -467,9 +470,18 @@ public sealed class MainWindow : Window
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
         };
-        AddPage(MainPage.Folders, PageHeader("文件夹跳转", _folderToggle),
+        var folderContent = new List<Control>
+        {
+            PageHeader("文件夹跳转", _folderToggle),
             Spaced(_folderHero, 12), Ui.GroupHeader("文件对话框"),
-            Ui.Rows(new SettingsLine("显示跳转栏", "在打开或保存对话框旁显示文件夹、搜索、收藏和最近跳转", _folderBarToggle)));
+            Ui.Rows(new SettingsLine("显示跳转栏", "在打开或保存对话框旁显示文件夹、搜索、收藏和最近跳转", _folderBarToggle))
+        };
+        if (_controller.SupportsNewFolderWithSelection)
+        {
+            folderContent.Add(Ui.GroupHeader("资源管理器右键菜单"));
+            folderContent.Add(Ui.Rows(new SettingsLine("用所选项目新建文件夹", "在资源管理器右键选中文件或文件夹，直接收纳到新建文件夹", _newFolderWithSelectionToggle)));
+        }
+        AddPage(MainPage.Folders, folderContent.ToArray());
 
         if (_controller.SupportsQuickLook)
             AddPage(MainPage.QuickLook, PageHeader("速览", _quickLookToggle), Spaced(_quickLookHero, 12), _quickLookSettings);
