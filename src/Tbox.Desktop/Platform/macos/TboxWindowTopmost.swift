@@ -74,12 +74,15 @@ private final class WindowMirror: NSObject, SCStreamOutput, SCStreamDelegate, NS
         self.changed = changed
         self.remove = remove
 
-        let scale = min(1, 440 / window.frame.width, 300 / window.frame.height)
-        let size = CGSize(width: max(160, window.frame.width * scale), height: max(80, window.frame.height * scale))
         let referenceTop = NSScreen.screens.first?.frame.maxY ?? 0
         let center = CGPoint(x: window.frame.midX, y: referenceTop - window.frame.midY)
         let screen = NSScreen.screens.first { $0.frame.contains(center) } ?? NSScreen.main
         let area = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 800, height: 600)
+        let maxWidth = min(640, max(320, area.width * 0.45))
+        let maxHeight = min(560, max(300, area.height * 0.55))
+        let scale = min(1, maxWidth / window.frame.width, maxHeight / window.frame.height)
+        let size = CGSize(width: max(80, (window.frame.width * scale).rounded()),
+            height: max(80, (window.frame.height * scale).rounded()))
         let inset = CGFloat(18 + (offset % 6) * 24)
         let rectangle = CGRect(x: max(area.minX, area.maxX - size.width - inset),
             y: max(area.minY, area.maxY - size.height - 30 - inset), width: size.width, height: size.height)
@@ -88,11 +91,14 @@ private final class WindowMirror: NSObject, SCStreamOutput, SCStreamDelegate, NS
         super.init()
         panel.title = "实时浮窗 · \(title)"
         panel.isReleasedWhenClosed = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
         panel.level = .floating
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.contentMinSize = CGSize(width: 160, height: 80)
+        panel.contentMinSize = CGSize(width: min(160, size.width), height: min(80, size.height))
+        panel.contentAspectRatio = size
         panel.delegate = self
 
         let body = NSView(frame: CGRect(origin: .zero, size: size))
@@ -100,7 +106,11 @@ private final class WindowMirror: NSObject, SCStreamOutput, SCStreamDelegate, NS
         video.frame = body.bounds
         video.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
         video.videoGravity = .resizeAspect
-        body.layer?.backgroundColor = NSColor.black.cgColor
+        video.backgroundColor = NSColor.clear.cgColor
+        body.layer?.backgroundColor = NSColor.clear.cgColor
+        body.layer?.masksToBounds = true
+        body.layer?.cornerRadius = 10
+        body.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         body.layer?.addSublayer(video)
         body.layer?.borderColor = NSColor(srgbRed: 109 / 255, green: 74 / 255, blue: 232 / 255, alpha: 1).cgColor
         let button = NSButton(frame: body.bounds)
@@ -119,10 +129,11 @@ private final class WindowMirror: NSObject, SCStreamOutput, SCStreamDelegate, NS
     func start(_ window: SCWindow) async throws {
         let filter = SCContentFilter(desktopIndependentWindow: window)
         let config = SCStreamConfiguration()
-        let scale = min(CGFloat(filter.pointPixelScale), 1280 / window.frame.width, 900 / window.frame.height)
+        let scale = min(CGFloat(filter.pointPixelScale), 1440 / window.frame.width, 1280 / window.frame.height)
         config.width = max(1, Int(window.frame.width * scale))
         config.height = max(1, Int(window.frame.height * scale))
         config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.backgroundColor = NSColor.clear.cgColor
         config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
         config.queueDepth = 3
         config.showsCursor = false
