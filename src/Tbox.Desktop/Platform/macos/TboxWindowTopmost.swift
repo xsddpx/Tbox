@@ -133,7 +133,6 @@ private final class WindowMirror: NSObject, SCStreamOutput, SCStreamDelegate, NS
         config.width = max(1, Int(window.frame.width * scale))
         config.height = max(1, Int(window.frame.height * scale))
         config.pixelFormat = kCVPixelFormatType_32BGRA
-        config.backgroundColor = NSColor.clear.cgColor
         config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
         config.queueDepth = 3
         config.showsCursor = false
