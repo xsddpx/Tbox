@@ -68,25 +68,28 @@ public sealed class ImageResizePolicyTests
     [Fact]
     public void resolveOutputPathCreatesSubfolderAndAvoidsCollisions()
     {
-        var source = Path.Combine("/tmp", "photos", "cat.jpg");
+        var root = Path.Combine(Path.GetTempPath(), "tbox-image-resize-tests");
+        var source = Path.Combine(root, "photos", "cat.jpg");
         var options = new ImageResizeOptions(Destination: ImageOutputDestination.Subfolder);
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            Path.Combine("/tmp", "photos", "resized", "cat.jpg")
+            Path.Combine(root, "photos", "resized", "cat.jpg")
         };
 
         var output = ImageResizePolicy.ResolveOutputPath(source, options, existing.Contains);
-        Assert.Equal(Path.Combine("/tmp", "photos", "resized", "cat_1.jpg"), output);
+        Assert.Equal(Path.Combine(root, "photos", "resized", "cat_1.jpg"), output);
     }
 
     [Fact]
     public void resolveOutputPathSupportsCustomFolderAndOverwrite()
     {
-        var source = Path.Combine("/tmp", "photos", "pic.png");
+        var root = Path.Combine(Path.GetTempPath(), "tbox-image-resize-tests");
+        var source = Path.Combine(root, "photos", "pic.png");
+        var outputDirectory = Path.Combine(root, "out");
         var custom = ImageResizePolicy.ResolveOutputPath(source,
-            new ImageResizeOptions(OutputFormat: ImageOutputFormat.Webp, Destination: ImageOutputDestination.CustomFolder, CustomOutputDirectory: "/tmp/out"),
+            new ImageResizeOptions(OutputFormat: ImageOutputFormat.Webp, Destination: ImageOutputDestination.CustomFolder, CustomOutputDirectory: outputDirectory),
             _ => false);
-        Assert.Equal(Path.Combine("/tmp", "out", "pic.webp"), custom);
+        Assert.Equal(Path.Combine(outputDirectory, "pic.webp"), custom);
 
         var overwrite = ImageResizePolicy.ResolveOutputPath(source,
             new ImageResizeOptions(OutputFormat: ImageOutputFormat.KeepOriginal, Destination: ImageOutputDestination.OverwriteOriginal),
