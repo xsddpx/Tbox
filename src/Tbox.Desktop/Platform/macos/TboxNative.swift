@@ -338,7 +338,8 @@ public func moveToPointer(_ pointer: UnsafeRawPointer?) {
     let reveal = target.alphaValue == 0
     target.animationBehavior = .none
     let point = NSEvent.mouseLocation
-    if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main {
+    if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main,
+       target.frame.width > 0, target.frame.height > 0 {
         let area = screen.visibleFrame
         let ratio = min(1, min(area.width / target.frame.width, area.height / target.frame.height))
         let size = NSSize(width: target.frame.width * ratio, height: target.frame.height * ratio)

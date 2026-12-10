@@ -227,7 +227,7 @@ internal sealed class LongPreview : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        if (Picture is not { } picture) return;
+        if (Picture is not { } picture || SourceSize.Width <= 0 || SourceSize.Height <= 0 || Bounds.Width <= 0 || Bounds.Height <= 0) return;
         var ratio = Math.Min(Bounds.Width / SourceSize.Width, Bounds.Height / SourceSize.Height);
         var size = new Size(SourceSize.Width * ratio, SourceSize.Height * ratio);
         var left = (Bounds.Width - size.Width) / 2;

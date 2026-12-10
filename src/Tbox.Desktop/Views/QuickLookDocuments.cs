@@ -290,17 +290,24 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
     private Svg.Skia.SKSvg? _svg;
     private SKRect _bounds;
     private Bitmap? _bitmap;
+    private bool _disposed;
 
     public override bool EffectivePixels => false;
 
     public override async Task<(double Width, double Height)?> MeasureAsync(CancellationToken cancellationToken)
     {
-        _svg = await Task.Run(() =>
+        var loaded = await Task.Run(() =>
         {
             var svg = new Svg.Skia.SKSvg();
             if (svg.Load(Path) is null) { svg.Dispose(); throw new InvalidDataException("无法读取 SVG。"); }
             return svg;
         }, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            loaded.Dispose();
+            return null;
+        }
+        _svg = loaded;
         _bounds = _svg.Picture!.CullRect;
         // Icons drawn at 16 or 24 units would open in a window larger than themselves; show them at 100% within it.
         var (width, height) = _bounds.Width > 0 && _bounds.Height > 0 ? (_bounds.Width, _bounds.Height) : ((float)Fallback, (float)Fallback);
@@ -320,7 +327,8 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
         var width = Math.Max(1, (int)Math.Ceiling(_bounds.Width * scale)); var height = Math.Max(1, (int)Math.Ceiling(_bounds.Height * scale));
         var pixels = await Task.Run(() =>
         {
-            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+                ?? throw new InvalidOperationException("无法创建 SVG 渲染画布。");
             surface.Canvas.Clear(SKColors.Transparent);
             surface.Canvas.Scale((float)scale);
             surface.Canvas.Translate(-_bounds.Left, -_bounds.Top);
@@ -329,6 +337,7 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
             using var bitmap = SKBitmap.FromImage(image);
             return bitmap.Bytes;
         }, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
         var writeable = new WriteableBitmap(new PixelSize(width, height), new Vector(96 * scale, 96 * scale), PixelFormat.Bgra8888, AlphaFormat.Premul);
         using (var target = writeable.Lock())
             for (var row = 0; row < height; row++)
@@ -349,7 +358,7 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
         return new DrawingBrush(tile) { TileMode = TileMode.Tile, DestinationRect = new RelativeRect(0, 0, 16, 16, RelativeUnit.Absolute) };
     }
 
-    public override void Dispose() { _bitmap?.Dispose(); _bitmap = null; _svg?.Dispose(); _svg = null; }
+    public override void Dispose() { _disposed = true; _bitmap?.Dispose(); _bitmap = null; _svg?.Dispose(); _svg = null; }
 }
 
 // 7z and rar listings through SharpCompress, into the same tree and totals as zip and tar.

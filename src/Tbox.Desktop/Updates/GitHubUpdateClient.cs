@@ -78,7 +78,11 @@ internal sealed class GitHubUpdateClient : IDisposable
             }
             finally { redirected?.Dispose(); }
         }
-        finally { if (File.Exists(partial)) File.Delete(partial); }
+        finally
+        {
+            try { if (File.Exists(partial)) File.Delete(partial); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     internal static bool IsAssetLocation(Uri? uri) => uri is { IsAbsoluteUri: true, Scheme: "https", IsDefaultPort: true } &&

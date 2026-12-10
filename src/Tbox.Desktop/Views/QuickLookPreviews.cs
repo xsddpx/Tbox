@@ -111,12 +111,18 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
     {
         if (QuickLookPolicy.IsAnimatable(Path) && await Task.Run(() => DecodeFrames(cancellationToken), cancellationToken) is { } frames)
         {
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                foreach (var frame in frames) frame.Bitmap.Dispose();
+                return;
+            }
             _bitmaps.AddRange(frames.Select(frame => frame.Bitmap));
             _image.Source = frames[0].Bitmap;
             var index = 0;
             _animation = new DispatcherTimer { Interval = frames[0].Duration };
             _animation.Tick += (_, _) =>
             {
+                if (_disposed) return;
                 index = (index + 1) % frames.Count;
                 _image.Source = frames[index].Bitmap; _animation.Interval = frames[index].Duration;
             };
@@ -124,18 +130,26 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
             return;
         }
         // The window is at most 80% of the monitor, so decoding beyond the monitor's pixels adds nothing.
-        var width = Math.Min(_pixels.Width, Context.MonitorWidth); var height = Math.Min(_pixels.Height, Context.MonitorHeight);
+        if (_pixels.Width <= 0 || _pixels.Height <= 0) throw new InvalidDataException("图片尺寸无效。");
+        var width = Math.Max(1, Math.Min(_pixels.Width, Context.MonitorWidth));
+        var height = Math.Max(1, Math.Min(_pixels.Height, Context.MonitorHeight));
         Bitmap? bitmap;
         try
         {
+            var decodeWidth = Math.Max(1, (int)Math.Min(width, height * (double)_pixels.Width / _pixels.Height));
             bitmap = _systemCodec ? await Context.Source.DecodeImageAsync(Path, width, height, cancellationToken)
-                : await Task.Run(() => { using var stream = File.OpenRead(Path); return Bitmap.DecodeToWidth(stream, (int)Math.Min(width, height * (double)_pixels.Width / _pixels.Height)); }, cancellationToken);
+                : await Task.Run(() => { using var stream = File.OpenRead(Path); return Bitmap.DecodeToWidth(stream, decodeWidth); }, cancellationToken);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             // Peek falls back to the shell thumbnail when the full image cannot be decoded.
             bitmap = await Context.Source.ThumbnailAsync(Path, Math.Max(width, height), thumbnailOnly: true, cancellationToken);
             if (bitmap is null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        }
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            bitmap.Dispose();
+            return;
         }
         _bitmaps.Add(bitmap);
         _image.Source = bitmap;
@@ -202,8 +216,12 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
         finally { foreach (var bitmap in decoded) bitmap.Dispose(); }
     }
 
+    private bool _disposed;
+
     public override void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _animation?.Stop();
         _image.Source = null;
         foreach (var bitmap in _bitmaps) bitmap.Dispose();
@@ -220,10 +238,16 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     private readonly TextBlock _error = new() { FontSize = 14, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, IsVisible = false,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24) };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private static readonly IBrush IconBrush = Brush.Parse("#1A1B22");
+    private readonly LineIcon _playIcon = new(IconKind.Play, brush: IconBrush) { Width = 16, Height = 16 };
+    private readonly LineIcon _pauseIcon = new(IconKind.Pause, brush: IconBrush) { Width = 16, Height = 16 };
+    private readonly object _mediaLock = new();
     private Button? _play;
     private LibVLCSharp.Shared.Media? _media;
     private MediaPlayer? _player;
     private bool _updating, _disposed;
+    private bool? _lastPlaying;
+    internal Task DisposalTask { get; private set; } = Task.CompletedTask;
 
     public override bool EffectivePixels => false;
     public override bool HasTooltip => true;
@@ -231,9 +255,11 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     public override async Task<(double Width, double Height)?> MeasureAsync(CancellationToken cancellationToken)
     {
         var engine = await Context.Engine();
-        cancellationToken.ThrowIfCancellationRequested();
-        _media = new LibVLCSharp.Shared.Media(engine, Path, FromType.FromPath);
-        await _media.Parse(MediaParseOptions.ParseLocal, 3000, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return null;
+        var media = new LibVLCSharp.Shared.Media(engine, Path, FromType.FromPath);
+        _media = media;
+        await media.Parse(MediaParseOptions.ParseLocal, 3000, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return null;
         BuildView();
         foreach (var track in _media.Tracks)
         {
@@ -264,19 +290,24 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
-        if (_media is null) return;
+        if (_media is null || _disposed) return;
         var engine = await Context.Engine();
-        cancellationToken.ThrowIfCancellationRequested();
-        _player = new MediaPlayer(engine);
-        _player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
+        var player = new MediaPlayer(engine);
+        lock (_mediaLock)
+        {
+            if (_disposed) { player.Dispose(); return; }
+            _player = player;
+        }
+        player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             if (_disposed) return;
             _error.Text = $"你的设备不支持 {System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant()} 格式。";
             _error.IsVisible = true;
         });
-        _video.MediaPlayer = _player;
+        _video.MediaPlayer = player;
         // Peek plays videos automatically and does not loop them.
-        _player.Play(_media);
+        player.Play(_media);
         _timer.Start();
     }
 
@@ -284,7 +315,19 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     {
         if (_player is not { } player || _disposed) return;
         if (player.IsPlaying) player.Pause();
-        else if (player.State == VLCState.Ended) { var media = _media; Task.Run(() => { player.Stop(); player.Play(media!); }); }
+        else if (player.State == VLCState.Ended)
+        {
+            var media = _media;
+            _ = Task.Run(() =>
+            {
+                lock (_mediaLock)
+                {
+                    if (_disposed || media is null) return;
+                    try { player.Stop(); player.Play(media); }
+                    catch (Exception error) { AppLog.Write("QuickLook video replay: " + error.GetType().Name); }
+                }
+            });
+        }
         else player.Play();
         Update();
     }
@@ -296,21 +339,35 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
         _position.Maximum = Math.Max(1, player.Length); _position.Value = Math.Max(0, player.Time);
         _updating = false;
         _time.Text = $"{RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, player.Time)))} / {RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, player.Length)))}";
-        if (_play is not null) _play.Content = new LineIcon(player.IsPlaying ? IconKind.Pause : IconKind.Play, brush: Brush.Parse("#1A1B22")) { Width = 16, Height = 16 };
+        var playing = player.IsPlaying;
+        if (_play is not null && _lastPlaying != playing)
+        {
+            _lastPlaying = playing;
+            _play.Content = playing ? _pauseIcon : _playIcon;
+        }
     }
 
     public override void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        MediaPlayer? player;
+        LibVLCSharp.Shared.Media? media;
+        lock (_mediaLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            player = _player; _player = null;
+            media = _media; _media = null;
+        }
         _timer.Stop();
-        var player = _player; var media = _media;
         _video.MediaPlayer = null;
         // Stopping LibVLC can block for a moment; the file handle is released when it returns.
-        Task.Run(() =>
+        DisposalTask = Task.Run(() =>
         {
-            try { player?.Stop(); player?.Dispose(); media?.Dispose(); }
-            catch (Exception error) { AppLog.Write("QuickLook video release: " + error.GetType().Name); }
+            lock (_mediaLock)
+            {
+                try { player?.Stop(); player?.Dispose(); media?.Dispose(); }
+                catch (Exception error) { AppLog.Write("QuickLook video release: " + error.GetType().Name); }
+            }
         });
     }
 }
@@ -324,7 +381,7 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
     private readonly DispatcherTimer _render = new() { Interval = TimeSpan.FromMilliseconds(80) };
     private readonly CancellationTokenSource _stop = new();
     private IQuickLookPdf? _document;
-    private bool _rendering;
+    private bool _rendering, _renderPending, _disposed;
 
     private sealed class Page(Border frame, Image image, double ratio)
     {
@@ -337,7 +394,13 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
-        _document = await Context.Source.OpenPdfAsync(Path, cancellationToken);
+        var document = await Context.Source.OpenPdfAsync(Path, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            document.Dispose();
+            return;
+        }
+        _document = document;
         for (var index = 0; index < _document.PageCount; index++)
         {
             var (width, height) = _document.PageSize(index);
@@ -381,10 +444,12 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
 
     private async Task RenderVisibleAsync()
     {
-        if (_rendering || _document is null || _stop.IsCancellationRequested) return;
+        if (_document is null || _disposed || _stop.IsCancellationRequested) return;
+        if (_rendering) { _renderPending = true; return; }
         _rendering = true;
         try
         {
+            var token = _stop.Token;
             var top = _scroll.Offset.Y; var height = Math.Max(1, _scroll.Viewport.Height);
             var pixels = (int)Math.Round(PageWidth * Context.Scale);
             for (var index = 0; index < _items.Count; index++)
@@ -400,8 +465,8 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
                     continue;
                 }
                 if (page.RenderedWidth == pixels) continue;
-                var bitmap = await _document.RenderAsync(index, pixels, _stop.Token);
-                if (_stop.IsCancellationRequested) { bitmap.Dispose(); return; }
+                var bitmap = await _document.RenderAsync(index, pixels, token);
+                if (_disposed || token.IsCancellationRequested) { bitmap.Dispose(); return; }
                 var previous = page.Bitmap;
                 page.Bitmap = bitmap; page.RenderedWidth = pixels; page.Image.Source = bitmap;
                 previous?.Dispose();
@@ -409,14 +474,25 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { AppLog.Write("QuickLook PDF render: " + error.GetType().Name); }
-        finally { _rendering = false; }
+        finally
+        {
+            _rendering = false;
+            if (_renderPending && !_disposed && !_stop.IsCancellationRequested)
+            {
+                _renderPending = false;
+                _ = RenderVisibleAsync();
+            }
+        }
     }
 
     public override void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _stop.Cancel(); _render.Stop();
         foreach (var page in _items) { page.Image.Source = null; page.Bitmap?.Dispose(); page.Bitmap = null; }
-        _document?.Dispose();
+        _document?.Dispose(); _document = null;
+        _stop.Dispose();
     }
 }
 
@@ -483,6 +559,7 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context) : Qui
 {
     private readonly CancellationTokenSource _stop = new();
     private Bitmap? _icon;
+    private bool _disposed;
 
     public override Task<(double Width, double Height)?> MeasureAsync(CancellationToken cancellationToken) =>
         Task.FromResult<(double, double)?>((QuickLookPolicy.InfoWidth, QuickLookPolicy.InfoHeight));
@@ -493,7 +570,13 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context) : Qui
         var info = directory ? (FileSystemInfo)new DirectoryInfo(Path) : new FileInfo(Path);
         if (!info.Exists) throw new FileNotFoundException("文件不存在。", Path);
         var type = Context.Source.TypeName(Path, directory);
-        _icon = await Context.Source.ThumbnailAsync(Path, (int)Math.Round(180 * Context.Scale), thumbnailOnly: false, cancellationToken);
+        var thumbnail = await Context.Source.ThumbnailAsync(Path, (int)Math.Round(180 * Context.Scale), thumbnailOnly: false, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            thumbnail?.Dispose();
+            return;
+        }
+        _icon = thumbnail;
         Control icon = _icon is null ? new LineIcon(directory ? IconKind.Folder : IconKind.File) { Width = 120, Height = 120 }
             : new Image { Source = _icon, Stretch = Stretch.Uniform };
         var details = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children =
@@ -533,12 +616,20 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context) : Qui
         View = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 24, Margin = new Thickness(24), Children = { frame, Ui.Column(details, 1) } };
     }
 
-    public override void Dispose() { _stop.Cancel(); _icon?.Dispose(); }
+    public override void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _stop.Cancel();
+        _icon?.Dispose(); _icon = null;
+        _stop.Dispose();
+    }
 }
 
 // Peek's ProgressRing: an arc turning once a second.
 internal sealed class QuickLookSpinner : Control
 {
+    private static readonly IBrush AccentBrush = Brush.Parse(DesignTokens.Accent);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private double _angle;
     public QuickLookSpinner()
@@ -561,6 +652,6 @@ internal sealed class QuickLookSpinner : Control
             g.BeginFigure(new Point(center.X + radius * Math.Cos(start), center.Y + radius * Math.Sin(start)), false);
             g.ArcTo(new Point(center.X + radius * Math.Cos(end), center.Y + radius * Math.Sin(end)), new Size(radius, radius), 0, true, SweepDirection.Clockwise);
         }
-        context.DrawGeometry(null, new Pen(Brush.Parse(DesignTokens.Accent), thickness, lineCap: PenLineCap.Round), geometry);
+        context.DrawGeometry(null, new Pen(AccentBrush, thickness, lineCap: PenLineCap.Round), geometry);
     }
 }

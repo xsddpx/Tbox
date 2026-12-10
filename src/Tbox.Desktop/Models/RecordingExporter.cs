@@ -122,7 +122,8 @@ public static class RecordingExporter
         using var surface = SKSurface.Create(new SKImageInfo(sheet.Width, sheet.Height, SKColorType.Bgra8888, SKAlphaType.Opaque))
             ?? throw new InvalidOperationException("无法创建六宫格画布。");
         var canvas = surface.Canvas; canvas.Clear(SKColors.Black);
-        using var typeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold) ?? SKTypeface.Default;
+        using var customTypeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);
+        var typeface = customTypeface ?? SKTypeface.Default;
         using var paint = new SKPaint { Color = SKColors.White, IsAntialias = true, Typeface = typeface, TextSize = ContactSheetPolicy.LabelSize };
         var layout = ContactSheetPolicy.Layout(cell, bgraFrames.Count);
         for (var i = 0; i < layout.Count; i++)
@@ -198,6 +199,8 @@ public static class RecordingExporter
                 Kill(process);
                 try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
                 catch (Exception error) when (error is InvalidOperationException or TimeoutException) { }
+                try { await errors.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (Exception) { }
             }
         }
     }
@@ -214,7 +217,11 @@ public static class RecordingExporter
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, destination, true);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private static void Kill(Process process)

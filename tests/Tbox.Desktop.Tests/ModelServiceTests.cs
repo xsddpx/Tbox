@@ -343,6 +343,20 @@ public sealed class ModelServiceTests
         Assert.Equal(order, scope.Service.Configuration.ModelOrder);
     }
 
+    [Fact]
+    public async Task StreamingNullOrEmptyToolCallsAndNullErrorAreAccepted()
+    {
+        const string sse =
+            "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"OK\",\"tool_calls\":null,\"function_call\":null},\"finish_reason\":null}]}\n\n" +
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[]},\"finish_reason\":\"stop\"}]}\n\n" +
+            "data: [DONE]\n\n";
+        using var scope = new Scope((_, _) => Task.FromResult(Response(sse)));
+        await scope.Save();
+        var events = await Collect(scope.Service.GenerateAsync(Input()));
+        Assert.Equal("OK", string.Concat(events.Select(e => e.Text)));
+        Assert.Equal("stop", events.Last().FinishReason);
+    }
+
     private static TextGenerationRequest Input() => new([new("user", "private prompt")]);
     internal static HttpResponseMessage Response(string body, string type = "text/event-stream", HttpStatusCode status = HttpStatusCode.OK) => new(status) { Content = new StringContent(body, Encoding.UTF8, type) };
     internal static async Task<List<TextGenerationEvent>> Collect(IAsyncEnumerable<TextGenerationEvent> stream)

@@ -8,6 +8,7 @@ internal sealed class SingleInstance : IDisposable
     private readonly FileStream? _lock;
     private readonly CancellationTokenSource _stop = new();
     private readonly string _pipeName;
+    private int _disposed;
     private static string PipeName => "tbox-desktop-" + Environment.UserName;
 
     internal SingleInstance(FileStream? file, string? pipeName = null)
@@ -32,7 +33,7 @@ internal sealed class SingleInstance : IDisposable
                 if (ExplorerImageRequest.TryParse(args ?? [], out _)) WriteImageRequest(pipe, args!);
                 else pipe.WriteByte(1);
             }
-            catch (TimeoutException) { }
+            catch (Exception ex) when (ex is TimeoutException or IOException) { }
             return null;
         }
     }
@@ -41,13 +42,13 @@ internal sealed class SingleInstance : IDisposable
     {
         using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
         try { pipe.Connect(2000); pipe.WriteByte(2); }
-        catch (TimeoutException) { return; }
+        catch (Exception ex) when (ex is TimeoutException or IOException) { return; }
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tbox", "desktop.lock");
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (true)
+        while (DateTime.UtcNow < deadline)
         {
             try { using var probe = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); return; }
-            catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
+            catch (IOException) { Thread.Sleep(100); }
         }
     }
 
@@ -75,18 +76,21 @@ internal sealed class SingleInstance : IDisposable
     public async Task ListenAsync(Func<byte, Task<string?>> command, Func<string[], Task>? imageRequest = null)
     {
         if (_lock is null) return;
-        while (!_stop.IsCancellationRequested)
+        CancellationToken token;
+        try { token = _stop.Token; }
+        catch (ObjectDisposedException) { return; }
+        while (!token.IsCancellationRequested)
         {
             try
             {
                 await using var pipe = new NamedPipeServerStream(_pipeName, PipeDirection.InOut, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-                await pipe.WaitForConnectionAsync(_stop.Token);
+                await pipe.WaitForConnectionAsync(token);
                 var buffer = new byte[1];
-                if (await pipe.ReadAsync(buffer, _stop.Token) != 1) continue;
+                if (await pipe.ReadAsync(buffer, token) != 1) continue;
                 if (buffer[0] == 4)
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
                     timeout.CancelAfter(TimeSpan.FromSeconds(5));
                     var lengthBytes = new byte[4];
                     await pipe.ReadExactlyAsync(lengthBytes, timeout.Token);
@@ -102,14 +106,26 @@ internal sealed class SingleInstance : IDisposable
                 if (await command(buffer[0]) is { } response)
                 {
                     await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
-                    await writer.WriteLineAsync(response.AsMemory(), _stop.Token);
+                    await writer.WriteLineAsync(response.AsMemory(), token);
                 }
             }
-            catch (OperationCanceledException) { if (_stop.IsCancellationRequested) break; }
-            catch (IOException) { if (_stop.IsCancellationRequested) break; await Task.Delay(200); }
+            catch (OperationCanceledException) { if (token.IsCancellationRequested) break; }
+            catch (IOException) { if (token.IsCancellationRequested) break; await Task.Delay(200); }
             catch (JsonException) { }
+            catch (Exception error)
+            {
+                Platform.AppLog.Write("SingleInstance listen error: " + error);
+                if (token.IsCancellationRequested) break;
+                try { await Task.Delay(200, token); } catch (OperationCanceledException) { break; }
+            }
         }
     }
 
-    public void Dispose() { _stop.Cancel(); _lock?.Dispose(); }
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _stop.Cancel();
+        _stop.Dispose();
+        _lock?.Dispose();
+    }
 }

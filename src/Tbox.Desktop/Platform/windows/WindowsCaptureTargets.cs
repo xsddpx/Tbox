@@ -76,10 +76,12 @@ internal sealed class WindowsCaptureTargets : ICaptureTargetSource
     {
         bounds = default;
         object? accessibleObject = null;
+        var owned = new List<object>();
         try
         {
             var interfaceId = AccessibleInterfaceId;
             var result = AccessibleObjectFromWindow(window, ObjectIdClient, ref interfaceId, out accessibleObject);
+            if (accessibleObject is not null) owned.Add(accessibleObject);
             if (result < 0 || accessibleObject is not IAccessibleNative accessible) return false;
 
             CaptureTargetBounds? best = TryGetBounds(accessible, ChildIdSelf, desktopPoint);
@@ -104,20 +106,22 @@ internal sealed class WindowsCaptureTargets : ICaptureTargetSource
                     }
                     if (childId == ChildIdSelf) break;
 
-                    IAccessibleNative? child = null;
+                    object? rawChild = null;
                     try
                     {
-                        child = current.GetChild(childId) as IAccessibleNative;
+                        rawChild = current.GetChild(childId);
                     }
                     catch (COMException)
                     {
                         // Simple MSAA children expose a child id but not a separate COM object.
                     }
-                    if (child is null) break;
+                    if (rawChild is not null && !owned.Contains(rawChild)) owned.Add(rawChild);
+                    if (rawChild is not IAccessibleNative child) break;
                     current = child;
                     continue;
                 }
 
+                if (hit is not null && !owned.Contains(hit)) owned.Add(hit);
                 if (hit is not IAccessibleNative nested) break;
                 var nestedBounds = TryGetBounds(nested, ChildIdSelf, desktopPoint);
                 if (nestedBounds is null || nestedBounds == best) break;
@@ -132,6 +136,11 @@ internal sealed class WindowsCaptureTargets : ICaptureTargetSource
         catch (Exception exception) when (exception is COMException or InvalidCastException)
         {
             return false;
+        }
+        finally
+        {
+            for (var i = owned.Count - 1; i >= 0; i--)
+                if (Marshal.IsComObject(owned[i])) Marshal.ReleaseComObject(owned[i]);
         }
     }
 

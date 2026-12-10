@@ -179,30 +179,37 @@ public sealed class OcrWindow : Window
 
     public async void Recognize(Picture picture)
     {
-        var operation = _requests.Begin();
-        if (!ReferenceEquals(_picture, picture))
-        {
-            _original.Source = null;
-            _picture?.Dispose();
-            _picture = picture;
-            _original.Source = picture.Bitmap;
-        }
-        _sourceLabel.Text = $"原图 · {picture.Bitmap.PixelSize.Width} × {picture.Bitmap.PixelSize.Height}";
-        SetMode(Mode.Offline);
-        ApplyWorkspaceLayout(ClientSize.Width);
-        _editor.Text = ""; SetStatus("识别中…", null);
+        CancellationTokenSource? operation = null;
         try
         {
+            operation = _requests.Begin();
+            if (!ReferenceEquals(_picture, picture))
+            {
+                _original.Source = null;
+                _picture?.Dispose();
+                _picture = picture;
+                _original.Source = picture.Bitmap;
+            }
+            _sourceLabel.Text = $"原图 · {picture.Bitmap.PixelSize.Width} × {picture.Bitmap.PixelSize.Height}";
+            SetMode(Mode.Offline);
+            ApplyWorkspaceLayout(ClientSize.Width);
+            _editor.Text = ""; SetStatus("识别中…", null);
             var result = await _controller.Platform.RecognizeAsync(picture, operation.Token);
             if (!_requests.IsCurrent(operation)) return;
             await ShowResultAsync(result.Text, "本机离线识别", operation);
         }
         catch (OperationCanceledException) { }
-        catch (Exception error) { if (_requests.IsCurrent(operation)) SetStatus(error.Message, DesignTokens.Error); }
+        catch (Exception error)
+        {
+            if (operation is null || _requests.IsCurrent(operation)) SetStatus(error.Message, DesignTokens.Error);
+        }
         finally
         {
-            if (_requests.IsCurrent(operation)) SetMode(Mode.Idle);
-            _requests.Complete(operation);
+            if (operation is not null)
+            {
+                if (_requests.IsCurrent(operation)) SetMode(Mode.Idle);
+                _requests.Complete(operation);
+            }
         }
     }
 
@@ -236,7 +243,8 @@ public sealed class OcrWindow : Window
 
             SetMode(Mode.Ai);
             SetStatus("AI 识别中…", null);
-            var result = await _models.RecognizeImageAsync(destination.Model, destination.Endpoint, EncodePng(picture), operation.Token);
+            var png = await Task.Run(() => EncodePng(picture), operation.Token);
+            var result = await _models.RecognizeImageAsync(destination.Model, destination.Endpoint, png, operation.Token);
             if (!_requests.IsCurrent(operation)) return;
             if (string.IsNullOrWhiteSpace(result)) SetStatus("AI 未识别到文字，已保留当前结果。", DesignTokens.AttentionDot);
             else
@@ -277,27 +285,37 @@ public sealed class OcrWindow : Window
 
 internal sealed class LogicalLineGutter : Control
 {
+    private static readonly IBrush LightSecondary = Brush.Parse(DesignTokens.Colors(false).SecondaryText);
+    private static readonly IBrush DarkSecondary = Brush.Parse(DesignTokens.Colors(true).SecondaryText);
     private readonly TextBox _editor;
+    private IReadOnlyList<int> _lineStarts = [0];
+    private string? _cachedText;
     public LogicalLineGutter(TextBox editor)
     {
         _editor = editor; ClipToBounds = true;
         editor.LayoutUpdated += (_, _) => InvalidateVisual();
-        editor.TextChanged += (_, _) => InvalidateVisual();
+        editor.TextChanged += (_, _) => { _cachedText = null; InvalidateVisual(); };
     }
     public override void Render(DrawingContext context)
     {
         base.Render(context);
         var presenter = _editor.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
         if (presenter is null || presenter.TranslatePoint(default, this) is not { } offset) return;
-        var starts = OcrLineNumberPolicy.GetLogicalLineStarts(_editor.Text ?? "");
-        for (var i = 0; i < starts.Count; i++)
+        var currentText = _editor.Text ?? "";
+        if (!ReferenceEquals(_cachedText, currentText))
         {
-            var rect = presenter.TextLayout.HitTestTextPosition(starts[i]);
+            _cachedText = currentText;
+            _lineStarts = OcrLineNumberPolicy.GetLogicalLineStarts(currentText);
+        }
+        var typeface = new Typeface(_editor.FontFamily);
+        var brush = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? DarkSecondary : LightSecondary;
+        for (var i = 0; i < _lineStarts.Count; i++)
+        {
+            var rect = presenter.TextLayout.HitTestTextPosition(_lineStarts[i]);
             var y = rect.Top + offset.Y;
             if (y < -24 || y > Bounds.Height) continue;
             var text = new FormattedText((i + 1).ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight, new Typeface(_editor.FontFamily), 13,
-                Brush.Parse(DesignTokens.Colors(ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark).SecondaryText));
+                FlowDirection.LeftToRight, typeface, 13, brush);
             context.DrawText(text, new Point(Math.Max(0, Bounds.Width - text.Width - 8), y));
         }
     }

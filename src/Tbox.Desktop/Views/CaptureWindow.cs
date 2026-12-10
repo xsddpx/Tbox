@@ -288,10 +288,18 @@ internal sealed class CaptureWindow : Window
 
 internal sealed class CaptureSurface : Control
 {
+    private static readonly Cursor CursorSizeWE = new(StandardCursorType.SizeWestEast);
+    private static readonly Cursor CursorSizeNS = new(StandardCursorType.SizeNorthSouth);
+    private static readonly Cursor CursorTopLeft = new(StandardCursorType.TopLeftCorner);
+    private static readonly Cursor CursorBottomRight = new(StandardCursorType.BottomRightCorner);
+    private static readonly Cursor CursorTopRight = new(StandardCursorType.TopRightCorner);
+    private static readonly Cursor CursorBottomLeft = new(StandardCursorType.BottomLeftCorner);
+    private static readonly Cursor CursorCross = new(StandardCursorType.Cross);
     private readonly CaptureSession _session;
     private readonly CaptureWindow _window;
     private Point _start;
     private CaptureSelectionHandle _handle;
+    private CaptureSelectionHandle? _lastCursorHandle;
     private CaptureSelectionBounds _original;
     private CaptureSelectionBounds? _clickTarget;
     private CaptureSelectionBounds? _detectedSelection;
@@ -388,16 +396,20 @@ internal sealed class CaptureSurface : Control
         {
             _session.QueueDetection(_window, point);
             var handle = HandleAt(point);
-            Cursor = new Cursor(handle switch
+            if (_lastCursorHandle != handle)
             {
-                CaptureSelectionHandle.Left or CaptureSelectionHandle.Right => StandardCursorType.SizeWestEast,
-                CaptureSelectionHandle.Top or CaptureSelectionHandle.Bottom => StandardCursorType.SizeNorthSouth,
-                CaptureSelectionHandle.TopLeft => StandardCursorType.TopLeftCorner,
-                CaptureSelectionHandle.BottomRight => StandardCursorType.BottomRightCorner,
-                CaptureSelectionHandle.TopRight => StandardCursorType.TopRightCorner,
-                CaptureSelectionHandle.BottomLeft => StandardCursorType.BottomLeftCorner,
-                _ => StandardCursorType.Cross
-            });
+                _lastCursorHandle = handle;
+                Cursor = handle switch
+                {
+                    CaptureSelectionHandle.Left or CaptureSelectionHandle.Right => CursorSizeWE,
+                    CaptureSelectionHandle.Top or CaptureSelectionHandle.Bottom => CursorSizeNS,
+                    CaptureSelectionHandle.TopLeft => CursorTopLeft,
+                    CaptureSelectionHandle.BottomRight => CursorBottomRight,
+                    CaptureSelectionHandle.TopRight => CursorTopRight,
+                    CaptureSelectionHandle.BottomLeft => CursorBottomLeft,
+                    _ => CursorCross
+                };
+            }
             return;
         }
         UpdateSelection(point);
@@ -438,6 +450,10 @@ internal sealed class CaptureSurface : Control
         base.OnPointerCaptureLost(e);
         IsDragging = false; _window.Refresh();
     }
-    private Point Clamp(Point point) => new(Math.Clamp(point.X, 0, Bounds.Width), Math.Clamp(point.Y, 0, Bounds.Height));
-    private AnnotationPoint PixelPoint(Point point) => new(point.X / _window.Scale.X, point.Y / _window.Scale.Y);
+    private Point Clamp(Point point) => new(Math.Clamp(point.X, 0, Math.Max(0, Bounds.Width)), Math.Clamp(point.Y, 0, Math.Max(0, Bounds.Height)));
+    private AnnotationPoint PixelPoint(Point point)
+    {
+        var scale = _window.Scale;
+        return new(scale.X > 0 ? point.X / scale.X : 0, scale.Y > 0 ? point.Y / scale.Y : 0);
+    }
 }

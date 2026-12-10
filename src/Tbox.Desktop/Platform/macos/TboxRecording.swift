@@ -144,14 +144,28 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
     func errorMessage() -> String? { queue.sync { failure } }
 
     func stop() async throws -> [String: Any] {
-        if let stream = stream { try? await stream.stopCapture() }
+        let activeStream = queue.sync { () -> SCStream? in
+            let current = stream
+            stream = nil
+            return current
+        }
+        if let activeStream { try? await activeStream.stopCapture() }
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 self.timer?.cancel(); self.timer = nil
                 if !self.finished { self.writeVideo() }
                 self.finished = true; self.stream = nil; self.latest = nil
-                if let failure = self.failure { self.writer.cancelWriting(); continuation.resume(throwing: mediaError(failure)); return }
-                guard self.frames > 0 else { self.writer.cancelWriting(); continuation.resume(throwing: mediaError("未收到可用的录屏画面。")); return }
+                if let failure = self.failure {
+                    if self.writer.status == .writing { self.writer.cancelWriting() }
+                    continuation.resume(throwing: mediaError(failure)); return
+                }
+                guard self.writer.status == .writing else {
+                    continuation.resume(throwing: self.writer.error ?? mediaError("录屏文件写入状态异常。")); return
+                }
+                guard self.frames > 0 else {
+                    self.writer.cancelWriting()
+                    continuation.resume(throwing: mediaError("未收到可用的录屏画面。")); return
+                }
                 self.video.markAsFinished(); self.audio?.markAsFinished()
                 self.writer.finishWriting {
                     if self.writer.status == .completed {
@@ -171,9 +185,14 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
     }
 
     func cancel() async {
-        cancelWriter()
-        if let stream = stream { try? await stream.stopCapture() }
-        queue.sync { stream = nil }
+        let activeStream = queue.sync { () -> SCStream? in
+            finished = true; timer?.cancel(); timer = nil; latest = nil
+            if writer.status == .writing { writer.cancelWriting() }
+            let current = stream
+            stream = nil
+            return current
+        }
+        if let activeStream { try? await activeStream.stopCapture() }
     }
 }
 

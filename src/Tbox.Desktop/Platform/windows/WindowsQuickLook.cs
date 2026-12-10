@@ -138,6 +138,7 @@ internal sealed class WindowsQuickLook : IQuickLookSource
     private sealed class WindowsPdf(Windows.Data.Pdf.PdfDocument document) : IQuickLookPdf
     {
         private readonly SemaphoreSlim _render = new(1, 1);
+        private volatile bool _disposed;
         public int PageCount => (int)document.PageCount;
         public (double Width, double Height) PageSize(int index)
         {
@@ -147,9 +148,11 @@ internal sealed class WindowsQuickLook : IQuickLookSource
 
         public async Task<Bitmap> RenderAsync(int index, int pixelWidth, CancellationToken cancellationToken)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             await _render.WaitAsync(cancellationToken);
             try
             {
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 using var page = document.GetPage((uint)index);
                 using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();
                 var options = new Windows.Data.Pdf.PdfPageRenderOptions
@@ -165,7 +168,7 @@ internal sealed class WindowsQuickLook : IQuickLookSource
             finally { _render.Release(); }
         }
 
-        public void Dispose() => _render.Dispose();
+        public void Dispose() => _disposed = true;
     }
 }
 
@@ -173,6 +176,7 @@ internal sealed class WindowsQuickLook : IQuickLookSource
 internal sealed class StaWorker : IDisposable
 {
     private readonly System.Collections.Concurrent.BlockingCollection<Action> _queue = new();
+    private readonly object _gate = new();
     private readonly Thread _thread;
 
     public StaWorker(string name)
@@ -185,16 +189,34 @@ internal sealed class StaWorker : IDisposable
     public Task<T> Run<T>(Func<T> work, CancellationToken cancellationToken)
     {
         var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (_queue.IsAddingCompleted) { result.SetCanceled(); return result.Task; }
-        _queue.Add(() =>
+        if (cancellationToken.IsCancellationRequested) { result.TrySetCanceled(cancellationToken); return result.Task; }
+        var registration = cancellationToken.Register(() => result.TrySetCanceled(cancellationToken));
+        lock (_gate)
         {
-            if (cancellationToken.IsCancellationRequested) { result.TrySetCanceled(cancellationToken); return; }
-            try { result.TrySetResult(work()); }
-            catch (Exception error) { result.TrySetException(error); }
-        });
+            if (_queue.IsAddingCompleted)
+            {
+                registration.Dispose();
+                result.TrySetCanceled(cancellationToken);
+                return result.Task;
+            }
+            _queue.Add(() =>
+            {
+                try
+                {
+                    if (cancellationToken.IsCancellationRequested) { result.TrySetCanceled(cancellationToken); return; }
+                    result.TrySetResult(work());
+                }
+                catch (Exception error) { result.TrySetException(error); }
+                finally { registration.Dispose(); }
+            });
+        }
         return result.Task;
     }
 
-    public void Dispose() { _queue.CompleteAdding(); _thread.Join(1000); }
+    public void Dispose()
+    {
+        lock (_gate) { _queue.CompleteAdding(); }
+        _thread.Join(1000);
+    }
 }
 #endif

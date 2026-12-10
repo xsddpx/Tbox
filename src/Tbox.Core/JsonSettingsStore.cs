@@ -73,6 +73,7 @@ public sealed class JsonSettingsStore
             {
                 if (temporaryPath is not null && File.Exists(temporaryPath)) File.Delete(temporaryPath);
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             finally
             {
                 _accessLock.Release();

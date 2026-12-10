@@ -22,7 +22,14 @@ internal sealed class MacStatusItem : IDisposable
     // Menu entries are numbered from 1 in the order given, skipping null separators.
     private void Dispatch(int command)
     {
-        if (command == 0) _clicked(); else _chose(command);
+        try
+        {
+            if (command == 0) _clicked(); else _chose(command);
+        }
+        catch (Exception error)
+        {
+            AppLog.Write("Mac status item dispatch: " + error);
+        }
     }
 
     public DesktopPoint? Anchor

@@ -201,6 +201,20 @@ public sealed class CaptureFrameHistoryTests
         Assert.Throws<InvalidDataException>(() => CaptureFrameHistory.Load(entry));
     }
 
+    [AvaloniaFact]
+    public async Task SavingRawPixelsCachesEncodedPngBeforeReleasingPixels()
+    {
+        using var folder = new TemporaryFolder();
+        var pixels = Enumerable.Repeat((byte)180, 4 * 3 * 4).ToArray();
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, []) { BgraPixels = pixels, PixelWidth = 4, PixelHeight = 3 };
+        var frame = Frame(display);
+        var history = new CaptureFrameHistory();
+        await history.OpenAsync(folder.Path);
+        await history.AddAsync(frame);
+        Assert.Null(display.BgraPixels);
+        Assert.NotEmpty(display.Png);
+    }
+
     internal static byte[] TestPng(int width, int height)
     {
         using var picture = Picture.FromPixels(Enumerable.Repeat((byte)200, width * height * 4).ToArray(), width, height);
