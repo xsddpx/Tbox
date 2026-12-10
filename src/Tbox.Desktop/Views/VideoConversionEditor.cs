@@ -539,8 +539,18 @@ internal sealed class VideoConversionEditor : UserControl
             else _track.Position = now;
         }
         UpdateTime(_track.Position);
-        _play.Content = new LineIcon(player.IsPlaying && _scrubPosition is null ? IconKind.Pause : IconKind.Play, brush: Brush.Parse("#1A1B22")) { Width = 18, Height = 18 };
+        var showPause = player.IsPlaying && _scrubPosition is null;
+        if (_lastPlayIconPaused != showPause)
+        {
+            _lastPlayIconPaused = showPause;
+            _play.Content = showPause ? _pauseIcon : _playIcon;
+        }
     }
+
+    private static readonly IBrush PlayIconBrush = Brush.Parse("#1A1B22");
+    private readonly LineIcon _playIcon = new(IconKind.Play, brush: PlayIconBrush) { Width = 18, Height = 18 };
+    private readonly LineIcon _pauseIcon = new(IconKind.Pause, brush: PlayIconBrush) { Width = 18, Height = 18 };
+    private bool? _lastPlayIconPaused;
 
     private void UpdateTime(TimeSpan now) =>
         _time.Text = $"{RecordingTrimBar.FormatPrecise(now, _track.Duration.TotalHours >= 1)} / {RecordingTrimBar.FormatPrecise(_track.Duration)}";

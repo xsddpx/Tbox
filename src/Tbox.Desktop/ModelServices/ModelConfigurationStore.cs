@@ -93,7 +93,11 @@ internal sealed class ModelConfigurationStore(string path)
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { throw new ModelServiceException(ModelFailure.Configuration, "模型配置保存失败，请检查目录写入权限。"); }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 }
 

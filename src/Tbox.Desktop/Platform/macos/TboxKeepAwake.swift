@@ -2,6 +2,7 @@ import Foundation
 import IOKit.pwr_mgt
 
 // Idle sleep and display assertions end with the process. The daemon manages lid sleep.
+private let assertionLock = NSLock()
 private var systemAssertion: IOPMAssertionID = 0
 private var displayAssertion: IOPMAssertionID = 0
 
@@ -18,10 +19,12 @@ private func hold(_ id: inout IOPMAssertionID, _ type: String, _ wanted: Bool) {
 // Returns bit 1 when the system assertion is held and bit 2 when the display assertion is held.
 @_cdecl("tbox_keep_awake")
 public func keepAwake(_ system: Int32, _ display: Int32) -> Int32 {
-    // PreventUserIdleSystemSleep lets the display sleep; the display assertion keeps both awake.
-    hold(&systemAssertion, kIOPMAssertionTypePreventUserIdleSystemSleep, system != 0)
-    hold(&displayAssertion, kIOPMAssertionTypePreventUserIdleDisplaySleep, system != 0 && display != 0)
-    return (systemAssertion != 0 ? 1 : 0) | (displayAssertion != 0 ? 2 : 0)
+    assertionLock.withLock {
+        // PreventUserIdleSystemSleep lets the display sleep; the display assertion keeps both awake.
+        hold(&systemAssertion, kIOPMAssertionTypePreventUserIdleSystemSleep, system != 0)
+        hold(&displayAssertion, kIOPMAssertionTypePreventUserIdleDisplaySleep, system != 0 && display != 0)
+        return (systemAssertion != 0 ? 1 : 0) | (displayAssertion != 0 ? 2 : 0)
+    }
 }
 
 // Macs with a built-in display report AppleClamshellState; desktops do not.

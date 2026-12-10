@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -91,9 +92,23 @@ public static class AnnotationRenderer
         }
     }
 
+    private sealed record MosaicTile(Rect Bounds, ImmutableSolidColorBrush Brush);
+    private sealed record CachedMosaic(Picture Original, MosaicTile[] Tiles);
+    private static readonly ConditionalWeakTable<MosaicAnnotationCommand, CachedMosaic> MosaicCache = new();
+
     private static void DrawMosaic(DrawingContext context, Picture original, MosaicAnnotationCommand mosaic)
     {
         if (mosaic.Points.Count == 0) return;
+        var tiles = GetOrBuildMosaicTiles(original, mosaic);
+        foreach (var tile in tiles)
+            context.FillRectangle(tile.Brush, tile.Bounds);
+    }
+
+    private static MosaicTile[] GetOrBuildMosaicTiles(Picture original, MosaicAnnotationCommand mosaic)
+    {
+        if (MosaicCache.TryGetValue(mosaic, out var cached) && ReferenceEquals(cached.Original, original))
+            return cached.Tiles;
+
         var bytes = original.GetPixels();
         var width = original.Bitmap.PixelSize.Width;
         var height = original.Bitmap.PixelSize.Height;
@@ -122,18 +137,26 @@ public static class AnnotationRenderer
             }
         }
 
-        if (visited.Count == 0) return;
+        if (visited.Count == 0)
+        {
+            MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(original, []));
+            return [];
+        }
         // Match MosaicStrokePreview's top-to-bottom, left-to-right order, including antialiased edges at fractional zoom.
         var cells = visited.ToArray();
         Array.Sort(cells);
-        foreach (var (y, x) in cells)
+        var tiles = new MosaicTile[cells.Length];
+        for (var i = 0; i < cells.Length; i++)
         {
+            var (y, x) = cells[i];
             var color = SampleMosaicColor(bytes, width, height, x, y, step);
             var key = color.ToUInt32();
             if (!brushes.TryGetValue(key, out var brush))
                 brushes[key] = brush = new ImmutableSolidColorBrush(color);
-            context.FillRectangle(brush, new Rect(x, y, Math.Min(step, width - x), Math.Min(step, height - y)));
+            tiles[i] = new MosaicTile(new Rect(x, y, Math.Min(step, width - x), Math.Min(step, height - y)), brush);
         }
+        MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(original, tiles));
+        return tiles;
     }
 
     internal static Color SampleMosaicColor(byte[] bytes, int width, int height, int x, int y, int step)

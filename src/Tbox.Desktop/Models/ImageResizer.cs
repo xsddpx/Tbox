@@ -42,7 +42,8 @@ internal static class ImageResizer
             {
                 try
                 {
-                    foreach (var file in Directory.EnumerateFiles(path, "*.*", SearchOption.AllDirectories))
+                    var enumeration = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
+                    foreach (var file in Directory.EnumerateFiles(path, "*.*", enumeration))
                         AddIfSupported(file);
                 }
                 catch (UnauthorizedAccessException) { }
@@ -152,14 +153,25 @@ internal static class ImageResizer
             return bitmap;
 
         var (w, h) = OrientSize(bitmap.Width, bitmap.Height, origin);
-        var oriented = new SKBitmap(new SKImageInfo(w, h, bitmap.ColorType, bitmap.AlphaType));
-        using (var canvas = new SKCanvas(oriented))
+        SKBitmap? oriented = null;
+        try
         {
-            ApplyOriginTransform(canvas, bitmap.Width, bitmap.Height, origin);
-            canvas.DrawBitmap(bitmap, 0, 0);
+            oriented = new SKBitmap(new SKImageInfo(w, h, bitmap.ColorType, bitmap.AlphaType));
+            using (var canvas = new SKCanvas(oriented))
+            {
+                ApplyOriginTransform(canvas, bitmap.Width, bitmap.Height, origin);
+                canvas.DrawBitmap(bitmap, 0, 0);
+            }
+            bitmap.Dispose();
+            var result = oriented;
+            oriented = null;
+            return result;
         }
-        bitmap.Dispose();
-        return oriented;
+        finally
+        {
+            bitmap.Dispose();
+            oriented?.Dispose();
+        }
     }
 
     private static (int width, int height) OrientSize(int width, int height, SKEncodedOrigin origin) => origin switch

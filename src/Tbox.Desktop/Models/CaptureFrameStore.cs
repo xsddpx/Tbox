@@ -136,12 +136,14 @@ internal static partial class CaptureFrameStore
         }
     }
 
-    // Windows captures arrive as raw pixels. Encode a separate copy instead of caching PNG bytes on the display.
+    // Cache the background-encoded PNG back on the display so ReleasePixels() on the UI thread does not encode again.
     private static byte[] EncodePng(CapturedDisplay display)
     {
         if (display.BgraPixels is null) return display.Png;
         using var picture = display.CreatePicture();
-        return picture.Png;
+        var encoded = picture.Png;
+        display.CacheEncodedPng(encoded);
+        return encoded;
     }
 
     [GeneratedRegex(@"^\d{8}-\d{6}-\d{3}-[0-9a-f]{8}$")]

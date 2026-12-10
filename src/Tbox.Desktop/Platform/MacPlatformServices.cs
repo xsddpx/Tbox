@@ -101,7 +101,11 @@ public sealed class MacPlatformServices : IPlatformServices
 
     public bool RegisterHotkey(HotkeyBinding binding, Action<HotkeyAction> onPressed)
     {
-        _callback ??= id => onPressed((HotkeyAction)id);
+        _callback ??= id =>
+        {
+            try { onPressed((HotkeyAction)id); }
+            catch (Exception error) { AppLog.Write("Mac hotkey dispatch: " + error); }
+        };
         var shortcut = binding.Shortcut;
         if (ShortcutPolicy.MacKeyCode(shortcut.Key) is not { } key) return false;
         // Carbon modifier flags: cmdKey 0x100, shiftKey 0x200, optionKey 0x800, controlKey 0x1000.
@@ -115,7 +119,11 @@ public sealed class MacPlatformServices : IPlatformServices
 
     public bool TryStartSystemScreenshotShortcutTakeover(Action onPressed, bool requestPermission)
     {
-        _screenshotShortcutCallback ??= () => onPressed();
+        _screenshotShortcutCallback ??= () =>
+        {
+            try { onPressed(); }
+            catch (Exception error) { AppLog.Write("Mac screenshot shortcut dispatch: " + error); }
+        };
         if (NativeStartScreenshotShortcut(_screenshotShortcutCallback, requestPermission ? 1 : 0) != 0) return true;
         _screenshotShortcutCallback = null;
         return false;
