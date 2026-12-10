@@ -54,6 +54,8 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly TextBlock _gridLayout = Ui.Description("");
     private readonly WrapPanel _gridCells = new() { Orientation = Orientation.Horizontal, Width = 216 };
     private readonly List<Image> _gridImages = [];
+    private readonly List<Image> _largeGridImages = [];
+    private Window? _largeGridWindow;
     private readonly TextBlock _outputType = Ui.Description("MP4");
     private readonly ComboBox _count = new() { ItemsSource = ContactSheetPolicy.FrameCounts,
         SelectedItem = ContactSheetPolicy.DefaultCount, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -89,6 +91,7 @@ internal sealed class VideoConversionEditor : UserControl
     private Task<bool>? _discardTask;
     internal event Action<bool>? BusyChanged;
 
+    internal Window? LargeGridWindow => _largeGridWindow;
     internal RecordingTrimBar Track => _track;
     internal ComboBox FrameRate { get; } = new() { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         ItemsSource = RecordingExportProfiles.FrameRates.Select(rate => rate + " FPS").ToArray() };
@@ -148,7 +151,7 @@ internal sealed class VideoConversionEditor : UserControl
         _gridPreview = new Border { Margin = new Thickness(0, 8, 0, 0), Child = new Grid
             {
                 RowDefinitions = new("Auto,*"), RowSpacing = 5,
-                Children = { TwoEnds(Ui.Text("宫格预览", 12), _gridLayout), InRow(sheet, 1) }
+                Children = { TwoEnds(Ui.Text("宫格预览", 12), Ui.Row(_gridLayout, Ui.Link("放大预览", OpenLargeGrid))), InRow(sheet, 1) }
             } };
         _syncSizeLabel = grid => sizeLabel.Text = grid ? "单格尺寸" : "尺寸";
         Size.SelectionChanged += (_, _) => UpdateSizeDetails();
@@ -366,6 +369,44 @@ internal sealed class VideoConversionEditor : UserControl
         }
     }
 
+    private void OpenLargeGrid()
+    {
+        if (_largeGridWindow is not null || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var ticks = _track.Ticks.ToArray();
+        var (columns, rows) = ContactSheetPolicy.Grid(ticks.Length);
+        var cellWidth = Math.Min(800d / columns, 500d / rows * Source.Width / Source.Height);
+        var cellHeight = cellWidth * Source.Height / Source.Width;
+        var cells = new Grid { ColumnDefinitions = new ColumnDefinitions(string.Join(",", Enumerable.Repeat("Auto", columns))),
+            RowDefinitions = new RowDefinitions(string.Join(",", Enumerable.Repeat("Auto", rows))) };
+        var dialog = new Window { Title = "宫格放大预览", Width = Math.Min(900, Math.Max(500, owner.Bounds.Width * 0.85)),
+            Height = Math.Min(700, Math.Max(400, owner.Bounds.Height * 0.85)), MinWidth = 320, MinHeight = 240,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Background = Brushes.White };
+        _largeGridWindow = dialog;
+        for (var index = 0; index < ticks.Length; index++)
+        {
+            var at = ticks[index];
+            var image = new Image { Width = cellWidth, Height = cellHeight, Stretch = Stretch.Uniform,
+                Source = _thumbnails.GetValueOrDefault(at)?.Bitmap };
+            _largeGridImages.Add(image);
+            var button = Ui.Button("", () => { Seek(at); dialog.Close(); }, $"{index + 1:00} · {RecordingTrimBar.FormatPrecise(at)}");
+            button.Width = cellWidth + 12; button.MinWidth = 0; button.MinHeight = 0; button.Padding = new Thickness(6);
+            button.Background = Brushes.Transparent; button.BorderThickness = default;
+            button.Content = new StackPanel { Spacing = 4, Children = { image,
+                new TextBlock { Text = (index + 1).ToString("00"), Foreground = Brushes.White, FontSize = 12 } } };
+            Grid.SetColumn(button, index % columns); Grid.SetRow(button, index / columns);
+            cells.Children.Add(button);
+        }
+        var close = Ui.Button("关闭", dialog.Close);
+        var header = TwoEnds(Ui.Text("宫格放大预览", 16), close);
+        var preview = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both,
+            Child = new Border { Background = Brush.Parse("#263340"), CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = cells } };
+        dialog.Content = new Grid { Margin = new Thickness(16), RowDefinitions = new("Auto,*"), RowSpacing = 12,
+            Children = { header, InRow(preview, 1) } };
+        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { dialog.Close(); e.Handled = true; } };
+        dialog.Closed += (_, _) => { foreach (var image in _largeGridImages) image.Source = null; _largeGridImages.Clear(); _largeGridWindow = null; };
+        _ = dialog.ShowDialog(owner);
+    }
+
     private void Seek(TimeSpan time)
     {
         if (_closing) return;
@@ -439,7 +480,7 @@ internal sealed class VideoConversionEditor : UserControl
         {
             _thumbnails[stale].Dispose(); _thumbnails.Remove(stale);
         }
-        var size = RecordingSizePolicy.FitLongEdge(Source, 160, false);
+        var size = RecordingSizePolicy.FitLongEdge(Source, 480, false);
         var previous = _thumbnailTask;
         _thumbnailTask = LoadAsync();
         async Task LoadAsync()
@@ -454,7 +495,11 @@ internal sealed class VideoConversionEditor : UserControl
                     _thumbnails[time] = Picture.FromPixels(pixels, size.Width, size.Height);
                     _track.InvalidateVisual();
                     for (var i = 0; i < _gridImages.Count; i++)
-                        if (_track.Ticks[i] == time) _gridImages[i].Source = _thumbnails[time].Bitmap;
+                        if (_track.Ticks[i] == time)
+                        {
+                            _gridImages[i].Source = _thumbnails[time].Bitmap;
+                            if (i < _largeGridImages.Count) _largeGridImages[i].Source = _thumbnails[time].Bitmap;
+                        }
                     if (_track.HotTick >= 0 && _track.Ticks[_track.HotTick] == time) ShowThumbnail();
                 }
             }
@@ -619,7 +664,7 @@ internal sealed class VideoConversionEditor : UserControl
     {
         if (_closing) { await _released.Task; return; }
         _closing = true;
-        _timer.Stop(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false;
+        _timer.Stop(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false; _largeGridWindow?.Close();
         try
         {
             _exportCancellation?.Cancel();
