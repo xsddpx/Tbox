@@ -15,6 +15,56 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class ImageResizerTests
 {
+    [Fact]
+    public void MultipleExplorerPinsAreOffsetWithinTheWorkArea()
+    {
+        var bounds = new Tbox.Desktop.Platform.DesktopPlacement(100, 100, 400, 300);
+        var area = new Tbox.Desktop.Platform.DesktopPlacement(0, 0, 500, 400);
+        var moved = DesktopController.OffsetExplorerPin(bounds, area, 1);
+        Assert.Equal(68, moved.Left);
+        Assert.Equal(68, moved.Top);
+        var withRoom = DesktopController.OffsetExplorerPin(bounds, area with { Width = 800, Height = 700 }, 1);
+        Assert.Equal(132, withRoom.Left);
+        Assert.Equal(132, withRoom.Top);
+    }
+
+    [AvaloniaFact]
+    public async Task ExplorerCommandsPinEachImageAndQueueImagesForResize()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        var tempDir = Path.Combine(Path.GetTempPath(), $"tbox-img-context-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var first = Path.Combine(tempDir, "one.png");
+        var second = Path.Combine(tempDir, "two.png");
+        CreateTestPng(first, 40, 20);
+        CreateTestPng(second, 20, 10);
+        var original = await File.ReadAllBytesAsync(first);
+        var settingsPath = Path.Combine(tempDir, "settings.json");
+        await new JsonSettingsStore(settingsPath).SaveAsync(new AppSettings { ScreenCaptureCacheDirectory = Path.Combine(tempDir, "cache"), FolderJumpEnabled = false });
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime(), settingsPath);
+        var main = controller.Main = new MainWindow(controller);
+        try
+        {
+            await controller.InitializeAsync([]);
+            await controller.HandleExplorerImagesAsync(["--explorer-pin", first, second]);
+            Assert.Equal(2, controller.PinCount);
+            Assert.Equal(original, await File.ReadAllBytesAsync(first));
+            await controller.HandleExplorerImagesAsync(["--explorer-resize", first, second]);
+            main.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            var texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Assert.Contains("共 2 张图片", texts);
+            Assert.Equal(original, await File.ReadAllBytesAsync(first));
+        }
+        finally
+        {
+            controller.Dispose();
+            main.Close();
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private static void CreateTestPng(string path, int width, int height)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

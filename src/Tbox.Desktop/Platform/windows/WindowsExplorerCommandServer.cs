@@ -1,4 +1,5 @@
 #if WINDOWS
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using Tbox.Core;
@@ -8,6 +9,8 @@ namespace Tbox.Desktop.Platform;
 internal static class WindowsExplorerCommandServer
 {
     internal static readonly Guid CommandClsid = new("d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f");
+    internal static readonly Guid PinImageClsid = new("b83a2268-8611-4ad7-b8f2-ae3291874846");
+    internal static readonly Guid ResizeImageClsid = new("3093cc95-4fd7-44c3-bf1b-cb210ddc59b8");
     private const uint CoInitApartmentThreaded = 0x2;
     private const uint ClsCtxLocalServer = 0x4;
     private const uint RegClsMultipleUse = 0x1;
@@ -25,14 +28,17 @@ internal static class WindowsExplorerCommandServer
         var hr = CoInitializeEx(0, CoInitApartmentThreaded);
         if (hr < 0) return hr;
 
-        uint cookie = 0;
+        var cookies = new List<uint>();
         nuint timer = 0;
         try
         {
-            var clsid = CommandClsid;
-            var factory = new ExplorerCommandClassFactory();
-            hr = CoRegisterClassObject(ref clsid, factory, ClsCtxLocalServer, RegClsMultipleUse, out cookie);
-            if (hr < 0) return hr;
+            foreach (var (classId, kind) in new[] { (CommandClsid, 0), (PinImageClsid, 1), (ResizeImageClsid, 2) })
+            {
+                var clsid = classId;
+                hr = CoRegisterClassObject(ref clsid, new ExplorerCommandClassFactory(kind), ClsCtxLocalServer, RegClsMultipleUse, out var cookie);
+                if (hr < 0) return hr;
+                cookies.Add(cookie);
+            }
 
             TouchActivity();
             timer = SetTimer(0, IdleTimerId, 2000, 0);
@@ -57,7 +63,7 @@ internal static class WindowsExplorerCommandServer
         finally
         {
             if (timer != 0) KillTimer(0, timer);
-            if (cookie != 0) CoRevokeClassObject(cookie);
+            foreach (var cookie in cookies) CoRevokeClassObject(cookie);
             CoUninitialize();
         }
     }
@@ -85,7 +91,7 @@ internal static class WindowsExplorerCommandServer
     }
 
     [ComVisible(true)]
-    private sealed class ExplorerCommandClassFactory : IClassFactory
+    private sealed class ExplorerCommandClassFactory(int kind) : IClassFactory
     {
         private const int ENoInterface = unchecked((int)0x80004002);
         private const int ClassENoAggregation = unchecked((int)0x80040110);
@@ -96,7 +102,12 @@ internal static class WindowsExplorerCommandServer
             if (pUnkOuter != 0) return ClassENoAggregation;
 
             TouchActivity();
-            var command = new NewFolderWithSelectionCommand();
+            object command = kind switch
+            {
+                1 => new ImageExplorerCommand(pin: true),
+                2 => new ImageExplorerCommand(pin: false),
+                _ => new NewFolderWithSelectionCommand()
+            };
             var unk = Marshal.GetIUnknownForObject(command);
             try
             {
@@ -238,13 +249,13 @@ internal static class WindowsExplorerCommandServer
             }
         }
 
-        private static int GetItemCount(IShellItemArray? items)
+        internal static int GetItemCount(IShellItemArray? items)
         {
             if (items is null) return 0;
             return items.GetCount(out var count) >= 0 ? (int)count : 0;
         }
 
-        private static List<string> ReadSelectedFileSystemPaths(IShellItemArray? items)
+        internal static List<string> ReadSelectedFileSystemPaths(IShellItemArray? items)
         {
             var result = new List<string>();
             if (items is null || items.GetCount(out var count) < 0 || count == 0) return result;
@@ -396,6 +407,67 @@ internal static class WindowsExplorerCommandServer
                 if (browserPointer != 0) Marshal.Release(browserPointer);
             }
         }
+    }
+
+    [ComVisible(true)]
+    private sealed class ImageExplorerCommand(bool pin) : IExplorerCommand
+    {
+        private const int ENotImpl = unchecked((int)0x80004001);
+        private const int EFail = unchecked((int)0x80004005);
+
+        public ImageExplorerCommand() : this(false) { }
+        ~ImageExplorerCommand() => DecrementCommandCount();
+
+        private readonly bool _pin = CountCommand(pin);
+        private static bool CountCommand(bool value) { IncrementCommandCount(); return value; }
+
+        public int GetTitle(IShellItemArray? items, out nint title)
+        {
+            TouchActivity();
+            title = Marshal.StringToCoTaskMemUni(_pin ? "使用 Tbox 贴图" : "使用 Tbox 调整图片大小");
+            return 0;
+        }
+
+        public int GetIcon(IShellItemArray? items, out nint icon)
+        {
+            var path = Environment.ProcessPath;
+            icon = string.IsNullOrEmpty(path) ? 0 : Marshal.StringToCoTaskMemUni($"{path},0");
+            return icon == 0 ? ENotImpl : 0;
+        }
+
+        public int GetToolTip(IShellItemArray? items, out nint tip) { tip = 0; return ENotImpl; }
+        public int GetCanonicalName(out Guid name) { name = _pin ? PinImageClsid : ResizeImageClsid; return 0; }
+
+        public int GetState(IShellItemArray? items, bool canBeSlow, out uint state)
+        {
+            TouchActivity();
+            var paths = NewFolderWithSelectionCommand.ReadSelectedFileSystemPaths(items);
+            state = ExplorerImageRequest.MatchesSelection(paths, NewFolderWithSelectionCommand.GetItemCount(items)) ? 0u : 2u;
+            return 0;
+        }
+
+        public int Invoke(IShellItemArray? items, IBindCtx? context)
+        {
+            TouchActivity();
+            var paths = NewFolderWithSelectionCommand.ReadSelectedFileSystemPaths(items);
+            if (!ExplorerImageRequest.MatchesSelection(paths, NewFolderWithSelectionCommand.GetItemCount(items)) || string.IsNullOrEmpty(Environment.ProcessPath)) return EFail;
+            try
+            {
+                var start = new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false };
+                start.ArgumentList.Add(_pin ? "--explorer-pin" : "--explorer-resize");
+                foreach (var path in paths) start.ArgumentList.Add(path);
+                using var process = Process.Start(start);
+                return process is null ? EFail : 0;
+            }
+            catch (Exception exception)
+            {
+                AppLog.Write($"Explorer image command failed: {exception}");
+                return EFail;
+            }
+        }
+
+        public int GetFlags(out uint flags) { flags = 0; return 0; }
+        public int EnumSubCommands(out nint enumerator) { enumerator = 0; return ENotImpl; }
     }
 
     [StructLayout(LayoutKind.Sequential)]

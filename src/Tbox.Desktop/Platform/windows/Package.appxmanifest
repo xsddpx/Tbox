@@ -8,7 +8,7 @@
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="uap uap5 com desktop4 desktop5 rescap">
   <!-- Retain the original family and App ID so this is an upgrade, not a second app. -->
-  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.180.0" ProcessorArchitecture="x64" />
+  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.183.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Tbox</DisplayName>
     <PublisherDisplayName>Tbox</PublisherDisplayName>
@@ -35,6 +35,8 @@
           <com:ComServer>
             <com:ExeServer Executable="Tbox.Desktop.exe" Arguments="--com-server" DisplayName="Tbox Shell Extension">
               <com:Class Id="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+              <com:Class Id="b83a2268-8611-4ad7-b8f2-ae3291874846" />
+              <com:Class Id="3093cc95-4fd7-44c3-bf1b-cb210ddc59b8" />
             </com:ExeServer>
           </com:ComServer>
         </com:Extension>
@@ -42,6 +44,8 @@
           <desktop4:FileExplorerContextMenus>
             <desktop4:ItemType Type="*">
               <desktop4:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+              <desktop4:Verb Id="PinImage" Clsid="b83a2268-8611-4ad7-b8f2-ae3291874846" />
+              <desktop4:Verb Id="ResizeImage" Clsid="3093cc95-4fd7-44c3-bf1b-cb210ddc59b8" />
             </desktop4:ItemType>
             <desktop5:ItemType Type="Directory">
               <desktop5:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
