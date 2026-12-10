@@ -158,6 +158,30 @@ public sealed class SettingsTests
             AssertConverterFits(window, "保存宫格图…");
             for (var wait = 0; wait < 50 && File.Exists(RecordingExporter.FfmpegPath) && window.Converter.Editor!.LoadedThumbnails < 6; wait++)
                 await Task.Delay(20);
+            var editorForPreview = window.Converter.Editor!;
+            var enlarge = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "放大预览");
+            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
+            largePreview.UpdateLayout();
+            TaskToolbarTests.Preview(largePreview, "contact-sheet-large-preview");
+            var frames = largePreview.GetVisualDescendants().OfType<Button>()
+                .Where(button => AutomationProperties.GetName(button)?.Contains(" · ") == true).ToArray();
+            Assert.Equal(6, frames.Length);
+            Assert.Equal(new[] { 0, 1, 2, 0, 1, 2 }, frames.Select(Grid.GetColumn));
+            Assert.Equal(new[] { 0, 0, 0, 1, 1, 1 }, frames.Select(Grid.GetRow));
+            var selectedTime = editorForPreview.Track.Ticks[2];
+            frames[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Null(editorForPreview.LargeGridWindow);
+            Assert.Equal(selectedTime, editorForPreview.Track.Position);
+            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
+            largePreview.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "关闭")
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.Null(editorForPreview.LargeGridWindow);
+            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
+            largePreview.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Escape });
+            Assert.Null(editorForPreview.LargeGridWindow);
             TaskToolbarTests.Preview(window, "video-converter-minimum-loaded");
             var remove = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "移除素材");
             remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
