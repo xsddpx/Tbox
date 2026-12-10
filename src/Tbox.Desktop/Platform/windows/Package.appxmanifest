@@ -4,10 +4,11 @@
   xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+  xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap5 com desktop4 rescap">
+  IgnorableNamespaces="uap uap5 com desktop4 desktop5 rescap">
   <!-- Retain the original family and App ID so this is an upgrade, not a second app. -->
-  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.179.0" ProcessorArchitecture="x64" />
+  <Identity Name="Tbox" Publisher="CN=Tbox Development" Version="1.1.180.0" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Tbox</DisplayName>
     <PublisherDisplayName>Tbox</PublisherDisplayName>
@@ -42,9 +43,9 @@
             <desktop4:ItemType Type="*">
               <desktop4:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
             </desktop4:ItemType>
-            <desktop4:ItemType Type="Directory">
-              <desktop4:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
-            </desktop4:ItemType>
+            <desktop5:ItemType Type="Directory">
+              <desktop5:Verb Id="NewFolderWithSelection" Clsid="d4b7e8a2-6f31-4c9a-8e5d-1a2b3c4d5e6f" />
+            </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
       </Extensions>
