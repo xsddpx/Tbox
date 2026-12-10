@@ -114,6 +114,25 @@ internal sealed class VideoConverterView : UserControl
         Children = { media, Ui.Column(export, 1) }
     };
 
+    internal static Grid ResizableWorkspace(Control media, Control export)
+    {
+        var splitter = new GridSplitter { Width = 12, HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch, Background = Brushes.Transparent,
+            ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndNext };
+        AutomationProperties.SetName(splitter, "调整视频与导出设置宽度");
+        ToolTip.SetTip(splitter, "拖动调整面板宽度");
+        var grip = new Border { Width = 3, Height = 40, CornerRadius = new CornerRadius(2),
+            Background = Brush.Parse("#B8C6D4"), HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        return new Grid
+        {
+            ColumnDefinitions = [new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 250 },
+                new ColumnDefinition { Width = new GridLength(12) },
+                new ColumnDefinition { Width = new GridLength(.36, GridUnitType.Star), MinWidth = 206, MaxWidth = 760 }],
+            Children = { media, Ui.Column(splitter, 1), Ui.Column(grip, 1), Ui.Column(export, 2) }
+        };
+    }
+
     private static Grid Setting(string name, Control control)
     {
         var label = Ui.Description(name);

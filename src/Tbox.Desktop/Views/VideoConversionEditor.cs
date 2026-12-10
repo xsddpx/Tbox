@@ -52,10 +52,8 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly Button _play, _save, _cancelExport, _resetRange;
     private readonly Border _countGroup, _gridPreview;
     private readonly TextBlock _gridLayout = Ui.Description("");
-    private readonly WrapPanel _gridCells = new() { Orientation = Orientation.Horizontal, Width = 216 };
+    private readonly Grid _gridCells = new();
     private readonly List<Image> _gridImages = [];
-    private readonly List<Image> _largeGridImages = [];
-    private Window? _largeGridWindow;
     private readonly TextBlock _outputType = Ui.Description("MP4");
     private readonly ComboBox _count = new() { ItemsSource = ContactSheetPolicy.FrameCounts,
         SelectedItem = ContactSheetPolicy.DefaultCount, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
@@ -91,7 +89,7 @@ internal sealed class VideoConversionEditor : UserControl
     private Task<bool>? _discardTask;
     internal event Action<bool>? BusyChanged;
 
-    internal Window? LargeGridWindow => _largeGridWindow;
+    internal Grid SheetGrid => _gridCells;
     internal RecordingTrimBar Track => _track;
     internal ComboBox FrameRate { get; } = new() { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         ItemsSource = RecordingExportProfiles.FrameRates.Select(rate => rate + " FPS").ToArray() };
@@ -145,13 +143,13 @@ internal sealed class VideoConversionEditor : UserControl
         var sizeLabel = Ui.Description("尺寸");
         var sizeGroup = Setting(sizeLabel, Size);
         _count.SelectionChanged += (_, _) => { UpdateSizeDetails(); UpdateRange(); };
-        var sheet = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
-            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Center,
+        var sheet = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both,
+            VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
             Child = new Border { Background = Brush.Parse("#263340"), CornerRadius = new(6), Padding = new Thickness(4), Child = _gridCells } };
         _gridPreview = new Border { Margin = new Thickness(0, 8, 0, 0), Child = new Grid
             {
                 RowDefinitions = new("Auto,*"), RowSpacing = 5,
-                Children = { TwoEnds(Ui.Text("宫格预览", 12), Ui.Row(_gridLayout, Ui.Link("放大预览", OpenLargeGrid))), InRow(sheet, 1) }
+                Children = { TwoEnds(Ui.Text("宫格预览", 12), _gridLayout), InRow(sheet, 1) }
             } };
         _syncSizeLabel = grid => sizeLabel.Text = grid ? "单格尺寸" : "尺寸";
         Size.SelectionChanged += (_, _) => UpdateSizeDetails();
@@ -188,7 +186,7 @@ internal sealed class VideoConversionEditor : UserControl
         header.Margin = new Thickness(12, 8);
         var editor = Panel(new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Children =
             { header, InRow(canvas, 1), InRow(timeline, 2) } }, "#FFFFFF", 0);
-        Content = VideoConverterView.Workspace(editor, export);
+        Content = VideoConverterView.ResizableWorkspace(editor, export);
         ApplyFormatDefaults(); UpdateRange();
         _play.IsEnabled = false;
         _timer.Tick += (_, _) => UpdatePlayback();
@@ -353,58 +351,23 @@ internal sealed class VideoConversionEditor : UserControl
         _gridCells.Children.Clear(); _gridImages.Clear();
         var (columns, rows) = ContactSheetPolicy.Grid(FrameCount);
         _gridLayout.Text = $"{columns} 列 × {rows} 行";
+        _gridCells.ColumnDefinitions = new ColumnDefinitions(string.Join(",", Enumerable.Repeat("Auto", columns)));
+        _gridCells.RowDefinitions = new RowDefinitions(string.Join(",", Enumerable.Repeat("Auto", rows)));
+        var width = Math.Min(160d, 480d / rows * Source.Width / Source.Height);
         for (var index = 0; index < ticks.Count; index++)
         {
             var at = ticks[index];
-            var width = Math.Floor(216d / columns);
-            var image = new Image { Height = Math.Clamp((width - 4) * Source.Height / Source.Width, 23, 62), Stretch = Stretch.Uniform,
+            var image = new Image { Width = width, Height = width * Source.Height / Source.Width, Stretch = Stretch.Uniform,
                 Source = _thumbnails.GetValueOrDefault(at)?.Bitmap };
             _gridImages.Add(image);
-            var label = new TextBlock { Text = (index + 1).ToString("00"), Foreground = Brushes.White, FontSize = 9 };
+            var label = new TextBlock { Text = (index + 1).ToString("00"), Foreground = Brushes.White, FontSize = 12 };
             var thumb = Ui.Button("", () => Seek(at), $"{index + 1:00} · {RecordingTrimBar.FormatPrecise(at)}");
-            thumb.Width = width; thumb.MinWidth = 0; thumb.MinHeight = 0; thumb.Padding = new Thickness(2);
+            thumb.Width = width + 8; thumb.MinWidth = 0; thumb.MinHeight = 0; thumb.Padding = new Thickness(4);
             thumb.Background = Brushes.Transparent; thumb.BorderThickness = default;
-            thumb.Content = new StackPanel { Spacing = 1, Width = width - 4, Children = { image, label } };
+            thumb.Content = new StackPanel { Spacing = 2, Children = { image, label } };
+            Grid.SetColumn(thumb, index % columns); Grid.SetRow(thumb, index / columns);
             _gridCells.Children.Add(thumb);
         }
-    }
-
-    private void OpenLargeGrid()
-    {
-        if (_largeGridWindow is not null || TopLevel.GetTopLevel(this) is not Window owner) return;
-        var ticks = _track.Ticks.ToArray();
-        var (columns, rows) = ContactSheetPolicy.Grid(ticks.Length);
-        var cellWidth = Math.Min(800d / columns, 500d / rows * Source.Width / Source.Height);
-        var cellHeight = cellWidth * Source.Height / Source.Width;
-        var cells = new Grid { ColumnDefinitions = new ColumnDefinitions(string.Join(",", Enumerable.Repeat("Auto", columns))),
-            RowDefinitions = new RowDefinitions(string.Join(",", Enumerable.Repeat("Auto", rows))) };
-        var dialog = new Window { Title = "宫格放大预览", Width = Math.Min(900, Math.Max(500, owner.Bounds.Width * 0.85)),
-            Height = Math.Min(700, Math.Max(400, owner.Bounds.Height * 0.85)), MinWidth = 320, MinHeight = 240,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Background = Brushes.White };
-        _largeGridWindow = dialog;
-        for (var index = 0; index < ticks.Length; index++)
-        {
-            var at = ticks[index];
-            var image = new Image { Width = cellWidth, Height = cellHeight, Stretch = Stretch.Uniform,
-                Source = _thumbnails.GetValueOrDefault(at)?.Bitmap };
-            _largeGridImages.Add(image);
-            var button = Ui.Button("", () => { Seek(at); dialog.Close(); }, $"{index + 1:00} · {RecordingTrimBar.FormatPrecise(at)}");
-            button.Width = cellWidth + 12; button.MinWidth = 0; button.MinHeight = 0; button.Padding = new Thickness(6);
-            button.Background = Brushes.Transparent; button.BorderThickness = default;
-            button.Content = new StackPanel { Spacing = 4, Children = { image,
-                new TextBlock { Text = (index + 1).ToString("00"), Foreground = Brushes.White, FontSize = 12 } } };
-            Grid.SetColumn(button, index % columns); Grid.SetRow(button, index / columns);
-            cells.Children.Add(button);
-        }
-        var close = Ui.Button("关闭", dialog.Close);
-        var header = TwoEnds(Ui.Text("宫格放大预览", 16), close);
-        var preview = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both,
-            Child = new Border { Background = Brush.Parse("#263340"), CornerRadius = new CornerRadius(6), Padding = new Thickness(6), Child = cells } };
-        dialog.Content = new Grid { Margin = new Thickness(16), RowDefinitions = new("Auto,*"), RowSpacing = 12,
-            Children = { header, InRow(preview, 1) } };
-        dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape) { dialog.Close(); e.Handled = true; } };
-        dialog.Closed += (_, _) => { foreach (var image in _largeGridImages) image.Source = null; _largeGridImages.Clear(); _largeGridWindow = null; };
-        _ = dialog.ShowDialog(owner);
     }
 
     private void Seek(TimeSpan time)
@@ -498,7 +461,6 @@ internal sealed class VideoConversionEditor : UserControl
                         if (_track.Ticks[i] == time)
                         {
                             _gridImages[i].Source = _thumbnails[time].Bitmap;
-                            if (i < _largeGridImages.Count) _largeGridImages[i].Source = _thumbnails[time].Bitmap;
                         }
                     if (_track.HotTick >= 0 && _track.Ticks[_track.HotTick] == time) ShowThumbnail();
                 }
@@ -664,7 +626,7 @@ internal sealed class VideoConversionEditor : UserControl
     {
         if (_closing) { await _released.Task; return; }
         _closing = true;
-        _timer.Stop(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false; _largeGridWindow?.Close();
+        _timer.Stop(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false;
         try
         {
             _exportCancellation?.Cancel();

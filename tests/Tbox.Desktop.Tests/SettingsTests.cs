@@ -132,7 +132,7 @@ public sealed class SettingsTests
         var duration = TimeSpan.FromSeconds(2);
         window.Show();
         window.Navigate(MainPage.VideoConverter);
-        window.Converter.SetSource(workspace, new(fixture, "2026-11-21_12-19-10.mp4", new(320, 240), duration, 10, true, false));
+        window.Converter.SetSource(workspace, new(fixture, "2026-11-21_12-19-10.mp4", new(720, 1280), duration, 10, true, false));
         try
         {
             foreach (var (width, height) in new[] { (680, 520), (800, 600), (1015, 532), (1280, 760) })
@@ -159,29 +159,38 @@ public sealed class SettingsTests
             for (var wait = 0; wait < 50 && File.Exists(RecordingExporter.FfmpegPath) && window.Converter.Editor!.LoadedThumbnails < 6; wait++)
                 await Task.Delay(20);
             var editorForPreview = window.Converter.Editor!;
-            var enlarge = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "放大预览");
-            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            var largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
-            largePreview.UpdateLayout();
-            TaskToolbarTests.Preview(largePreview, "contact-sheet-large-preview");
-            var frames = largePreview.GetVisualDescendants().OfType<Button>()
-                .Where(button => AutomationProperties.GetName(button)?.Contains(" · ") == true).ToArray();
+            window.Width = 1280; window.Height = 760; window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var frames = editorForPreview.SheetGrid.Children.OfType<Button>().ToArray();
             Assert.Equal(6, frames.Length);
             Assert.Equal(new[] { 0, 1, 2, 0, 1, 2 }, frames.Select(Grid.GetColumn));
             Assert.Equal(new[] { 0, 0, 0, 1, 1, 1 }, frames.Select(Grid.GetRow));
+            Assert.DoesNotContain(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button => AutomationProperties.GetName(button) == "放大预览");
+            var splitter = editorForPreview.GetVisualDescendants().OfType<GridSplitter>().Single();
+            var splitGrid = Assert.IsType<Grid>(splitter.Parent);
+            var beforePanel = splitGrid.ColumnDefinitions[2].ActualWidth;
+            var beforeFrame = frames[0].TranslatePoint(new Point(frames[0].Bounds.Width, 0), window)!.Value.X - frames[0].TranslatePoint(default, window)!.Value.X;
+            var start = splitter.TranslatePoint(new Point(splitter.Bounds.Width / 2, splitter.Bounds.Height / 2), window)!.Value;
+            var end = start - new Vector(120, 0);
+            window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+            window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            var afterPanel = splitGrid.ColumnDefinitions[2].ActualWidth;
+            var afterFrame = frames[0].TranslatePoint(new Point(frames[0].Bounds.Width, 0), window)!.Value.X - frames[0].TranslatePoint(default, window)!.Value.X;
+            Assert.True(afterPanel > beforePanel + 50, $"Panel width: {beforePanel} -> {afterPanel}");
+            Assert.True(afterFrame > beforeFrame, $"Frame width: {beforeFrame} -> {afterFrame}");
             var selectedTime = editorForPreview.Track.Ticks[2];
             frames[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Null(editorForPreview.LargeGridWindow);
             Assert.Equal(selectedTime, editorForPreview.Track.Position);
-            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
-            largePreview.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "关闭")
-                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Assert.Null(editorForPreview.LargeGridWindow);
-            enlarge.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            largePreview = Assert.IsAssignableFrom<Window>(editorForPreview.LargeGridWindow);
-            largePreview.RaiseEvent(new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = Avalonia.Input.Key.Escape });
-            Assert.Null(editorForPreview.LargeGridWindow);
+            TaskToolbarTests.Preview(window, "video-converter-resized-sheet");
+            window.Width = MainWindow.MinimumWidth; window.Height = MainWindow.MinimumHeight;
+            window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            AssertConverterFits(window, "保存宫格图…");
+            var count = editorForPreview.GetVisualDescendants().OfType<ComboBox>().Single(box => AutomationProperties.GetName(box) == "取帧数量");
+            count.SelectedItem = 10;
+            window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            Assert.Equal(10, editorForPreview.SheetGrid.Children.Count);
+            AssertConverterFits(window, "保存宫格图…");
             TaskToolbarTests.Preview(window, "video-converter-minimum-loaded");
             var remove = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "移除素材");
             remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -211,6 +220,8 @@ public sealed class SettingsTests
         var save = controls.Single(button => AutomationProperties.GetName(button) == saveLabel);
         var saveBottom = save.TranslatePoint(new Point(0, save.Bounds.Height), window)!.Value.Y;
         Assert.InRange(window.ClientSize.Height - saveBottom, 19, 37);
+        var saveRight = save.TranslatePoint(new Point(save.Bounds.Width, 0), window)!.Value.X;
+        Assert.InRange(saveRight, 0, window.ClientSize.Width);
     }
 
     // The model page opens on its connection list, which always offers "添加连接" regardless of this machine's saved models.
