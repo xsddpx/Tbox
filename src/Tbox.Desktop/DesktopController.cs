@@ -580,6 +580,54 @@ public sealed class DesktopController : IDisposable
         await CacheAsync(picture, pinned);
     }
 
+    internal async Task HandleExplorerImagesAsync(string[] args)
+    {
+        if (!ExplorerImageRequest.TryParse(args, out var request) || request is null) return;
+        if (!request.Pin)
+        {
+            ShowMain(MainPage.ImageResizer);
+            await Main.ImageResizer.AddPathsAsync(request.Paths);
+            return;
+        }
+
+        if (!_settings.ScreenPasteEnabled) throw new InvalidOperationException("请先在 Tbox 中启用截图贴图功能。");
+        var failed = 0;
+        var created = 0;
+        foreach (var path in request.Paths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                await using var stream = File.OpenRead(path);
+                using var bitmap = new Bitmap(stream);
+                using var picture = Picture.FromBitmap(bitmap);
+                await PinPictureAsync(picture);
+                if (created++ > 0 && _pins.LastOrDefault()?.TryGetPlatformHandle() is { } handle)
+                {
+                    var bounds = Platform.GetWindowPlacement(handle.Handle);
+                    Platform.PlaceWindow(handle.Handle, OffsetExplorerPin(bounds, Platform.GetWorkAreaFor(bounds), created - 1), false);
+                }
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                failed++;
+                AppLog.Write($"Explorer image pin failed: {exception}");
+            }
+        }
+        if (failed > 0) throw new InvalidOperationException($"有 {failed} 张图片无法贴图，请检查文件是否存在且格式受支持。");
+    }
+
+    internal static DesktopPlacement OffsetExplorerPin(DesktopPlacement bounds, DesktopPlacement workArea, int index)
+    {
+        var offset = 32 * (index % 8);
+        var maxLeft = Math.Max(workArea.Left, workArea.Left + workArea.Width - bounds.Width);
+        var maxTop = Math.Max(workArea.Top, workArea.Top + workArea.Height - bounds.Height);
+        return bounds with
+        {
+            Left = Math.Clamp(bounds.Left + offset <= maxLeft ? bounds.Left + offset : bounds.Left - offset, workArea.Left, maxLeft),
+            Top = Math.Clamp(bounds.Top + offset <= maxTop ? bounds.Top + offset : bounds.Top - offset, workArea.Top, maxTop)
+        };
+    }
+
     // Recent captures already live in the cache, so pinning one reuses that file instead of saving a copy.
     public async Task PinFileAsync(string path)
     {

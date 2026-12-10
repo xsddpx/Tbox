@@ -30,7 +30,7 @@ internal static class Program
                 // Query the independently launched app; this CLI process must never perform the capture itself.
                 Console.WriteLine(SingleInstance.RequestPermissionProbeAsync().GetAwaiter().GetResult()); return 0;
             }
-            using var instance = SingleInstance.Acquire(args.Contains("--smoke-test"));
+            using var instance = SingleInstance.Acquire(args.Contains("--smoke-test"), args);
             if (instance is null) return 0;
             App.Instance = instance;
             return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, ShutdownMode.OnExplicitShutdown);

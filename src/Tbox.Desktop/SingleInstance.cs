@@ -1,4 +1,5 @@
 using System.IO.Pipes;
+using System.Text.Json;
 
 namespace Tbox.Desktop;
 
@@ -12,7 +13,7 @@ internal sealed class SingleInstance : IDisposable
     internal SingleInstance(FileStream? file, string? pipeName = null)
     { _lock = file; _pipeName = pipeName ?? PipeName; }
 
-    public static SingleInstance? Acquire(bool isolated)
+    public static SingleInstance? Acquire(bool isolated, string[]? args = null)
     {
         if (isolated) return new SingleInstance(null);
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tbox");
@@ -25,7 +26,12 @@ internal sealed class SingleInstance : IDisposable
         catch (IOException)
         {
             using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
-            try { pipe.Connect(2000); pipe.WriteByte(1); }
+            try
+            {
+                pipe.Connect(2000);
+                if (ExplorerImageRequest.TryParse(args ?? [], out _)) WriteImageRequest(pipe, args!);
+                else pipe.WriteByte(1);
+            }
             catch (TimeoutException) { }
             return null;
         }
@@ -55,7 +61,18 @@ internal sealed class SingleInstance : IDisposable
         return await reader.ReadLineAsync(timeout.Token) ?? throw new IOException("Tbox 未返回权限验证结果。");
     }
 
-    public async Task ListenAsync(Func<byte, Task<string?>> command)
+    internal static void WriteImageRequest(Stream stream, string[] args)
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(args);
+        if (payload.Length > 1024 * 1024) throw new InvalidOperationException("选择的图片路径过多。");
+        stream.WriteByte(4);
+        using var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write(payload.Length);
+        writer.Write(payload);
+        writer.Flush();
+    }
+
+    public async Task ListenAsync(Func<byte, Task<string?>> command, Func<string[], Task>? imageRequest = null)
     {
         if (_lock is null) return;
         while (!_stop.IsCancellationRequested)
@@ -66,14 +83,31 @@ internal sealed class SingleInstance : IDisposable
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(_stop.Token);
                 var buffer = new byte[1];
-                if (await pipe.ReadAsync(buffer, _stop.Token) == 1 && await command(buffer[0]) is { } response)
+                if (await pipe.ReadAsync(buffer, _stop.Token) != 1) continue;
+                if (buffer[0] == 4)
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    var lengthBytes = new byte[4];
+                    await pipe.ReadExactlyAsync(lengthBytes, timeout.Token);
+                    var length = BitConverter.ToInt32(lengthBytes);
+                    if (length is <= 0 or > 1024 * 1024) continue;
+                    var payload = new byte[length];
+                    await pipe.ReadExactlyAsync(payload, timeout.Token);
+                    var args = JsonSerializer.Deserialize<string[]>(payload);
+                    if (args is not null && ExplorerImageRequest.TryParse(args, out _) && imageRequest is not null)
+                        await imageRequest(args);
+                    continue;
+                }
+                if (await command(buffer[0]) is { } response)
                 {
                     await using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
                     await writer.WriteLineAsync(response.AsMemory(), _stop.Token);
                 }
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException) { if (_stop.IsCancellationRequested) break; }
             catch (IOException) { if (_stop.IsCancellationRequested) break; await Task.Delay(200); }
+            catch (JsonException) { }
         }
     }
 

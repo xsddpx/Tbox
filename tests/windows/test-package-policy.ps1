@@ -15,10 +15,17 @@ try {
     $namespaces = [System.Xml.XmlNamespaceManager]::new($original.NameTable)
     $namespaces.AddNamespace('desktop4', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/4')
     $namespaces.AddNamespace('desktop5', 'http://schemas.microsoft.com/appx/manifest/desktop/windows10/5')
+    $namespaces.AddNamespace('com', 'http://schemas.microsoft.com/appx/manifest/com/windows10')
     $fileMenu = $original.SelectSingleNode('//desktop4:ItemType[@Type="*"]/desktop4:Verb[@Id="NewFolderWithSelection"]', $namespaces)
     $folderMenu = $original.SelectSingleNode('//desktop5:ItemType[@Type="Directory"]/desktop5:Verb[@Id="NewFolderWithSelection"]', $namespaces)
     if (-not $fileMenu -or -not $folderMenu -or $fileMenu.Clsid -ne $folderMenu.Clsid) {
         throw 'File and folder selections must register the same Explorer command with their supported manifest schemas.'
+    }
+    foreach ($verbId in @('PinImage', 'ResizeImage')) {
+        $verb = $original.SelectSingleNode("//desktop4:ItemType[@Type='*']/desktop4:Verb[@Id='$verbId']", $namespaces)
+        if (-not $verb -or -not $original.SelectSingleNode("//com:ExeServer/com:Class[@Id='$($verb.Clsid)']", $namespaces)) {
+            throw "Explorer command $verbId must refer to its packaged COM server class."
+        }
     }
     $version = [string]$original.Package.Identity.Version
     Set-Content -Encoding UTF8 $project $originalProject; Set-Content -Encoding UTF8 $manifest $originalManifest; Set-Content -Encoding UTF8 $history '# Test history'

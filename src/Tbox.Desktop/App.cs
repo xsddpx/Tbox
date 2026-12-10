@@ -63,6 +63,7 @@ public sealed class App : Application
             {
                 if (!_controller.IsQuitting) { e.Cancel = true; _controller.Quit(); }
             };
+            var initialized = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _ = Instance?.ListenAsync(async command =>
             {
                 if (command == 3) return await PermissionDiagnostics.RunAsync(platform);
@@ -71,9 +72,23 @@ public sealed class App : Application
                     if (command == 2) _controller.Quit(); else if (command == 1) _controller.ShowMainOnReopen();
                 });
                 return null;
+            }, async args =>
+            {
+                await initialized.Task;
+                await Dispatcher.UIThread.InvokeAsync(() => _controller.Run(() => _controller.HandleExplorerImagesAsync(args)));
             });
             // The main window stays hidden at startup, so initialization no longer waits for it to open.
-            Dispatcher.UIThread.Post(() => _controller.Run(() => _controller.InitializeAsync(lifetime.Args ?? [])));
+            Dispatcher.UIThread.Post(() => _controller.Run(async () =>
+            {
+                try
+                {
+                    var args = lifetime.Args ?? [];
+                    await _controller.InitializeAsync(args);
+                    initialized.TrySetResult();
+                    if (ExplorerImageRequest.TryParse(args, out _)) await _controller.HandleExplorerImagesAsync(args);
+                }
+                finally { initialized.TrySetResult(); }
+            }));
         }
         base.OnFrameworkInitializationCompleted();
     }
