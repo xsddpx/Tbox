@@ -142,7 +142,11 @@ public static class QuickLookFolderScan
                     else
                     {
                         files++;
-                        if ((info.Attributes & FileAttributes.ReparsePoint) == 0) bytes += ((FileInfo)info).Length;
+                        if ((info.Attributes & FileAttributes.ReparsePoint) == 0)
+                        {
+                            try { bytes += ((FileInfo)info).Length; }
+                            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { incomplete = true; }
+                        }
                     }
                     if (Environment.TickCount64 >= next)
                     {

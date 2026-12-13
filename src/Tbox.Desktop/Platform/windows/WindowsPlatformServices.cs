@@ -68,7 +68,7 @@ public sealed class WindowsPlatformServices : IPlatformServices
             if (previous == 0 || previous == -1) throw Error("无法选择截图位图");
             if (!BitBlt(memory, 0, 0, width, height, screen, bounds.Left, bounds.Top, 0x00CC0020 | 0x40000000))
                 throw Error("截图失败");
-            var pixels = new byte[checked(width * height * 4)];
+            var pixels = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
             Marshal.Copy(bits, pixels, 0, pixels.Length);
             for (var x = 3; x < pixels.Length; x += 4) pixels[x] = 255;
             return pixels;
@@ -179,7 +179,9 @@ public sealed class WindowsPlatformServices : IPlatformServices
     public void MoveToPointer(nint handle)
     {
         if (!GetCursorPos(out var point)) return;
-        var bounds = GetWindowPlacement(handle); var work = ReadMonitor(MonitorFromPoint(point, 2)).Work;
+        var bounds = GetWindowPlacement(handle);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return;
+        var work = ReadMonitor(MonitorFromPoint(point, 2)).Work;
         var ratio = Math.Min(1, Math.Min((work.Right - work.Left) / bounds.Width, (work.Bottom - work.Top) / bounds.Height));
         var width = bounds.Width * ratio; var height = bounds.Height * ratio;
         var left = Math.Clamp(point.X - width / 2, work.Left, Math.Max(work.Left, work.Right - width));
@@ -214,7 +216,7 @@ public sealed class WindowsPlatformServices : IPlatformServices
     public IStartupRegistration CreateStartupRegistration() => new WindowsStartupRegistration();
     public IQuickLookSource CreateQuickLook() => new WindowsQuickLook();
     public IKeepAwake CreateKeepAwake(string stateDirectory) => new WindowsKeepAwake(stateDirectory);
-    public void Dispose() { _hotkeys?.Dispose(); _hotkeys = null; }
+    public void Dispose() { _hotkeys?.Dispose(); _hotkeys = null; _recognitionLock.Dispose(); }
     private static Win32Exception Error(string message) => new(Marshal.GetLastWin32Error(), message);
     private static MonitorInfo ReadMonitor(nint monitor)
     {

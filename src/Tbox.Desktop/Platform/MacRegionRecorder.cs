@@ -4,17 +4,36 @@ namespace Tbox.Desktop.Platform;
 
 internal sealed class MacRegionRecorder(RecordingArea area, bool audio, bool cursor, int fps) : IRegionRecorder
 {
+    private readonly object _lock = new();
     private RecorderHandle? _handle;
     private bool _disposed;
-    public string? Failure => _handle is null ? null : Call(handle => MacPlatformServices.ReadJson<Status>(NativeStatus(handle)).Failure);
+    public string? Failure
+    {
+        get
+        {
+            var owned = AcquireHandle();
+            if (owned is null) return null;
+            var retained = false;
+            try
+            {
+                owned.DangerousAddRef(ref retained);
+                return MacPlatformServices.ReadJson<Status>(NativeStatus(owned.DangerousGetHandle())).Failure;
+            }
+            catch (ObjectDisposedException) { return null; }
+            finally { if (retained) owned.DangerousRelease(); }
+        }
+    }
     public async Task StartAsync(string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var result = await Task.Run(() => MacPlatformServices.ReadJson<Started>(NativeStart(path,
             area.Bounds.Left, area.Bounds.Top, area.Bounds.Width, area.Bounds.Height, area.PixelWidth, area.PixelHeight, fps, audio ? 1 : 0, cursor ? 1 : 0)));
         var owned = new RecorderHandle((nint)result.Handle);
-        if (_disposed) { owned.Dispose(); throw new ObjectDisposedException(nameof(MacRegionRecorder)); }
-        _handle = owned;
+        lock (_lock)
+        {
+            if (_disposed) { owned.Dispose(); throw new ObjectDisposedException(nameof(MacRegionRecorder)); }
+            _handle = owned;
+        }
         cancellationToken.ThrowIfCancellationRequested();
     }
     public void Pause() => Call(handle => { NativePause(handle); return 0; });
@@ -25,12 +44,22 @@ internal sealed class MacRegionRecorder(RecordingArea area, bool audio, bool cur
     }
     public void Dispose()
     {
-        _disposed = true;
-        Interlocked.Exchange(ref _handle, null)?.Dispose();
+        RecorderHandle? owned;
+        lock (_lock)
+        {
+            _disposed = true;
+            owned = _handle;
+            _handle = null;
+        }
+        owned?.Dispose();
+    }
+    private RecorderHandle? AcquireHandle()
+    {
+        lock (_lock) return _disposed ? null : _handle;
     }
     private T Call<T>(Func<nint, T> action)
     {
-        var owned = _handle ?? throw new InvalidOperationException("录屏尚未开始或已关闭。");
+        var owned = AcquireHandle() ?? throw new InvalidOperationException("录屏尚未开始或已关闭。");
         var retained = false;
         try { owned.DangerousAddRef(ref retained); return action(owned.DangerousGetHandle()); }
         finally { if (retained) owned.DangerousRelease(); }

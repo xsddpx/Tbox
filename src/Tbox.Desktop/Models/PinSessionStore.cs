@@ -40,7 +40,11 @@ internal sealed class PinSessionStore(string directory)
             }
             File.Move(temporary, _path, true);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     public void Consume()

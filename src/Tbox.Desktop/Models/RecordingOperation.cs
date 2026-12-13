@@ -46,8 +46,18 @@ public sealed class RecordingOperation : IAsyncDisposable
         await _recorder.StartAsync(Workspace.MasterFilePath, _cancel.Token);
     }
 
-    public void Pause() { _recorder!.Pause(); Timeline.Pause(); }
-    public void Resume() { _recorder!.Resume(); Timeline.Resume(); }
+    public void Pause()
+    {
+        if (_disposed || _recorder is not { } recorder) return;
+        recorder.Pause();
+        Timeline.Pause();
+    }
+    public void Resume()
+    {
+        if (_disposed || _recorder is not { } recorder) return;
+        recorder.Resume();
+        Timeline.Resume();
+    }
 
     public async Task<RecordingOutput> StopAsync()
     {
@@ -82,13 +92,18 @@ public sealed class RecordingOperation : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         // Signal immediately, then wait for any start/stop callback before removing its files.
-        _cancel.Cancel(); await _gate.WaitAsync();
+        try { _cancel.Cancel(); } catch (ObjectDisposedException) { }
+        await _gate.WaitAsync();
         try
         {
             if (_disposed) return;
             _disposed = true; await ReleaseRecorderAsync();
             if (!_transferred) Workspace.Dispose();
         }
-        finally { _gate.Release(); }
+        finally
+        {
+            _gate.Release();
+            _cancel.Dispose();
+        }
     }
 }

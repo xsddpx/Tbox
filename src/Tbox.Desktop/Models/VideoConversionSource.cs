@@ -93,7 +93,11 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
         using var bitmap = new SKBitmap(info);
         var frames = codec.FrameInfo;
-        var times = new TimeSpan[Math.Max(1, codec.FrameCount)];
+        var frameCount = Math.Max(1, codec.FrameCount);
+        var estimatedBytes = (long)info.Width * info.Height * 4 * frameCount;
+        if (frameCount > 3600 || estimatedBytes > 2L * 1024 * 1024 * 1024)
+            throw new InvalidDataException("动图帧数或尺寸过大，超出转换上限。");
+        var times = new TimeSpan[frameCount];
         var folder = System.IO.Path.Combine(session, "frames");
         Directory.CreateDirectory(folder);
         using var manifest = File.CreateText(System.IO.Path.Combine(session, "frames.txt"));
@@ -102,7 +106,7 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
         for (var index = 0; index < times.Length; index++)
         {
             token.ThrowIfCancellationRequested();
-            var prior = index > 0 && frames[index].RequiredFrame >= 0 &&
+            var prior = index > 0 && index < frames.Length && frames[index].RequiredFrame >= 0 &&
                 frames[index - 1].DisposalMethod != SKCodecAnimationDisposalMethod.RestorePrevious ? index - 1 : -1;
             if (prior == -1) bitmap.Erase(SKColors.Transparent);
             if (codec.GetPixels(info, bitmap.GetPixels(), new SKCodecOptions(index, prior)) != SKCodecResult.Success)

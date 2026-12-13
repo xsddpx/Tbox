@@ -24,8 +24,11 @@ internal sealed class QuickLookActivation : IDisposable
     private int _pressedKey;
     private readonly HashSet<int> _down = [];
 
-    public bool Paused { get; set; }
-    public nint PreviewWindow { get; set; }
+    private volatile bool _paused;
+    private nint _previewWindow;
+
+    public bool Paused { get => _paused; set => _paused = value; }
+    public nint PreviewWindow { get => Volatile.Read(ref _previewWindow); set => Volatile.Write(ref _previewWindow, value); }
 
     public QuickLookActivation()
     {
@@ -48,6 +51,8 @@ internal sealed class QuickLookActivation : IDisposable
         try
         {
             _threadId = NativeMethods.GetCurrentThreadId();
+            // Force message queue creation before signalling _ready so Dispose's PostThreadMessage(WM_QUIT) cannot race.
+            PeekMessage(out _, 0, 0, 0, 0);
             _hook = SetWindowsHookEx(WhKeyboardLl, _hookProc, GetModuleHandle(null), 0);
             _foregroundHook = NativeMethods.SetWinEventHook(NativeMethods.EventSystemForeground, NativeMethods.EventSystemForeground, 0, _foregroundProc, 0, 0, NativeMethods.WineventOutofcontext);
             _debounce = new System.Threading.Timer(_ => UpdateActivatable());
@@ -61,14 +66,17 @@ internal sealed class QuickLookActivation : IDisposable
         }
         finally
         {
-            _debounce?.Dispose();
             if (_hook != 0) UnhookWindowsHookEx(_hook);
             if (_foregroundHook != 0) NativeMethods.UnhookWinEvent(_foregroundHook);
+            _debounce?.Dispose();
         }
     }
 
-    private void OnForeground(nint hook, uint eventType, nint hwnd, int objectId, int childId, uint threadId, uint time) =>
-        _debounce?.Change(40, Timeout.Infinite);
+    private void OnForeground(nint hook, uint eventType, nint hwnd, int objectId, int childId, uint threadId, uint time)
+    {
+        try { _debounce?.Change(40, Timeout.Infinite); }
+        catch (ObjectDisposedException) { }
+    }
 
     private void UpdateActivatable()
     {
@@ -126,7 +134,6 @@ internal sealed class QuickLookActivation : IDisposable
     public void Dispose()
     {
         _activated = null;
-        _debounce?.Dispose();
         if (_threadId != 0) PostThreadMessage(_threadId, 0x0012, 0, 0);
         _thread.Join(1000);
     }
@@ -137,6 +144,7 @@ internal sealed class QuickLookActivation : IDisposable
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] private static extern nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
     [DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = CharSet.Unicode)] private static extern nint GetModuleHandle(string? name);
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")] private static extern bool PeekMessage(out Message message, nint window, uint min, uint max, uint remove);
     [DllImport("user32.dll", EntryPoint = "GetMessageW")] private static extern int GetMessage(out Message message, nint window, uint min, uint max);
     [DllImport("user32.dll")] private static extern bool TranslateMessage(ref Message message);
     [DllImport("user32.dll", EntryPoint = "DispatchMessageW")] private static extern nint DispatchMessage(ref Message message);

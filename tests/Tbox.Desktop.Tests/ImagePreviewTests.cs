@@ -146,7 +146,7 @@ public sealed class ImagePreviewTests
 
     // A wheel notch of dy: negative scrolls up, which steps to the older capture.
     private static void Wheel(Window window, double dy) =>
-        window.RaiseEvent(new PointerWheelEventArgs(null, null!, window, default, 0, default, KeyModifiers.None, new Vector(0, dy)));
+        window.RaiseEvent(new PointerWheelEventArgs(null!, null!, window, default, 0, default, KeyModifiers.None, new Vector(0, dy)));
 
     // Loads happen off the UI thread, so pump until the preview reports a stable position.
     private static async Task Settle(Window window)

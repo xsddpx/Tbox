@@ -14,6 +14,7 @@ internal sealed class WindowsKeepAwake : IKeepAwake
     private readonly object _sync = new();
     private nint _request;
     private KeepAwakeRequest _applied = KeepAwakeRequest.None;
+    private bool _disposed;
 
     public WindowsKeepAwake(string stateDirectory) => _lid = new LidCloseGuard(new WindowsLidPowerPlan(), Path.Combine(stateDirectory, "keep-awake-lid.json"));
 
@@ -23,6 +24,7 @@ internal sealed class WindowsKeepAwake : IKeepAwake
     {
         lock (_sync)
         {
+            if (_disposed) return new KeepAwakeResult(KeepAwakeRequest.None);
             try
             {
                 var display = request.System && request.Display;
@@ -91,6 +93,8 @@ internal sealed class WindowsKeepAwake : IKeepAwake
     {
         lock (_sync)
         {
+            if (_disposed) return;
+            _disposed = true;
             ReleaseLocked();
             try { _lid.Release(); }
             catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException)

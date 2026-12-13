@@ -8,6 +8,7 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
     private readonly string _legacyMarker = Path.Combine(stateDirectory, "keep-awake-sleep-disabled");
     private readonly SemaphoreSlim _sync = new(1, 1);
     private KeepAwakeRequest _applied = KeepAwakeRequest.None;
+    private volatile bool _disposed;
 
     public bool HasLid { get; } = NativeHasLid() != 0;
     public bool LidNeedsAuthorization => true;
@@ -17,6 +18,7 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
         await _sync.WaitAsync();
         try
         {
+            if (_disposed) return new KeepAwakeResult(KeepAwakeRequest.None);
             var held = NativeKeepAwake(request.System ? 1 : 0, request.Display ? 1 : 0);
             _applied = new KeepAwakeRequest((held & 1) != 0, (held & 2) != 0, _applied.Lid);
             var wantLid = _applied.System && request.Lid && HasLid;
@@ -48,7 +50,12 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
     public string? RequestLidApproval() =>
         NativeRequestLidApproval() == 0 ? null : "无法注册合盖唤醒后台组件。请从「应用程序」中打开 Tbox 后重试。";
 
-    public void Dispose() => NativeKeepAwake(0, 0);
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        NativeKeepAwake(0, 0);
+    }
 
     [DllImport("TboxNative", EntryPoint = "tbox_keep_awake")] private static extern int NativeKeepAwake(int system, int display);
     [DllImport("TboxNative", EntryPoint = "tbox_has_lid")] private static extern int NativeHasLid();

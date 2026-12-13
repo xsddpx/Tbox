@@ -136,7 +136,7 @@ internal sealed class OpenAiChatProvider : IDisposable
                 if (payload == "[DONE]") { if (finish is null) throw Incomplete(); break; }
                 using var json = JsonDocument.Parse(payload);
                 var root = json.RootElement;
-                if (root.TryGetProperty("error", out _)) throw Invalid();
+                if (root.TryGetProperty("error", out var streamError) && streamError.ValueKind != JsonValueKind.Null) throw Invalid();
                 usage = Usage(root) ?? usage;
                 if (!root.TryGetProperty("choices", out var choices) || choices.ValueKind != JsonValueKind.Array) throw Invalid();
                 if (choices.GetArrayLength() > 0)
@@ -144,7 +144,7 @@ internal sealed class OpenAiChatProvider : IDisposable
                     var choice = choices[0];
                     if (choice.TryGetProperty("delta", out var delta))
                     {
-                        if (delta.TryGetProperty("tool_calls", out _) || delta.TryGetProperty("function_call", out _)) throw UnsupportedTools();
+                        if (HasToolCall(delta, "tool_calls") || HasToolCall(delta, "function_call")) throw UnsupportedTools();
                         if (delta.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String && content.GetString() is { Length: > 0 } text)
                         {
                             if (finish is not null || (output += text.Length) > 100_000) throw Invalid();
@@ -166,13 +166,13 @@ internal sealed class OpenAiChatProvider : IDisposable
 
     private static (string Text, string Reason) ReadCompletion(JsonElement root)
     {
-        if (root.TryGetProperty("error", out _)) throw Invalid();
+        if (root.TryGetProperty("error", out var completionError) && completionError.ValueKind != JsonValueKind.Null) throw Invalid();
         var choice = root.GetProperty("choices")[0];
         var message = choice.GetProperty("message");
         var reason = choice.GetProperty("finish_reason").GetString() ?? throw Incomplete();
         if (reason is "tool_calls" or "function_call" ||
-            message.TryGetProperty("tool_calls", out var calls) && calls.ValueKind != JsonValueKind.Null ||
-            message.TryGetProperty("function_call", out var function) && function.ValueKind != JsonValueKind.Null)
+            HasToolCall(message, "tool_calls") ||
+            HasToolCall(message, "function_call"))
             throw UnsupportedTools();
         if (message.TryGetProperty("refusal", out var refusal) && refusal.ValueKind == JsonValueKind.String &&
             !string.IsNullOrWhiteSpace(refusal.GetString()))
@@ -180,6 +180,17 @@ internal sealed class OpenAiChatProvider : IDisposable
         var text = message.GetProperty("content").GetString() ?? "";
         if (text.Length > 100_000) throw Invalid();
         return (text, reason);
+    }
+
+    private static bool HasToolCall(JsonElement container, string propertyName)
+    {
+        if (!container.TryGetProperty(propertyName, out var value)) return false;
+        return value.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => false,
+            JsonValueKind.Array => value.GetArrayLength() > 0,
+            _ => true
+        };
     }
 
     private static ModelUsage? Usage(JsonElement root)

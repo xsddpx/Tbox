@@ -1119,6 +1119,7 @@ public sealed class DesktopController : IDisposable
 
     internal async Task InstallUpdateAsync(Action launchInstaller)
     {
+        if (_installingUpdate || IsQuitting) return;
         _installingUpdate = true;
         try
         {
@@ -1126,6 +1127,7 @@ public sealed class DesktopController : IDisposable
             foreach (var review in _reviews.ToArray()) await review.RequestCloseAsync(discardUnsaved: true);
             await Main.Converter.RequestCloseAsync(Main, true, () => { });
             await SavePinsForUpgradeAsync();
+            await ReleaseKeepAwakeAsync();
             launchInstaller();
             IsQuitting = true; _shutdown();
         }

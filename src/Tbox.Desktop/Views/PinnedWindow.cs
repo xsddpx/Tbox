@@ -166,8 +166,12 @@ public sealed class PinnedWindow : Window
         else Show();
     }
 
-    public Vector Scale => new(_surface.Bounds.Width / Region.Width, _surface.Bounds.Height / Region.Height);
-    public AnnotationPoint ToPixel(Point point) => new(Region.Left + point.X / Scale.X, Region.Top + point.Y / Scale.Y);
+    public Vector Scale => new(Region.Width > 0 ? _surface.Bounds.Width / Region.Width : 1, Region.Height > 0 ? _surface.Bounds.Height / Region.Height : 1);
+    public AnnotationPoint ToPixel(Point point)
+    {
+        var scale = Scale;
+        return new(Region.Left + (scale.X > 0 ? point.X / scale.X : 0), Region.Top + (scale.Y > 0 ? point.Y / scale.Y : 0));
+    }
     public void ShowMenu() => _menu.Open(this);
 
     private void ShowToolbar()

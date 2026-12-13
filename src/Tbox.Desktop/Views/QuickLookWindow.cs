@@ -106,7 +106,30 @@ internal sealed class QuickLookWindow : Window
             if (controller.IsQuitting) return;
             e.Cancel = true; Dismiss();
         };
-        Closed += (_, _) => { ClearPreview(); _engine?.Dispose(); _brand.Dispose(); };
+        Closed += (_, _) =>
+        {
+            CancelAndDispose(ref _folderRead);
+            CancelAndDispose(ref _loading);
+            ClearPreview();
+            var cleanup = _videoCleanup;
+            var engineTask = _engineTask;
+            var engine = _engine;
+            _engineTask = null; _engine = null;
+            if (engine is not null || engineTask is not null)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try { await cleanup; } catch { }
+                    try
+                    {
+                        var resolved = engine ?? (engineTask is not null ? await engineTask : null);
+                        resolved?.Dispose();
+                    }
+                    catch (Exception error) { AppLog.Write("QuickLook engine release: " + error.GetType().Name); }
+                });
+            }
+            _brand.Dispose();
+        };
         SizeChanged += (_, _) => Adapt();
         ApplySettings(controller.Settings.QuickLook);
     }
@@ -146,7 +169,7 @@ internal sealed class QuickLookWindow : Window
 
     private void Open(QuickLookSelection selection, nint foreground)
     {
-        _folderRead?.Cancel();
+        CancelAndDispose(ref _folderRead);
         CloseInfoBar(keepOpen: true);
         _items = new QuickLookNavigator(selection.Items);
         _lastNavigation = 0;
@@ -154,11 +177,12 @@ internal sealed class QuickLookWindow : Window
         {
             // A single selection walks the whole folder. The folder list loads behind the first preview.
             var read = _folderRead = new CancellationTokenSource();
+            var token = read.Token;
             var selected = selection.Items[0];
             _controller.Run(async () =>
             {
-                var folder = await _source.ReadFolderAsync(foreground, read.Token);
-                if (read.IsCancellationRequested || folder.Count == 0) return;
+                var folder = await _source.ReadFolderAsync(foreground, token);
+                if (token.IsCancellationRequested || folder.Count == 0) return;
                 _items.Replace(folder, _items.Current ?? selected);
                 UpdateTitle();
             });
@@ -180,7 +204,7 @@ internal sealed class QuickLookWindow : Window
     private async Task ShowCurrentAsync(nint monitorWindow)
     {
         var revision = ++_revision;
-        _loading?.Cancel();
+        CancelAndDispose(ref _loading);
         var loading = _loading = new CancellationTokenSource();
         var token = loading.Token;
         ClearPreview();
@@ -324,9 +348,20 @@ internal sealed class QuickLookWindow : Window
         Activate();
     }
 
+    private Task _videoCleanup = Task.CompletedTask;
+
+    private static void CancelAndDispose(ref CancellationTokenSource? source)
+    {
+        var previous = source;
+        source = null;
+        if (previous is null) return;
+        try { previous.Cancel(); } catch (ObjectDisposedException) { }
+        previous.Dispose();
+    }
+
     internal void Dismiss()
     {
-        _folderRead?.Cancel(); _loading?.Cancel(); _revision++;
+        CancelAndDispose(ref _folderRead); CancelAndDispose(ref _loading); _revision++;
         // Hiding releases the preview so the file is not held open.
         ClearPreview();
         CloseInfoBar(keepOpen: true);
@@ -337,6 +372,13 @@ internal sealed class QuickLookWindow : Window
     {
         _content.Content = null;
         var preview = _preview; _preview = null;
+        if (preview is QuickLookVideo video)
+        {
+            video.Dispose();
+            var previous = _videoCleanup;
+            _videoCleanup = Task.WhenAll(previous, video.DisposalTask);
+            return;
+        }
         preview?.Dispose();
     }
 

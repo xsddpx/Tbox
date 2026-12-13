@@ -78,20 +78,28 @@ public static class QuickLookPolicy
     {
         using var stream = File.OpenRead(path);
         var truncated = stream.Length > maxBytes;
-        var buffer = new byte[(int)Math.Min(stream.Length, maxBytes)];
-        stream.ReadExactly(buffer);
+        var limit = (int)Math.Min(stream.Length, maxBytes);
+        var buffer = new byte[limit];
+        var totalRead = 0;
+        while (totalRead < limit)
+        {
+            var read = stream.Read(buffer, totalRead, limit - totalRead);
+            if (read == 0) break;
+            totalRead += read;
+        }
+        var data = buffer.AsSpan(0, totalRead);
         System.Text.Encoding encoding; var skip = 0;
-        if (buffer.Length >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF) { encoding = new System.Text.UTF8Encoding(false); skip = 3; }
-        else if (buffer.Length >= 2 && buffer[0] == 0xFF && buffer[1] == 0xFE) { encoding = System.Text.Encoding.Unicode; skip = 2; }
-        else if (buffer.Length >= 2 && buffer[0] == 0xFE && buffer[1] == 0xFF) { encoding = System.Text.Encoding.BigEndianUnicode; skip = 2; }
-        else if (LooksLikeText(buffer) || fallback is null) encoding = new System.Text.UTF8Encoding(false);
+        if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) { encoding = new System.Text.UTF8Encoding(false); skip = 3; }
+        else if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE) { encoding = System.Text.Encoding.Unicode; skip = 2; }
+        else if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF) { encoding = System.Text.Encoding.BigEndianUnicode; skip = 2; }
+        else if (LooksLikeText(data) || fallback is null) encoding = new System.Text.UTF8Encoding(false);
         else encoding = fallback;
         var name = encoding switch
         {
             System.Text.UnicodeEncoding { CodePage: 1201 } => "UTF-16 BE", System.Text.UnicodeEncoding => "UTF-16 LE",
             System.Text.UTF8Encoding => skip == 3 ? "UTF-8 BOM" : "UTF-8", _ => encoding.WebName.ToUpperInvariant()
         };
-        return (encoding.GetString(buffer, skip, buffer.Length - skip), name, truncated);
+        return (encoding.GetString(buffer, skip, totalRead - skip), name, truncated);
     }
 
     // Peek's order: its own previewers first, then a registered shell preview handler, then the information page.

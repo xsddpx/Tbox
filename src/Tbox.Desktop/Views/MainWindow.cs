@@ -185,7 +185,7 @@ public sealed class MainWindow : Window
                 Hide();
             }
         };
-        Closed += (_, _) => { _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
+        Closed += (_, _) => { ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
         PropertyChanged += (_, args) => { if (args.Property == IsVisibleProperty && !IsVisible) { _models.Leave(); _translation.Leave(); Converter.Pause(); } };
         Activated += (_, _) =>
         {

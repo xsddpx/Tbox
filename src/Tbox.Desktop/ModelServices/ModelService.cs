@@ -13,13 +13,12 @@ public sealed class ModelService : ITextModelService, IDisposable
     private readonly OpenAiChatProvider _provider;
     private readonly SemaphoreSlim _changes = new(1, 1), _requests = new(3, 3);
     private readonly CancellationTokenSource _shutdown = new();
-    private ModelConfiguration _configuration = new();
-    // API keys stay out of ModelConfiguration so tools never receive them.
-    private Dictionary<Guid, string> _keys = [];
-    private Dictionary<Guid, Guid> _legacy = [];
+    private sealed record StateSnapshot(ModelConfiguration Configuration, IReadOnlyDictionary<Guid, string> Keys, IReadOnlyDictionary<Guid, Guid> Legacy);
+    private StateSnapshot _state = new(new ModelConfiguration(), new Dictionary<Guid, string>(), new Dictionary<Guid, Guid>());
     private bool _loaded;
+    private int _disposed;
     internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(120);
-    public ModelConfiguration Configuration => Clone(_configuration);
+    public ModelConfiguration Configuration => Clone(Volatile.Read(ref _state).Configuration);
     public ModelService(string path, IModelCredentialStore? legacyCredentials = null, HttpMessageHandler? handler = null)
     { _store = new(path); _legacyCredentials = legacyCredentials; _provider = new(handler); }
 
@@ -30,7 +29,7 @@ public sealed class ModelService : ITextModelService, IDisposable
         {
             if (_loaded) return;
             var snapshot = await _store.LoadAsync(ct);
-            _configuration = snapshot.Configuration; _keys = new(snapshot.Keys); _legacy = new(snapshot.Legacy);
+            Volatile.Write(ref _state, new StateSnapshot(snapshot.Configuration, new Dictionary<Guid, string>(snapshot.Keys), new Dictionary<Guid, Guid>(snapshot.Legacy)));
             _loaded = true;
             await MigrateLegacyKeysAsync(ct);
         }
@@ -40,11 +39,12 @@ public sealed class ModelService : ITextModelService, IDisposable
     // Copy keys saved by earlier versions into the configuration file; delete the old credential only after the file is committed.
     private async Task MigrateLegacyKeysAsync(CancellationToken ct)
     {
-        if (_legacy.Count == 0 || _legacyCredentials is null) return;
+        var current = Volatile.Read(ref _state);
+        if (current.Legacy.Count == 0 || _legacyCredentials is null) return;
         var migrated = new List<Guid>();
-        var keys = new Dictionary<Guid, string>(_keys);
-        var legacy = new Dictionary<Guid, Guid>(_legacy);
-        foreach (var (connection, credential) in _legacy)
+        var keys = new Dictionary<Guid, string>(current.Keys);
+        var legacy = new Dictionary<Guid, Guid>(current.Legacy);
+        foreach (var (connection, credential) in current.Legacy)
         {
             string? key;
             try { key = await _legacyCredentials.ReadAsync(credential, ct); }
@@ -53,16 +53,16 @@ public sealed class ModelService : ITextModelService, IDisposable
             legacy.Remove(connection); migrated.Add(credential);
         }
         if (migrated.Count == 0) return;
-        try { await _store.SaveAsync(_configuration, keys, legacy, ct); }
+        try { await _store.SaveAsync(current.Configuration, keys, legacy, ct); }
         catch (ModelServiceException) { AppLog.Write("Model key migration could not save the configuration; legacy credentials kept."); return; }
-        _keys = keys; _legacy = legacy;
+        Volatile.Write(ref _state, new StateSnapshot(current.Configuration, keys, legacy));
         foreach (var credential in migrated) await CleanupLegacyAsync(credential);
     }
 
-    public bool HasKey(Guid connectionId) => _keys.ContainsKey(connectionId);
+    public bool HasKey(Guid connectionId) => Volatile.Read(ref _state).Keys.ContainsKey(connectionId);
 
     // The settings page shows the saved key masked and may reveal it on request; tools use GenerateAsync instead.
-    internal string? KeyOf(Guid connectionId) => _keys.GetValueOrDefault(connectionId);
+    internal string? KeyOf(Guid connectionId) => Volatile.Read(ref _state).Keys.GetValueOrDefault(connectionId);
 
     public Task SaveConnectionAsync(ModelConnection draft, string key, CancellationToken ct = default) =>
         SaveConnectionAsync(draft, key, null, ct);
@@ -73,41 +73,43 @@ public sealed class ModelService : ITextModelService, IDisposable
         await _changes.WaitAsync(ct);
         try
         {
+            var current = Volatile.Read(ref _state);
             var connection = ModelPolicy.Validate(draft);
-            var previous = _configuration.Connections.FirstOrDefault(c => c.Id == connection.Id);
-            if (previous is null && _configuration.Connections.Length >= 20) throw new ModelServiceException(ModelFailure.Configuration, "最多保存 20 个模型连接。");
+            var previous = current.Configuration.Connections.FirstOrDefault(c => c.Id == connection.Id);
+            if (previous is null && current.Configuration.Connections.Length >= 20) throw new ModelServiceException(ModelFailure.Configuration, "最多保存 20 个模型连接。");
             key = ModelKey.Validate(key);
-            connection = connection with { IsVerified = tested ?? (previous?.IsVerified == true && MatchesSaved(connection, key, previous)) };
+            connection = connection with { IsVerified = tested ?? (previous?.IsVerified == true && MatchesSaved(connection, key, previous, current.Keys)) };
             var connections = previous is null
-                ? _configuration.Connections.Append(connection).ToArray()
-                : _configuration.Connections.Select(c => c.Id == connection.Id ? connection : c).ToArray();
-            var next = _configuration with { Connections = connections };
+                ? current.Configuration.Connections.Append(connection).ToArray()
+                : current.Configuration.Connections.Select(c => c.Id == connection.Id ? connection : c).ToArray();
+            var next = current.Configuration with { Connections = connections };
             next = next with { ModelOrder = ModelPolicy.OrderedModels(next) };
-            var keys = new Dictionary<Guid, string>(_keys) { [connection.Id] = key };
-            var legacy = new Dictionary<Guid, Guid>(_legacy);
+            var keys = new Dictionary<Guid, string>(current.Keys) { [connection.Id] = key };
+            var legacy = new Dictionary<Guid, Guid>(current.Legacy);
             var retired = legacy.Remove(connection.Id, out var old) ? old : (Guid?)null;
             await _store.SaveAsync(next, keys, legacy, ct);
-            _configuration = Clone(next); _keys = keys; _legacy = legacy;
+            Volatile.Write(ref _state, new StateSnapshot(Clone(next), keys, legacy));
             if (retired is { } credential) await CleanupLegacyAsync(credential);
         }
         finally { _changes.Release(); }
     }
 
-    private bool MatchesSaved(ModelConnection draft, string key, ModelConnection saved) =>
+    private static bool MatchesSaved(ModelConnection draft, string key, ModelConnection saved, IReadOnlyDictionary<Guid, string> keys) =>
         draft.Id == saved.Id && draft.Name == saved.Name && draft.Protocol == saved.Protocol &&
-        draft.BaseUrl == saved.BaseUrl && draft.Models.SequenceEqual(saved.Models) && KeyOf(saved.Id) == key;
+        draft.BaseUrl == saved.BaseUrl && draft.Models.SequenceEqual(saved.Models) && keys.GetValueOrDefault(saved.Id) == key;
 
     internal async Task RecordSavedTestAsync(ModelConnection draft, string key, bool verified, CancellationToken ct)
     {
         await _changes.WaitAsync(ct);
         try
         {
-            var saved = _configuration.Connections.FirstOrDefault(c => c.Id == draft.Id);
-            if (saved is null || saved.IsVerified == verified || !MatchesSaved(ModelPolicy.Validate(draft), key.Trim(), saved)) return;
-            var next = _configuration with { Connections = _configuration.Connections
+            var current = Volatile.Read(ref _state);
+            var saved = current.Configuration.Connections.FirstOrDefault(c => c.Id == draft.Id);
+            if (saved is null || saved.IsVerified == verified || !MatchesSaved(ModelPolicy.Validate(draft), key.Trim(), saved, current.Keys)) return;
+            var next = current.Configuration with { Connections = current.Configuration.Connections
                 .Select(c => c.Id == saved.Id ? c with { IsVerified = verified } : c).ToArray() };
-            await _store.SaveAsync(next, _keys, _legacy, ct);
-            _configuration = next;
+            await _store.SaveAsync(next, current.Keys, current.Legacy, ct);
+            Volatile.Write(ref _state, current with { Configuration = next });
         }
         finally { _changes.Release(); }
     }
@@ -117,16 +119,17 @@ public sealed class ModelService : ITextModelService, IDisposable
         await InitializeAsync(ct); await _changes.WaitAsync(ct);
         try
         {
-            var next = _configuration with
+            var current = Volatile.Read(ref _state);
+            var next = current.Configuration with
             {
-                Connections = _configuration.Connections.Where(c => c.Id != id).ToArray(),
-                ModelOrder = _configuration.ModelOrder.Where(model => model.ConnectionId != id).ToArray()
+                Connections = current.Configuration.Connections.Where(c => c.Id != id).ToArray(),
+                ModelOrder = current.Configuration.ModelOrder.Where(model => model.ConnectionId != id).ToArray()
             };
-            var keys = new Dictionary<Guid, string>(_keys); keys.Remove(id);
-            var legacy = new Dictionary<Guid, Guid>(_legacy);
+            var keys = new Dictionary<Guid, string>(current.Keys); keys.Remove(id);
+            var legacy = new Dictionary<Guid, Guid>(current.Legacy);
             var retired = legacy.Remove(id, out var old) ? old : (Guid?)null;
             await _store.SaveAsync(next, keys, legacy, ct);
-            _configuration = Clone(next); _keys = keys; _legacy = legacy;
+            Volatile.Write(ref _state, new StateSnapshot(Clone(next), keys, legacy));
             if (retired is { } credential) await CleanupLegacyAsync(credential);
         }
         finally { _changes.Release(); }
@@ -135,8 +138,9 @@ public sealed class ModelService : ITextModelService, IDisposable
     public async Task<string[]> GetModelsAsync(Guid connectionId, CancellationToken ct = default)
     {
         await InitializeAsync(ct);
-        var connection = _configuration.Connections.FirstOrDefault(c => c.Id == connectionId) ?? throw new ModelServiceException(ModelFailure.Configuration, "请先保存连接。");
-        return await GetModelsAsync(connection, Key(connection), ct);
+        var current = Volatile.Read(ref _state);
+        var connection = current.Configuration.Connections.FirstOrDefault(c => c.Id == connectionId) ?? throw new ModelServiceException(ModelFailure.Configuration, "请先保存连接。");
+        return await GetModelsAsync(connection, Key(connection, current.Keys), ct);
     }
 
     internal async Task<string[]> GetModelsAsync(ModelConnection draft, string key, CancellationToken ct)
@@ -152,16 +156,17 @@ public sealed class ModelService : ITextModelService, IDisposable
         await InitializeAsync(ct); await _changes.WaitAsync(ct);
         try
         {
+            var current = Volatile.Read(ref _state);
             if (model == target) return;
-            ModelPolicy.Resolve(_configuration, model);
-            ModelPolicy.Resolve(_configuration, target);
-            var order = _configuration.ModelOrder.ToList();
+            ModelPolicy.Resolve(current.Configuration, model);
+            ModelPolicy.Resolve(current.Configuration, target);
+            var order = current.Configuration.ModelOrder.ToList();
             order.Remove(model);
             order.Insert(order.IndexOf(target) + (after ? 1 : 0), model);
-            if (order.SequenceEqual(_configuration.ModelOrder)) return;
-            var next = _configuration with { ModelOrder = order.ToArray() };
-            await _store.SaveAsync(next, _keys, _legacy, ct);
-            _configuration = Clone(next);
+            if (order.SequenceEqual(current.Configuration.ModelOrder)) return;
+            var next = current.Configuration with { ModelOrder = order.ToArray() };
+            await _store.SaveAsync(next, current.Keys, current.Legacy, ct);
+            Volatile.Write(ref _state, current with { Configuration = Clone(next) });
         }
         finally { _changes.Release(); }
     }
@@ -170,8 +175,9 @@ public sealed class ModelService : ITextModelService, IDisposable
     {
         await InitializeAsync(cancellationToken);
         ModelPolicy.ValidateRequest(request);
-        var (connection, model) = ModelPolicy.Resolve(_configuration, request.Model);
-        var key = Key(connection);
+        var current = Volatile.Read(ref _state);
+        var (connection, model) = ModelPolicy.Resolve(current.Configuration, request.Model);
+        var key = Key(connection, current.Keys);
         // Snapshot mutable caller-owned collections before the first network await.
         request = request with { Messages = request.Messages.Select(m => m with { }).ToArray() };
         await foreach (var item in GenerateAsync(connection, model.ModelId, key, request, cancellationToken))
@@ -229,11 +235,12 @@ public sealed class ModelService : ITextModelService, IDisposable
         if (png.Length is 0 or > MaximumRecognitionImageBytes)
             throw new ModelServiceException(ModelFailure.Configuration, "AI 识别支持不超过 8 MiB 的图片，请截取更小的区域。");
         await InitializeAsync(ct);
-        var (connection, reference) = ModelPolicy.Resolve(_configuration, model);
+        var current = Volatile.Read(ref _state);
+        var (connection, reference) = ModelPolicy.Resolve(current.Configuration, model);
         var endpoint = ModelPolicy.Endpoint(connection, "chat/completions");
         if (!string.Equals(endpoint.AbsoluteUri, confirmedEndpoint.AbsoluteUri, StringComparison.Ordinal))
             throw new ModelServiceException(ModelFailure.Configuration, "模型服务地址已改变，请重新确认发送。");
-        var key = Key(connection);
+        var key = Key(connection, current.Keys);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct, _shutdown.Token);
         timeout.CancelAfter(RequestTimeout);
@@ -248,7 +255,7 @@ public sealed class ModelService : ITextModelService, IDisposable
         finally { if (acquired) _requests.Release(); }
     }
 
-    private string Key(ModelConnection connection) => _keys.TryGetValue(connection.Id, out var key)
+    private static string Key(ModelConnection connection, IReadOnlyDictionary<Guid, string> keys) => keys.TryGetValue(connection.Id, out var key)
         ? key : throw new ModelServiceException(ModelFailure.Credentials, "此连接还没有 API 密钥，请在模型服务中填写。");
     private static Exception Sanitize(Exception error, CancellationToken caller) => error switch
     {
@@ -270,5 +277,10 @@ public sealed class ModelService : ITextModelService, IDisposable
         Connections = c.Connections.Select(connection => connection with { Models = connection.Models.ToArray() }).ToArray(),
         ModelOrder = c.ModelOrder.ToArray()
     };
-    public void Dispose() { _shutdown.Cancel(); _provider.Dispose(); }
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _shutdown.Cancel();
+        _provider.Dispose();
+    }
 }

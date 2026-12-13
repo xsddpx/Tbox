@@ -83,7 +83,8 @@ public sealed class CaptureCache
             }
             finally
             {
-                if (ownsTemporaryFile && File.Exists(temporaryPath)) File.Delete(temporaryPath);
+                try { if (ownsTemporaryFile && File.Exists(temporaryPath)) File.Delete(temporaryPath); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
         }
     }

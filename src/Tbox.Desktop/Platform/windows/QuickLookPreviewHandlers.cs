@@ -11,7 +11,7 @@ namespace Tbox.Desktop.Platform;
 internal static class QuickLookPreviewHandlers
 {
     private const string HandlerKey = "shellex\\{8895b1c6-b41f-4c1c-a562-0d564250836f}";
-    private static readonly ConcurrentDictionary<Guid, IClassFactory> Factories = new();
+    private static readonly ConcurrentDictionary<Guid, Lazy<IClassFactory>> Factories = new();
     // Handlers Tbox draws better itself, or that Tbox's own previews already cover (PowerToys installs Monaco, SVG and PDF handlers).
     private static readonly HashSet<Guid> Skipped =
     [
@@ -52,14 +52,21 @@ internal static class QuickLookPreviewHandlers
         path = Path.GetFullPath(path);
         for (var attempt = 0; ; attempt++)
         {
-            var factory = Factories.GetOrAdd(clsid, id =>
+            var lazyFactory = Factories.GetOrAdd(clsid, id => new Lazy<IClassFactory>(() =>
             {
                 Marshal.ThrowExceptionForHR(CoGetClassObject(id, ClsctxLocalServer, 0, typeof(IClassFactory).GUID, out var created));
                 var value = (IClassFactory)created;
                 // Keeping the server locked makes the next file of the same type open faster, as in Peek.
                 value.LockServer(true);
                 return value;
-            });
+            }, LazyThreadSafetyMode.ExecutionAndPublication));
+            IClassFactory factory;
+            try { factory = lazyFactory.Value; }
+            catch
+            {
+                Factories.TryRemove(new KeyValuePair<Guid, Lazy<IClassFactory>>(clsid, lazyFactory));
+                throw;
+            }
             object instance;
             try
             {
@@ -69,7 +76,7 @@ internal static class QuickLookPreviewHandlers
             catch (COMException) when (attempt == 0)
             {
                 // prevhost.exe probably exited; get a new factory once.
-                if (Factories.TryRemove(new KeyValuePair<Guid, IClassFactory>(clsid, factory))) Release(factory, unlock: true);
+                if (Factories.TryRemove(new KeyValuePair<Guid, Lazy<IClassFactory>>(clsid, lazyFactory))) Release(factory, unlock: true);
                 continue;
             }
             var handler = (IPreviewHandler)instance;
@@ -108,7 +115,7 @@ internal static class QuickLookPreviewHandlers
     internal static void ReleaseFactories()
     {
         foreach (var key in Factories.Keys.ToArray())
-            if (Factories.TryRemove(key, out var factory)) Release(factory, unlock: true);
+            if (Factories.TryRemove(key, out var lazy) && lazy.IsValueCreated) Release(lazy.Value, unlock: true);
     }
 
     private const uint ClsctxLocalServer = 0x4;

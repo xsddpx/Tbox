@@ -100,7 +100,14 @@ internal static class UpdateInstaller
         using var process = Process.Start(info) ?? throw new IOException("无法验证更新包。");
         var stdout = process.StandardOutput.ReadToEndAsync(token); var stderr = process.StandardError.ReadToEndAsync(token);
         try { await process.WaitForExitAsync(token); }
-        catch { if (!process.HasExited) process.Kill(entireProcessTree: true); throw; }
+        catch
+        {
+            try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            try { await Task.WhenAll(stdout, stderr).WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception) { }
+            throw;
+        }
         var output = await stdout + "\n" + await stderr;
         if (process.ExitCode != 0) throw new InvalidDataException("更新包签名或安装路径验证失败，原版本保持可用。");
         return output;

@@ -1,7 +1,39 @@
 import Foundation
 import ServiceManagement
 
+private let connectionLock = NSLock()
 private var connection: NSXPCConnection?
+
+private func resetConnection(_ expected: NSXPCConnection? = nil) {
+    let stale: NSXPCConnection? = connectionLock.withLock {
+        if let expected, connection !== expected { return nil }
+        let current = connection
+        connection = nil
+        return current
+    }
+    stale?.invalidate()
+}
+
+private func currentConnection() -> NSXPCConnection {
+    connectionLock.withLock {
+        if let existing = connection { return existing }
+        let newConnection = NSXPCConnection(machServiceName: lidSleepServiceName, options: .privileged)
+        newConnection.setCodeSigningRequirement(lidSleepDaemonRequirement)
+        newConnection.remoteObjectInterface = NSXPCInterface(with: LidSleepService.self)
+        newConnection.invalidationHandler = { resetConnection(newConnection) }
+        newConnection.interruptionHandler = { resetConnection(newConnection) }
+        newConnection.resume()
+        connection = newConnection
+        return newConnection
+    }
+}
+
+private func sendApply(_ active: NSXPCConnection, _ hold: Bool, _ legacyChange: Bool) -> Int32 {
+    let result = LidSleepReply()
+    guard let service = active.remoteObjectProxyWithErrorHandler({ _ in result.finish(-1) }) as? LidSleepService else { return -1 }
+    service.apply(hold, legacyChange: legacyChange, reply: result.finish)
+    return result.wait()
+}
 
 @_cdecl("tbox_lid_sleep_approved")
 public func lidSleepApproved() -> Int32 {
@@ -26,20 +58,16 @@ public func lidSleepRequestApproval() -> Int32 {
 // Calls are serialized by MacKeepAwake. Keep a connection while the app holds the wake lease.
 @_cdecl("tbox_lid_sleep_apply")
 public func lidSleepApply(_ hold: Int32, _ legacyChange: Int32) -> Int32 {
-    if connection == nil {
-        let newConnection = NSXPCConnection(machServiceName: lidSleepServiceName, options: .privileged)
-        newConnection.setCodeSigningRequirement(lidSleepDaemonRequirement)
-        newConnection.remoteObjectInterface = NSXPCInterface(with: LidSleepService.self)
-        newConnection.resume()
-        connection = newConnection
+    let reused = connectionLock.withLock { connection != nil }
+    var active = currentConnection()
+    var status = sendApply(active, hold != 0, legacyChange != 0)
+    if status < 0 && reused {
+        resetConnection(active)
+        active = currentConnection()
+        status = sendApply(active, hold != 0, legacyChange != 0)
     }
-    let result = LidSleepReply()
-    guard let service = connection?.remoteObjectProxyWithErrorHandler({ _ in result.finish(-1) }) as? LidSleepService else { return -1 }
-    service.apply(hold != 0, legacyChange: legacyChange != 0, reply: result.finish)
-    let status = result.wait()
     if status != 1 {
-        connection?.invalidate()
-        connection = nil
+        resetConnection(active)
     }
     return status
 }

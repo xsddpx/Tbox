@@ -23,9 +23,17 @@ internal sealed class ImageResizerView : UserControl
     private static readonly double[] PercentagePresets = [25, 50, 75, 125, 150, 200];
     private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
 
+    private static readonly IBrush RowBackground = Brush.Parse("#F7F9FB");
+    private static readonly IBrush RowBorder = Brush.Parse("#E6ECF2");
+    private static readonly IBrush HintBrush = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush ReadyBrush = Brush.Parse(DesignTokens.Ready);
+    private static readonly IBrush ErrorBrush = Brush.Parse(DesignTokens.Error);
+
     private readonly DesktopController _controller;
     private readonly List<ImageQueueItem> _items = [];
     private readonly Dictionary<string, ImageResizeItemResult> _results = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (TextBlock Detail, string SizeText)> _rowDetails = new(StringComparer.OrdinalIgnoreCase);
+    private bool _preparing;
 
     private readonly ContentControl _leftBody = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly Control _emptyDropzone;
@@ -389,7 +397,9 @@ internal sealed class ImageResizerView : UserControl
 
     internal async Task AddPathsAsync(IEnumerable<string> paths)
     {
+        if (_running || _preparing) return;
         var collected = await Task.Run(() => ImageResizer.CollectImageFiles(paths));
+        if (_running || _preparing) return;
         if (collected.Count == 0)
         {
             if (_items.Count == 0) _status.Text = "未找到支持的图片（PNG/JPG/WebP/BMP）";
@@ -401,6 +411,7 @@ internal sealed class ImageResizerView : UserControl
         if (toRead.Length == 0) return;
 
         var loaded = await Task.Run(() => toRead.Select(ImageResizer.TryReadItem).Where(i => i is not null).Cast<ImageQueueItem>().ToList());
+        if (_running || _preparing) return;
         if (loaded.Count == 0)
         {
             _status.Text = "无法读取所选图片";
@@ -504,35 +515,20 @@ internal sealed class ImageResizerView : UserControl
         _queueSummary.Text = $"共 {_items.Count} 张图片";
         var options = BuildOptions();
         _queueList.Children.Clear();
+        _rowDetails.Clear();
 
         foreach (var item in _items)
         {
             var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
             var sizeText = $"{item.Width} × {item.Height} → {target.Width} × {target.Height}";
 
-            string? resultText = null;
-            IBrush resultBrush = Brush.Parse(DesignTokens.Hint);
-            if (_results.TryGetValue(item.SourcePath, out var res))
-            {
-                if (res.Succeeded)
-                {
-                    resultText = "已完成";
-                    resultBrush = Brush.Parse(DesignTokens.Ready);
-                }
-                else
-                {
-                    resultText = $"失败：{res.ErrorMessage}";
-                    resultBrush = Brush.Parse(DesignTokens.Error);
-                }
-            }
-
             var nameBlock = Ui.Text(item.FileName, 13);
             nameBlock.FontWeight = FontWeight.Medium;
             nameBlock.TextTrimming = TextTrimming.CharacterEllipsis;
 
-            var detailText = resultText is null ? sizeText : $"{sizeText} · {resultText}";
-            var detailBlock = Ui.Caption(detailText);
-            detailBlock.Foreground = resultBrush;
+            var detailBlock = Ui.Caption(sizeText);
+            _rowDetails[item.SourcePath] = (detailBlock, sizeText);
+            ApplyRowResult(item.SourcePath, detailBlock, sizeText);
 
             var info = new StackPanel { Spacing = 2, Children = { nameBlock, detailBlock } };
             var remove = Ui.IconButton(IconKind.Close, $"移除 {item.FileName}", () => RemoveItem(item.SourcePath));
@@ -548,8 +544,8 @@ internal sealed class ImageResizerView : UserControl
             {
                 Padding = new Thickness(10, 8),
                 CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
-                Background = Brush.Parse("#F7F9FB"),
-                BorderBrush = Brush.Parse("#E6ECF2"),
+                Background = RowBackground,
+                BorderBrush = RowBorder,
                 BorderThickness = new Thickness(1),
                 Child = row
             });
@@ -558,6 +554,36 @@ internal sealed class ImageResizerView : UserControl
         if (!_running && _results.Count == 0)
             _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
     }
+
+    private void ApplyRowResult(string sourcePath, TextBlock detailBlock, string sizeText)
+    {
+        if (_results.TryGetValue(sourcePath, out var res))
+        {
+            if (res.Succeeded)
+            {
+                detailBlock.Text = $"{sizeText} · 已完成";
+                detailBlock.Foreground = ReadyBrush;
+            }
+            else
+            {
+                detailBlock.Text = $"{sizeText} · 失败：{res.ErrorMessage}";
+                detailBlock.Foreground = ErrorBrush;
+            }
+        }
+        else
+        {
+            detailBlock.Text = sizeText;
+            detailBlock.Foreground = HintBrush;
+        }
+    }
+
+    private void UpdateRowResult(string sourcePath)
+    {
+        if (_rowDetails.TryGetValue(sourcePath, out var row))
+            ApplyRowResult(sourcePath, row.Detail, row.SizeText);
+    }
+
+    internal void CancelPendingWork() => _batchCancellation?.Cancel();
 
     private void RemoveItem(string sourcePath)
     {
@@ -607,24 +633,35 @@ internal sealed class ImageResizerView : UserControl
             return;
         }
 
-        if (_items.Count == 0) return;
+        if (_preparing || _items.Count == 0) return;
 
-        var options = BuildOptions();
-        if (options.Destination == ImageOutputDestination.CustomFolder && string.IsNullOrWhiteSpace(options.CustomOutputDirectory))
+        _preparing = true;
+        _actionButton.IsEnabled = false;
+        ImageResizeOptions options;
+        try
         {
-            await PickOutputFolderAsync();
             options = BuildOptions();
-            if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
-        }
+            if (options.Destination == ImageOutputDestination.CustomFolder && string.IsNullOrWhiteSpace(options.CustomOutputDirectory))
+            {
+                await PickOutputFolderAsync();
+                options = BuildOptions();
+                if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
+            }
 
-        if (options.Destination == ImageOutputDestination.OverwriteOriginal && TopLevel.GetTopLevel(this) is Window owner)
+            if (options.Destination == ImageOutputDestination.OverwriteOriginal && TopLevel.GetTopLevel(this) is Window owner)
+            {
+                var confirmed = await new ConfirmWindow(
+                    "覆盖原文件？",
+                    "覆盖原文件",
+                    $"将直接替换选中的 {_items.Count} 张原图，无法撤销。",
+                    destructive: true).ShowDialog<bool>(owner);
+                if (!confirmed) return;
+            }
+        }
+        finally
         {
-            var confirmed = await new ConfirmWindow(
-                "覆盖原文件？",
-                "覆盖原文件",
-                $"将直接替换选中的 {_items.Count} 张原图，无法撤销。",
-                destructive: true).ShowDialog<bool>(owner);
-            if (!confirmed) return;
+            _preparing = false;
+            if (!_running) UpdateActionState();
         }
 
         _running = true;
@@ -644,7 +681,7 @@ internal sealed class ImageResizerView : UserControl
                 _results[p.LastResult.SourcePath] = p.LastResult;
                 _progress.Value = p.Total > 0 ? p.Completed * 100.0 / p.Total : 100;
                 _status.Text = $"正在缩放 {p.Completed} / {p.Total}…";
-                RefreshQueueView();
+                UpdateRowResult(p.LastResult.SourcePath);
             });
 
             var results = await ImageResizer.ResizeBatchAsync(_items.ToArray(), options, progress, cts.Token);
@@ -674,6 +711,13 @@ internal sealed class ImageResizerView : UserControl
     private void OpenLastOutputFolder()
     {
         if (string.IsNullOrWhiteSpace(_lastOutputDirectory) || !Directory.Exists(_lastOutputDirectory)) return;
-        Process.Start(new ProcessStartInfo(_lastOutputDirectory) { UseShellExecute = true });
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(_lastOutputDirectory) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _status.Text = $"无法打开输出文件夹：{ex.Message}";
+        }
     }
 }

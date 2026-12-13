@@ -46,12 +46,21 @@ internal static class WindowsExplorerCommandServer
             while (GetMessage(out var msg, 0, 0, 0) > 0)
             {
                 if (msg.Message == WmTimer &&
-                    Volatile.Read(ref _activeCommands) <= 0 &&
                     Volatile.Read(ref _serverLocks) <= 0 &&
                     Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick) >= IdleTimeoutMs)
                 {
-                    PostQuitMessage(0);
-                    continue;
+                    if (Volatile.Read(ref _activeCommands) > 0)
+                    {
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                    }
+                    if (Volatile.Read(ref _activeCommands) <= 0 &&
+                        Volatile.Read(ref _serverLocks) <= 0 &&
+                        Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick) >= IdleTimeoutMs)
+                    {
+                        PostQuitMessage(0);
+                        continue;
+                    }
                 }
 
                 TranslateMessage(ref msg);
@@ -337,41 +346,54 @@ internal static class WindowsExplorerCommandServer
                 var foreground = NativeMethods.GetForegroundWindow();
                 var count = windows.Count;
                 IShellViewSelectNative? fallback = null;
-
-                for (var i = 0; i < count; i++)
+                try
                 {
-                    object? item = null;
-                    try
+                    for (var i = 0; i < count; i++)
                     {
-                        item = windows.Item(i);
-                        if (item is not IWebBrowser2Native browser) continue;
-                        var locationUrl = browser.LocationURL;
-                        if (string.IsNullOrWhiteSpace(locationUrl) || !Uri.TryCreate(locationUrl, UriKind.Absolute, out var uri) || !uri.IsFile)
-                            continue;
-
-                        var localPath = uri.LocalPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                        var targetParent = parentDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                        if (!string.Equals(localPath, targetParent, StringComparison.OrdinalIgnoreCase)) continue;
-
-                        var view = QueryActiveShellView(item);
-                        if (view is null) continue;
-
-                        if (browser.HWND == foreground)
+                        object? item = null;
+                        try
                         {
-                            if (fallback is not null && Marshal.IsComObject(fallback)) Marshal.ReleaseComObject(fallback);
-                            return view;
+                            item = windows.Item(i);
+                            if (item is not IWebBrowser2Native browser) continue;
+                            var locationUrl = browser.LocationURL;
+                            if (string.IsNullOrWhiteSpace(locationUrl) || !Uri.TryCreate(locationUrl, UriKind.Absolute, out var uri) || !uri.IsFile)
+                                continue;
+
+                            var localPath = uri.LocalPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                            var targetParent = parentDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                            if (!string.Equals(localPath, targetParent, StringComparison.OrdinalIgnoreCase)) continue;
+
+                            var view = QueryActiveShellView(item);
+                            if (view is null) continue;
+
+                            if (browser.HWND == foreground)
+                            {
+                                if (fallback is not null && Marshal.IsComObject(fallback)) Marshal.ReleaseComObject(fallback);
+                                fallback = null;
+                                return view;
+                            }
+
+                            fallback ??= view;
+                            if (fallback != view && Marshal.IsComObject(view)) Marshal.ReleaseComObject(view);
                         }
+                        catch (COMException)
+                        {
+                            // A shell window can close mid-enumeration.
+                        }
+                        finally
+                        {
+                            if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
+                        }
+                    }
 
-                        fallback ??= view;
-                        if (fallback != view && Marshal.IsComObject(view)) Marshal.ReleaseComObject(view);
-                    }
-                    finally
-                    {
-                        if (item is not null && Marshal.IsComObject(item)) Marshal.ReleaseComObject(item);
-                    }
+                    var result = fallback;
+                    fallback = null;
+                    return result;
                 }
-
-                return fallback;
+                finally
+                {
+                    if (fallback is not null && Marshal.IsComObject(fallback)) Marshal.ReleaseComObject(fallback);
+                }
             }
             finally
             {

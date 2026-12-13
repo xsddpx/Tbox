@@ -81,7 +81,7 @@ internal sealed class MacFolderNavigation : IFolderNavigation
         finally
         {
             try { if (!process.HasExited) process.Kill(); }
-            catch (InvalidOperationException) { }
+            catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
         return paths;
     }

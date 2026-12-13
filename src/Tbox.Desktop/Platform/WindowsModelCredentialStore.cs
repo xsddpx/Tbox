@@ -13,6 +13,7 @@ internal sealed class WindowsModelCredentialStore : IModelCredentialStore
         try
         {
             var credential = Marshal.PtrToStructure<Credential>(pointer);
+            if (credential.Blob == 0 || credential.BlobSize == 0) return string.Empty;
             return Marshal.PtrToStringUni(credential.Blob, checked((int)credential.BlobSize / 2));
         }
         finally { CredFree(pointer); }
