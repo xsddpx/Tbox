@@ -370,6 +370,7 @@ public abstract record PathAnnotationCommand : AnnotationCommand
     public override AnnotationBounds Bounds { get; }
 
     protected override bool HitTestCore(AnnotationPoint point, double radiusPixels) =>
+        Bounds.Inflate(radiusPixels).Contains(point) &&
         AnnotationGeometry.HitTestPath(_points, point, radiusPixels);
 }
 
@@ -711,10 +712,28 @@ public sealed class AnnotationDocument
 
     private int EraseWhere(Predicate<AnnotationCommand> predicate)
     {
-        var removedCount = _commands.Count(predicate.Invoke);
-        if (removedCount == 0) return 0;
+        List<AnnotationCommand>? kept = null;
+        for (var i = 0; i < _commands.Count; i++)
+        {
+            var command = _commands[i];
+            if (predicate(command))
+            {
+                if (kept is null)
+                {
+                    kept = new List<AnnotationCommand>(_commands.Count - 1);
+                    for (var j = 0; j < i; j++) kept.Add(_commands[j]);
+                }
+            }
+            else
+            {
+                kept?.Add(command);
+            }
+        }
+        if (kept is null) return 0;
+        var removedCount = _commands.Count - kept.Count;
         SaveUndoSnapshot();
-        _commands.RemoveAll(predicate);
+        _commands.Clear();
+        _commands.AddRange(kept);
         return removedCount;
     }
 

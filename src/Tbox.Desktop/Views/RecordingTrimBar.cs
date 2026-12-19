@@ -95,14 +95,11 @@ internal sealed class RecordingTrimBar : Control
             }
         }
         var red = Ui.RecordRed;
-        context.DrawRectangle(null, new Pen(red, 1), new Rect(start, rail.Y, Math.Max(0, end - start), rail.Height));
+        context.DrawRectangle(null, RangePen, new Rect(start, rail.Y, Math.Max(0, end - start), rail.Height));
         for (var i = 0; i < _ticks.Count; i++)
             Label(context, (i + 1).ToString("00"), X(_ticks[i]), rail.Bottom + 2, i == _hot ? red : Muted, 10, null);
-        foreach (var x in new[] { start, end })
-        {
-            context.FillRectangle(red, new Rect(x - 3, rail.Y, 6, rail.Height), 2);
-            context.FillRectangle(Brushes.White, new Rect(x - .65, rail.Center.Y - 4, 1.3, 8), 1);
-        }
+        DrawHandle(context, red, rail, start);
+        DrawHandle(context, red, rail, end);
         context.FillRectangle(Brushes.White, new Rect(head - 2, 0, 4, rail.Bottom + 2), 2);
         context.FillRectangle(Tip, new Rect(head - 1, 0, 2, rail.Bottom + 2), 1);
         context.FillRectangle(Tip, new Rect(head - 3, 0, 6, 5), 2);
@@ -119,11 +116,20 @@ internal sealed class RecordingTrimBar : Control
         _hot = index; InvalidateVisual(); HotTickChanged?.Invoke(index);
     }
 
+    private static readonly IPen RangePen = new Pen(Ui.RecordRed, 1);
+    private static readonly Typeface LabelTypeface = new(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+
+    private static void DrawHandle(DrawingContext context, IBrush red, Rect rail, double x)
+    {
+        context.FillRectangle(red, new Rect(x - 3, rail.Y, 6, rail.Height), 2);
+        context.FillRectangle(Brushes.White, new Rect(x - .65, rail.Center.Y - 4, 1.3, 8), 1);
+    }
+
     private static void Label(DrawingContext context, string text, double centre, double top, IBrush foreground, double size, IBrush? background,
         double width = double.PositiveInfinity)
     {
         var layout = new FormattedText(text, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-            new Typeface(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold), size, foreground);
+            LabelTypeface, size, foreground);
         var x = centre - layout.Width / 2;
         if (background is not null)
         {

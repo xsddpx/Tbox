@@ -28,10 +28,35 @@ internal sealed class WindowsKeepAwake : IKeepAwake
             try
             {
                 var display = request.System && request.Display;
-                if (request.System) Set(PowerRequestSystemRequired); else Clear(PowerRequestSystemRequired, _applied.System);
-                _applied = _applied with { System = request.System };
-                if (display) Set(PowerRequestDisplayRequired); else Clear(PowerRequestDisplayRequired, _applied.Display);
-                _applied = _applied with { Display = display };
+                // Win32 PowerSetRequest is reference-counted per request type; only set on 0->1 transitions
+                // and clear on 1->0 transitions so repeated ApplyAsync calls never leak kernel refcounts.
+                if (request.System && !_applied.System)
+                {
+                    Set(PowerRequestSystemRequired);
+                    _applied = _applied with { System = true };
+                }
+                else if (!request.System && _applied.System)
+                {
+                    Clear(PowerRequestSystemRequired, set: true);
+                    _applied = _applied with { System = false };
+                }
+
+                if (display && !_applied.Display)
+                {
+                    Set(PowerRequestDisplayRequired);
+                    _applied = _applied with { Display = true };
+                }
+                else if (!display && _applied.Display)
+                {
+                    Clear(PowerRequestDisplayRequired, set: true);
+                    _applied = _applied with { Display = false };
+                }
+
+                if (!_applied.System && !_applied.Display && _request != 0)
+                {
+                    CloseHandle(_request);
+                    _request = 0;
+                }
             }
             catch (Win32Exception error)
             {
@@ -55,7 +80,7 @@ internal sealed class WindowsKeepAwake : IKeepAwake
         }
     });
 
-    // Setting an already-set request type is harmless, so Set is idempotent.
+    // Caller must ensure Set is only called when the request type is not already held.
     private void Set(int type)
     {
         if (_request == 0)

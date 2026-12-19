@@ -39,7 +39,14 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
                 }
 
                 _applied = _applied with { Lid = status == 1 };
-                if (legacyChange) File.Delete(_legacyMarker);
+                if (legacyChange)
+                {
+                    try { File.Delete(_legacyMarker); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        AppLog.Write("Legacy keep-awake marker delete failed: " + error.GetType().Name);
+                    }
+                }
             }
 
             return new KeepAwakeResult(_applied, request.System && !_applied.System ? "系统拒绝保持唤醒。" : null);
@@ -54,7 +61,21 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
     {
         if (_disposed) return;
         _disposed = true;
-        NativeKeepAwake(0, 0);
+        var acquired = _sync.Wait(TimeSpan.FromSeconds(2));
+        try
+        {
+            NativeKeepAwake(0, 0);
+            if (_applied.Lid)
+            {
+                try { NativeLidApply(0, 0); }
+                catch (Exception error) { AppLog.Write("Keep awake lid release on dispose failed: " + error.GetType().Name); }
+            }
+            _applied = KeepAwakeRequest.None;
+        }
+        finally
+        {
+            if (acquired) _sync.Release();
+        }
     }
 
     [DllImport("TboxNative", EntryPoint = "tbox_keep_awake")] private static extern int NativeKeepAwake(int system, int display);

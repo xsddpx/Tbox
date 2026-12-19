@@ -12,11 +12,27 @@ internal sealed class WindowsWindowTopmost : IWindowTopmost
     private const int OriginallyTopmostOwnedWindow = 2;
     // A fixed name lets the next run find pins left behind by a process that did not exit cleanly.
     internal const string PropertyName = "Tbox.WindowTopmost";
+    private const uint EventSystemForeground = 0x0003;
+    private const uint EventSystemMoveSizeEnd = 0x000B;
+    private const uint EventSystemMinimizeStart = 0x0016;
+    private const uint EventSystemMinimizeEnd = 0x0017;
+    private const uint EventObjectDestroy = 0x8001;
+    private const uint EventObjectShow = 0x8002;
+    private const uint EventObjectHide = 0x8003;
+    private const uint EventObjectReorder = 0x8004;
+    private const uint EventObjectLocationChange = 0x800B;
     private readonly string _property = PropertyName;
     private readonly Dictionary<nint, Entry> _windows = [];
-    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
+    // Coalesce WinEvent bursts at ~30 Hz and run a low-frequency 2 s reconciliation pass to catch
+    // external z-order demotions without hammering DWM at 30 Hz while windows are stationary.
+    private readonly DispatcherTimer _burstTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer _reconcileTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+    private readonly NativeMethods.WinEventDelegate _eventCallback;
+    private readonly List<nint> _hooks = [];
     private WindowTopmostBorder? _border;
     private bool _showBorder = true;
+    private int _refreshQueued;
+    private bool _disposed;
 
     private sealed class Entry(string title, IReadOnlyList<nint> originallyTopmostOwned)
     {
@@ -29,7 +45,9 @@ internal sealed class WindowsWindowTopmost : IWindowTopmost
 
     public WindowsWindowTopmost()
     {
-        _timer.Tick += (_, _) => Refresh();
+        _eventCallback = OnWinEvent;
+        _burstTimer.Tick += (_, _) => { _burstTimer.Stop(); Refresh(); };
+        _reconcileTimer.Tick += (_, _) => Refresh();
         ReleaseLeftoverWindows();
     }
     public IReadOnlyList<TopmostWindow> Windows => _windows.Select(pair => new TopmostWindow(pair.Key, pair.Value.Title)).ToArray();
@@ -75,7 +93,8 @@ internal sealed class WindowsWindowTopmost : IWindowTopmost
         var text = new char[1024];
         var count = NativeMethods.GetWindowText(window, text, text.Length);
         _windows.Add(window, new Entry(count > 0 ? new string(text, 0, count) : "未命名窗口", originallyTopmostOwned));
-        _timer.Start();
+        EnsureHooksStarted();
+        _reconcileTimer.Start();
         Refresh();
         Changed?.Invoke(null);
     }
@@ -144,7 +163,49 @@ internal sealed class WindowsWindowTopmost : IWindowTopmost
             ForgetTopmostOwnedWindows(entry.OriginallyTopmostOwned);
             if (entry.Border != 0) DestroyWindow(entry.Border);
         }
-        if (_windows.Count == 0) _timer.Stop();
+        if (_windows.Count == 0)
+        {
+            _burstTimer.Stop();
+            _reconcileTimer.Stop();
+            StopHooks();
+        }
+    }
+
+    private void EnsureHooksStarted()
+    {
+        if (_disposed || _hooks.Count > 0) return;
+        InstallHook(EventSystemForeground, EventSystemForeground);
+        InstallHook(EventSystemMoveSizeEnd, EventSystemMoveSizeEnd);
+        InstallHook(EventSystemMinimizeStart, EventSystemMinimizeEnd);
+        InstallHook(EventObjectDestroy, EventObjectReorder);
+        InstallHook(EventObjectLocationChange, EventObjectLocationChange);
+    }
+
+    private void InstallHook(uint minEvent, uint maxEvent)
+    {
+        var hook = NativeMethods.SetWinEventHook(minEvent, maxEvent, 0, _eventCallback, 0, 0, NativeMethods.WineventOutofcontext);
+        if (hook != 0) _hooks.Add(hook);
+    }
+
+    private void StopHooks()
+    {
+        foreach (var hook in _hooks) NativeMethods.UnhookWinEvent(hook);
+        _hooks.Clear();
+    }
+
+    private void OnWinEvent(nint hook, uint eventType, nint window, int objectId, int childId, uint threadId, uint time)
+    {
+        if (_disposed || objectId != 0 || childId != 0 || _windows.Count == 0) return;
+        if (eventType != EventSystemForeground && eventType != EventObjectReorder && !_windows.ContainsKey(window)) return;
+        if (Interlocked.Exchange(ref _refreshQueued, 1) != 0) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            try
+            {
+                if (!_disposed && _windows.Count > 0 && !_burstTimer.IsEnabled) _burstTimer.Start();
+            }
+            finally { Volatile.Write(ref _refreshQueued, 0); }
+        }, DispatcherPriority.Background);
     }
 
     private bool IsOwned(nint window) => GetProp(window, _property) == ManagedWindow;
@@ -215,7 +276,10 @@ internal sealed class WindowsWindowTopmost : IWindowTopmost
 
     public void Dispose()
     {
-        _timer.Stop();
+        _disposed = true;
+        _burstTimer.Stop();
+        _reconcileTimer.Stop();
+        StopHooks();
         // TryRemove keeps the property when Windows refuses the demotion, so a later start finishes the cleanup.
         foreach (var window in _windows.Keys.ToArray())
             if (!TryRemove(window)) Drop(window);

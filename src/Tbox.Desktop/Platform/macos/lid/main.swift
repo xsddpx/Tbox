@@ -78,12 +78,14 @@ private final class Daemon: NSObject, NSXPCListenerDelegate {
         queue.async {
             guard self.clients.contains(client.id), self.owner == nil || self.owner == client.id,
                   !hold || Self.isConsoleUser(client.uid) else { reply(-1); return }
+            let previousOwner = self.owner
             if hold { self.owner = client.id }
             do {
                 try self.setting.apply(hold, legacyChange: legacyChange)
                 self.owner = hold ? client.id : nil
                 reply(hold ? 1 : 0)
             } catch {
+                self.owner = previousOwner
                 log.error("Power setting change failed: \(error.localizedDescription)")
                 reply(-1)
             }

@@ -10,6 +10,7 @@ internal sealed class ScreenRegionRecorder : IDisposable
     private readonly Recorder _recorder;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<string> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private string? _failure;
     private bool _disposed;
 
     internal ScreenRegionRecorder(RectInt32 region, bool includeSystemAudio, bool includeCursor, int framesPerSecond)
@@ -81,12 +82,13 @@ internal sealed class ScreenRegionRecorder : IDisposable
     }
 
     internal RecorderStatus Status => _recorder.Status;
+    internal string? Failure => Volatile.Read(ref _failure);
 
-    internal async Task StartAsync(string outputPath)
+    internal async Task StartAsync(string outputPath, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _recorder.Record(outputPath);
-        await _started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await _started.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
     }
 
     internal void Pause()
@@ -124,7 +126,9 @@ internal sealed class ScreenRegionRecorder : IDisposable
 
     private void OnRecordingFailed(object? sender, RecordingFailedEventArgs e)
     {
-        var exception = new InvalidOperationException(e.Error);
+        var message = string.IsNullOrWhiteSpace(e.Error) ? "录屏中断。" : e.Error;
+        Volatile.Write(ref _failure, message);
+        var exception = new InvalidOperationException(message);
         _started.TrySetException(exception);
         _completed.TrySetException(exception);
     }
@@ -132,22 +136,27 @@ internal sealed class ScreenRegionRecorder : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _disposed = true;
         try
         {
-            if (_recorder.Status is RecorderStatus.Recording or RecorderStatus.Paused)
+            if (_recorder.Status is RecorderStatus.Recording or RecorderStatus.Paused or RecorderStatus.Finishing)
             {
-                _recorder.Stop();
+                if (_recorder.Status is RecorderStatus.Recording or RecorderStatus.Paused)
+                    _recorder.Stop();
+                // Wait briefly so the writer closes its file handle before workspace cleanup deletes it.
+                _completed.Task.Wait(TimeSpan.FromSeconds(3));
             }
         }
         catch
         {
-            // Best-effort stop during window teardown.
+            // Best-effort stop during window teardown; also observes any faulted _completed task.
         }
+        if (_completed.Task.IsFaulted) _ = _completed.Task.Exception;
+        if (_started.Task.IsFaulted) _ = _started.Task.Exception;
         _recorder.OnStatusChanged -= OnStatusChanged;
         _recorder.OnRecordingComplete -= OnRecordingComplete;
         _recorder.OnRecordingFailed -= OnRecordingFailed;
         _recorder.Dispose();
-        _disposed = true;
     }
 }
 #endif

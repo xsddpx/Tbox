@@ -18,13 +18,13 @@ internal sealed class ClipboardImageTransfer : IDataTransfer, IAsyncDataTransfer
     public ClipboardImageTransfer(byte[] png)
     {
         _picture = new Picture(png);
-        _items = [DataTransferItem.Create(DataFormat.Bitmap, () => _picture?.Bitmap)];
+        _items = [DataTransferItem.Create(DataFormat.Bitmap, () => Volatile.Read(ref _picture)?.Bitmap)];
     }
 
     public ClipboardImageTransfer(Picture picture)
     {
         _picture = picture.Clone();
-        _items = [DataTransferItem.Create(DataFormat.Bitmap, () => _picture?.Bitmap)];
+        _items = [DataTransferItem.Create(DataFormat.Bitmap, () => Volatile.Read(ref _picture)?.Bitmap)];
     }
 
     public void Dispose() => Interlocked.Exchange(ref _picture, null)?.Dispose();

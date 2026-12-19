@@ -75,8 +75,12 @@ internal static class QuickLookPreviewHandlers
             }
             catch (COMException) when (attempt == 0)
             {
-                // prevhost.exe probably exited; get a new factory once.
-                if (Factories.TryRemove(new KeyValuePair<Guid, Lazy<IClassFactory>>(clsid, lazyFactory))) Release(factory, unlock: true);
+                // prevhost.exe probably exited; evict the cached factory and retry once.
+                // Do not call FinalReleaseComObject here because a concurrent Create() may still hold it.
+                if (Factories.TryRemove(new KeyValuePair<Guid, Lazy<IClassFactory>>(clsid, lazyFactory)))
+                {
+                    try { factory.LockServer(false); } catch (COMException) { } catch (InvalidComObjectException) { }
+                }
                 continue;
             }
             var handler = (IPreviewHandler)instance;
@@ -84,7 +88,7 @@ internal static class QuickLookPreviewHandlers
             {
                 if (handler is IInitializeWithStream withStream)
                 {
-                    stream = File.OpenRead(path);
+                    stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     withStream.Initialize(new ManagedIStream(stream), 0);
                 }
                 else if (handler is IInitializeWithItem withItem)

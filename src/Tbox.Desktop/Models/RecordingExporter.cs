@@ -104,14 +104,21 @@ public static class RecordingExporter
         CancellationToken cancellationToken, VideoConversionSource? media)
     {
         var cell = options.Size;
-        var frames = new List<byte[]>();
         var count = ContactSheetPolicy.ValidateCount(options.FrameCount);
         var times = media?.SampleTimes(options.Range, count) ?? ContactSheetPolicy.SampleTimes(options.Range, RecordingFrameRatePolicy.RecordingFrameRate, count);
-        foreach (var time in times)
+        var frames = new byte[times.Count][];
+        var completed = 0;
+        var parallel = new ParallelOptions
         {
-            frames.Add(await ReadFrameAsync(source, time, cell, cancellationToken));
-            progress?.Report(frames.Count / (count + 1.0));
-        }
+            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 3),
+            CancellationToken = cancellationToken
+        };
+        await Parallel.ForEachAsync(Enumerable.Range(0, times.Count), parallel, async (index, ct) =>
+        {
+            frames[index] = await ReadFrameAsync(source, times[index], cell, ct);
+            var done = Interlocked.Increment(ref completed);
+            progress?.Report(done / (count + 1.0));
+        });
         cancellationToken.ThrowIfCancellationRequested();
         await File.WriteAllBytesAsync(destination, ComposeSheet(frames, cell), cancellationToken);
     }
@@ -126,12 +133,18 @@ public static class RecordingExporter
         var typeface = customTypeface ?? SKTypeface.Default;
         using var paint = new SKPaint { Color = SKColors.White, IsAntialias = true, Typeface = typeface, TextSize = ContactSheetPolicy.LabelSize };
         var layout = ContactSheetPolicy.Layout(cell, bgraFrames.Count);
+        var info = new SKImageInfo(cell.Width, cell.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         for (var i = 0; i < layout.Count; i++)
         {
-            var info = new SKImageInfo(cell.Width, cell.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-            using (var data = SKData.CreateCopy(bgraFrames[i]))
-            using (var image = SKImage.FromPixels(info, data, info.RowBytes) ?? throw new InvalidOperationException("帧数据无效。"))
-                canvas.DrawImage(image, layout[i].X, layout[i].Y);
+            unsafe
+            {
+                fixed (byte* ptr = bgraFrames[i])
+                {
+                    using var pixmap = new SKPixmap(info, (nint)ptr, info.RowBytes);
+                    using var image = SKImage.FromPixels(pixmap) ?? throw new InvalidOperationException("帧数据无效。");
+                    canvas.DrawImage(image, layout[i].X, layout[i].Y);
+                }
+            }
             // Align the glyph box's top-left like the AE script's sourceRectAtTime placement.
             var bounds = new SKRect(); paint.MeasureText(layout[i].Label, ref bounds);
             canvas.DrawText(layout[i].Label, layout[i].LabelX - bounds.Left, layout[i].LabelY - bounds.Top, paint);

@@ -13,10 +13,11 @@ internal sealed class WindowsRegionRecorder : IRegionRecorder
         _recorder = new ScreenRegionRecorder(new RectInt32((int)Math.Round(area.Bounds.Left), (int)Math.Round(area.Bounds.Top),
             area.PixelWidth, area.PixelHeight), audio, cursor, fps);
     }
+    public string? Failure => _recorder.Failure;
     public async Task StartAsync(string path, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        await _recorder.StartAsync(path);
+        await _recorder.StartAsync(path, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
     }
     public void Pause() => _recorder.Pause();

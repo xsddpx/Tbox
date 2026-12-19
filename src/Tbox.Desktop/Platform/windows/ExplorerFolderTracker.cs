@@ -14,6 +14,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
     private IntPtr _hook;
     private IntPtr _pendingWindow;
     private IntPtr _lastExplorerWindow;
+    private bool _wasExplorerForeground;
     private bool _captureWorkerScheduled;
     private bool _stopRequested;
     private bool _disposed;
@@ -66,6 +67,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
         {
             _stopRequested = true;
             _pendingWindow = IntPtr.Zero;
+            _wasExplorerForeground = false;
         }
     }
 
@@ -74,17 +76,23 @@ internal sealed class ExplorerFolderTracker : IDisposable
         var explorerWindow = GetExplorerRoot(hwnd);
         if (explorerWindow != IntPtr.Zero)
         {
+            lock (_stateLock) _wasExplorerForeground = true;
             QueueCapture(explorerWindow, rememberWindow: true);
             return;
         }
 
         // A directory change does not raise EVENT_SYSTEM_FOREGROUND while the
-        // same Explorer window remains active. Refresh that window when focus
-        // moves away so the latest location is normally ready before Ctrl+G.
-        IntPtr lastExplorerWindow;
+        // same Explorer window remains active. Refresh that window once when
+        // focus leaves Explorer so the latest location is ready before Ctrl+G,
+        // without re-enumerating Shell.Application on unrelated app switches.
+        IntPtr lastExplorerWindow = IntPtr.Zero;
         lock (_stateLock)
         {
-            lastExplorerWindow = _lastExplorerWindow;
+            if (_wasExplorerForeground)
+            {
+                _wasExplorerForeground = false;
+                lastExplorerWindow = _lastExplorerWindow;
+            }
         }
         if (lastExplorerWindow != IntPtr.Zero)
         {
@@ -163,7 +171,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
                     if (view is null) continue;
                     dynamic item = view;
                     if (GetExplorerRoot(new IntPtr(Convert.ToInt64(item.HWND))) == IntPtr.Zero) continue;
-                    string? path = item.Document?.Folder?.Self?.Path;
+                    var path = TryReadShellPath(view);
                     if (path is not null && Path.IsPathFullyQualified(path) && Directory.Exists(path)) paths.Add(path);
                 }
                 catch (COMException) { } // The user can close a view while ShellWindows is being enumerated.
@@ -236,6 +244,27 @@ internal sealed class ExplorerFolderTracker : IDisposable
             }
             try { work(); }
             catch (Exception error) { AppLog.Write("Explorer STA worker failed: " + error.GetType().Name); }
+        }
+    }
+
+    private static string? TryReadShellPath(object itemObject)
+    {
+        object? document = null, folder = null, self = null;
+        try
+        {
+            document = ((dynamic)itemObject).Document;
+            if (document is null) return null;
+            folder = ((dynamic)document).Folder;
+            if (folder is null) return null;
+            self = ((dynamic)folder).Self;
+            if (self is null) return null;
+            return ((dynamic)self).Path as string;
+        }
+        finally
+        {
+            ReleaseComObject(self);
+            ReleaseComObject(folder);
+            ReleaseComObject(document);
         }
     }
 
@@ -326,8 +355,8 @@ internal sealed class ExplorerFolderTracker : IDisposable
                         string? shellPath = null;
                         for (var pathAttempt = 1; pathAttempt <= 3; pathAttempt++)
                         {
-                            shellPath = item.Document?.Folder?.Self?.Path;
-                            if (IsStableShellPath(shellPath) || pathAttempt == 3) break;
+                            shellPath = TryReadShellPath(itemObject);
+                            if (shellPath is null || IsStableShellPath(shellPath) || pathAttempt == 3) break;
                             Thread.Sleep(25);
                         }
                         var displayName = Convert.ToString(item.LocationName);

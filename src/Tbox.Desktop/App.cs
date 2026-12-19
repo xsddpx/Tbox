@@ -18,6 +18,7 @@ public sealed class App : Application
     private MacStatusItem? _statusItem;
     public override void Initialize()
     {
+        Models.MediaRuntime.PrepareEnvironment();
         Styles.Add(DesignTokens.CreateTheme());
         // UI 3.0 is light only; task surfaces request their own dark variant.
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;

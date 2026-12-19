@@ -139,11 +139,28 @@ internal static partial class CaptureFrameStore
     // Cache the background-encoded PNG back on the display so ReleasePixels() on the UI thread does not encode again.
     private static byte[] EncodePng(CapturedDisplay display)
     {
-        if (display.BgraPixels is null) return display.Png;
+        if (display.BgraPixels is not { } pixels || display.PixelWidth <= 0 || display.PixelHeight <= 0)
+            return display.Png;
+        // Encode directly from raw BGRA pixels via Skia without allocating a WriteableBitmap copy.
+        var info = new SkiaSharp.SKImageInfo(display.PixelWidth, display.PixelHeight, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque);
+        unsafe
+        {
+            fixed (byte* ptr = pixels)
+            {
+                using var pixmap = new SkiaSharp.SKPixmap(info, (nint)ptr, info.RowBytes);
+                using var encoded = pixmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                if (encoded is not null)
+                {
+                    var bytes = encoded.ToArray();
+                    display.CacheEncodedPng(bytes);
+                    return bytes;
+                }
+            }
+        }
         using var picture = display.CreatePicture();
-        var encoded = picture.Png;
-        display.CacheEncodedPng(encoded);
-        return encoded;
+        var fallback = picture.Png;
+        display.CacheEncodedPng(fallback);
+        return fallback;
     }
 
     [GeneratedRegex(@"^\d{8}-\d{6}-\d{3}-[0-9a-f]{8}$")]

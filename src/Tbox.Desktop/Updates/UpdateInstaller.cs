@@ -32,10 +32,14 @@ internal static class UpdateInstaller
             try { package = Windows.ApplicationModel.Package.Current; }
             catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
             { throw new InvalidOperationException("请先安装正式 MSIX 版本，再使用在线升级。"); }
-            UpdatePackagePolicy.ValidateWindowsManifest(file, release.Version, package.Id.Name, package.Id.Publisher);
+            await Task.Run(() => UpdatePackagePolicy.ValidateWindowsManifest(file, release.Version, package.Id.Name, package.Id.Publisher), token);
             // App Installer verifies the MSIX signature and trust before showing the
             // system confirmation. Windows owns replacement, rollback and app identity.
-            return new(() => Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }), () => { });
+            return new(() =>
+            {
+                using var process = Process.Start(new ProcessStartInfo(file) { UseShellExecute = true })
+                    ?? throw new IOException("无法启动系统安装程序。");
+            }, () => { });
         }
 #endif
         throw new NotSupportedException("当前系统不支持在线安装。");
@@ -78,9 +82,15 @@ internal static class UpdateInstaller
             await File.WriteAllTextAsync(Path.Combine(stage, "requirement.txt"), requirement, token);
             var info = new ProcessStartInfo("/bin/bash") { UseShellExecute = false, WorkingDirectory = stage };
             foreach (var arg in new[] { script, installed, stage, Environment.ProcessId.ToString(), release.Version.ToString(4), installedVersion }) info.ArgumentList.Add(arg);
-            return new(() => { using var process = Process.Start(info) ?? throw new IOException("无法启动安装程序。"); }, () => Directory.Delete(stage, true));
+            return new(() => { using var process = Process.Start(info) ?? throw new IOException("无法启动安装程序。"); }, () => TryDeleteStage(stage));
         }
-        catch { if (Directory.Exists(stage)) Directory.Delete(stage, true); throw; }
+        catch { TryDeleteStage(stage); throw; }
+    }
+
+    private static void TryDeleteStage(string stage)
+    {
+        try { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
     internal static void ValidateMacMinimumVersion(string minimumVersion, Version current)

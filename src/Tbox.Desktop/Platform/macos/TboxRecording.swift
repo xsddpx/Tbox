@@ -24,7 +24,19 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
     private var frames: Int64 = 0
     private var audioBuffers: Int64 = 0
     private var finished = false
+    private var finishing = false
+    private let failureLock = NSLock()
     private var failure: String?
+
+    private func setFailure(_ message: String) {
+        failureLock.withLock {
+            if failure == nil { failure = message }
+        }
+    }
+
+    private func currentFailure() -> String? {
+        failureLock.withLock { failure }
+    }
 
     init(path: String, width: Int, height: Int, fps: Int, audioEnabled: Bool) throws {
         self.path = path; self.fps = fps; self.audioEnabled = audioEnabled
@@ -90,7 +102,7 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard !finished, failure == nil, sample.isValid else { return }
+        guard !finished, currentFailure() == nil, sample.isValid else { return }
         if type == .screen {
             guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
                   let status = attachments.first?[.status] as? Int, status == SCFrameStatus.complete.rawValue,
@@ -116,24 +128,24 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
             }
             if result == noErr, let adjusted = adjusted {
                 if audio.append(adjusted) { audioBuffers += 1 }
-                else { failure = writer.error?.localizedDescription ?? "系统声音写入失败。" }
+                else { setFailure(writer.error?.localizedDescription ?? "系统声音写入失败。") }
             }
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        queue.async { if !self.finished { self.failure = error.localizedDescription } }
+        queue.async { if !self.finished { self.setFailure(error.localizedDescription) } }
     }
 
     private func writeVideo() {
-        guard !finished, failure == nil, pauseStart == nil, let image = latest, let origin = origin else { return }
+        guard !finished, currentFailure() == nil, pauseStart == nil, let image = latest, let origin = origin else { return }
         let elapsed = max(0, (CMClockGetTime(CMClockGetHostTimeClock()) - origin - pausedDuration).seconds)
         let target = Int64(floor(elapsed * Double(fps)))
-        if target - frames > Int64(fps * 5) { failure = "编码速度不足，请降低帧率或减小录制范围。"; return }
+        if target - frames > Int64(fps * 5) { setFailure("编码速度不足，请降低帧率或减小录制范围。"); return }
         // Duplicate a static screen at the chosen rate, including quiet periods at the end.
         while frames <= target && video.isReadyForMoreMediaData {
             if !adaptor.append(image, withPresentationTime: CMTime(value: frames, timescale: Int32(fps))) {
-                failure = writer.error?.localizedDescription ?? "录屏帧写入失败。"; return
+                setFailure(writer.error?.localizedDescription ?? "录屏帧写入失败。"); return
             }
             frames += 1
         }
@@ -141,7 +153,7 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
 
     func pause() { queue.sync { if !finished && pauseStart == nil { writeVideo(); pauseStart = CMClockGetTime(CMClockGetHostTimeClock()) } } }
     func resume() { queue.sync { if let started = pauseStart { pausedDuration = pausedDuration + CMClockGetTime(CMClockGetHostTimeClock()) - started; pauseStart = nil } } }
-    func errorMessage() -> String? { queue.sync { failure } }
+    func errorMessage() -> String? { currentFailure() }
 
     func stop() async throws -> [String: Any] {
         let activeStream = queue.sync { () -> SCStream? in
@@ -155,17 +167,18 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
                 self.timer?.cancel(); self.timer = nil
                 if !self.finished { self.writeVideo() }
                 self.finished = true; self.stream = nil; self.latest = nil
-                if let failure = self.failure {
-                    if self.writer.status == .writing { self.writer.cancelWriting() }
+                if let failure = self.currentFailure() {
+                    if !self.finishing && self.writer.status == .writing { self.writer.cancelWriting() }
                     continuation.resume(throwing: mediaError(failure)); return
                 }
-                guard self.writer.status == .writing else {
+                guard !self.finishing && self.writer.status == .writing else {
                     continuation.resume(throwing: self.writer.error ?? mediaError("录屏文件写入状态异常。")); return
                 }
                 guard self.frames > 0 else {
                     self.writer.cancelWriting()
                     continuation.resume(throwing: mediaError("未收到可用的录屏画面。")); return
                 }
+                self.finishing = true
                 self.video.markAsFinished(); self.audio?.markAsFinished()
                 self.writer.finishWriting {
                     if self.writer.status == .completed {
@@ -180,14 +193,15 @@ private final class ScreenRecording: NSObject, SCStreamOutput, SCStreamDelegate,
     func cancelWriter() {
         queue.sync {
             finished = true; timer?.cancel(); timer = nil; latest = nil
-            if writer.status == .writing { writer.cancelWriting() }
+            // AVAssetWriter forbids cancelWriting() once finishWriting() has started.
+            if !finishing && writer.status == .writing { writer.cancelWriting() }
         }
     }
 
     func cancel() async {
         let activeStream = queue.sync { () -> SCStream? in
             finished = true; timer?.cancel(); timer = nil; latest = nil
-            if writer.status == .writing { writer.cancelWriting() }
+            if !finishing && writer.status == .writing { writer.cancelWriting() }
             let current = stream
             stream = nil
             return current

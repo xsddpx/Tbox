@@ -50,6 +50,8 @@ public func capturePixels(_ regionOnly: Int32, _ left: Double, _ top: Double,
         defer { result.complete.signal() }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let excluded = region == nil ? [] : content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+            var requests: [(Int, CGDirectDisplayID, CGRect, SCContentFilter, SCStreamConfiguration)] = []
             for display in content.displays {
                 let bounds = CGDisplayBounds(display.displayID)
                 if let region = region, !bounds.contains(region) { continue }
@@ -62,11 +64,30 @@ public func capturePixels(_ regionOnly: Int32, _ left: Double, _ top: Double,
                 config.showsCursor = false
                 config.pixelFormat = kCVPixelFormatType_32BGRA
                 config.colorSpaceName = CGColorSpace.sRGB
-                let excluded = region == nil ? [] : content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
                 let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
-                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                result.frames.append((display.displayID, target, image))
+                requests.append((requests.count, display.displayID, target, filter, config))
                 if region != nil { break }
+            }
+            if requests.count == 1 {
+                let (_, displayID, target, filter, config) = requests[0]
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                result.frames = [(displayID, target, image)]
+            } else if requests.count > 1 {
+                // Capture all displays concurrently so multi-monitor screenshot latency stays close to a single display.
+                let captured = try await withThrowingTaskGroup(of: (Int, CGDirectDisplayID, CGRect, CGImage).self) { group in
+                    for (order, displayID, target, filter, config) in requests {
+                        group.addTask {
+                            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                            return (order, displayID, target, image)
+                        }
+                    }
+                    var ordered: [(Int, CGDirectDisplayID, CGRect, CGImage)] = []
+                    ordered.reserveCapacity(requests.count)
+                    for try await item in group { ordered.append(item) }
+                    ordered.sort { $0.0 < $1.0 }
+                    return ordered.map { ($0.1, $0.2, $0.3) }
+                }
+                result.frames = captured
             }
         } catch {
             result.error = "截图失败：\(error.localizedDescription)"
@@ -75,21 +96,37 @@ public func capturePixels(_ regionOnly: Int32, _ left: Double, _ top: Double,
     guard result.complete.wait(timeout: .now() + 30) == .success else { return strdup("截图超时，请重试。") }
     if let error = result.error { return strdup(error) }
     guard !result.frames.isEmpty else { return strdup("没有找到可截图的显示器。") }
-    for (id, frame, image) in result.frames {
-        let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: image.width, height: image.height,
-                                      bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                                      space: colorSpace, bitmapInfo: format),
-              let pixels = context.data else { return strdup("无法分配截图缓冲区。") }
-        let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
-        context.setFillColor(gray: 0, alpha: 1)
-        context.fill(rect)
-        context.draw(image, in: rect)
-        guard receive(id, frame.minX, frame.minY, frame.width, frame.height,
-                      Int32(image.width), Int32(image.height), pixels) != 0 else { return strdup("截图像素读取中断。") }
+    return autoreleasepool {
+        let srgbName = CGColorSpace.sRGB as CFString
+        for (id, frame, image) in result.frames {
+            let expectedBytes = image.width * image.height * 4
+            let alphaInfo = CGImageAlphaInfo(rawValue: image.bitmapInfo.rawValue & CGBitmapInfo.alphaInfoMask.rawValue)
+            let isLittle32 = image.bitmapInfo.contains(.byteOrder32Little)
+            let isSrgb = image.colorSpace?.name == srgbName
+            if isLittle32 && isSrgb && image.bitsPerPixel == 32 && image.bitsPerComponent == 8 &&
+                image.bytesPerRow == image.width * 4 &&
+                (alphaInfo == .premultipliedFirst || alphaInfo == .noneSkipFirst),
+               let providerData = image.dataProvider?.data,
+               CFDataGetLength(providerData) >= expectedBytes,
+               let rawPtr = CFDataGetBytePtr(providerData) {
+                guard receive(id, frame.minX, frame.minY, frame.width, frame.height,
+                              Int32(image.width), Int32(image.height), rawPtr) != 0 else { return strdup("截图像素读取中断。") }
+                continue
+            }
+            let format = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+            guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: colorSpace, bitmapInfo: format),
+                  let pixels = context.data else { return strdup("无法分配截图缓冲区。") }
+            let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            context.setBlendMode(.copy)
+            context.draw(image, in: rect)
+            guard receive(id, frame.minX, frame.minY, frame.width, frame.height,
+                          Int32(image.width), Int32(image.height), pixels) != 0 else { return strdup("截图像素读取中断。") }
+        }
+        return nil
     }
-    return nil
 }
 
 @_cdecl("tbox_recognize")
@@ -105,7 +142,9 @@ public func recognizePixels(_ bytes: UnsafeRawPointer?, _ length: Int32, _ width
     guard let bytes, width > 0, height > 0, length > 0, length % 4 == 0,
           Int64(width) * Int64(height) == Int64(length) / 4 else { return response(["error": "识别图像尺寸无效。"]) }
     return autoreleasepool {
-        let data = Data(bytes: bytes, count: Int(length)) as CFData
+        // P/Invoke pins the managed pixel buffer for the duration of this synchronous call;
+        // autoreleasepool guarantees CGImage and VNImageRequestHandler release before returning.
+        let data = Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: bytes), count: Int(length), deallocator: .none) as CFData
         // The managed boundary supplies top-down, opaque BGRA in sRGB. B is the low byte in little-endian xRGB.
         let layout = CGBitmapInfo.byteOrder32Little.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue))
         guard let provider = CGDataProvider(data: data), let space = CGColorSpace(name: CGColorSpace.sRGB),

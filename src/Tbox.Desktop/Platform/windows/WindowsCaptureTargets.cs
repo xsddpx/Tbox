@@ -54,12 +54,28 @@ internal sealed class WindowsCaptureTargets : ICaptureTargetSource
         var window = _windows.FirstOrDefault(candidate => candidate.Bounds.Contains((int)desktopPoint.X, (int)desktopPoint.Y));
         if (window is null) return null;
         if (mode == CaptureDetectionMode.InterfaceElement &&
-            TryFindAccessibleElement(window.Handle, desktopPoint, out var elementBounds))
+            TryFindAccessibleElementWithTimeout(window.Handle, desktopPoint, out var elementBounds))
         {
             return elementBounds;
         }
 
         return window.Bounds;
+    }
+
+    private static bool TryFindAccessibleElementWithTimeout(
+        IntPtr window,
+        DesktopPoint desktopPoint,
+        out CaptureTargetBounds bounds)
+    {
+        bounds = default;
+        var task = Task.Run(() => TryFindAccessibleElement(window, desktopPoint, out var found) ? (CaptureTargetBounds?)found : null);
+        if (!task.Wait(150)) return false;
+        if (task.Result is { } resolved)
+        {
+            bounds = resolved;
+            return true;
+        }
+        return false;
     }
 
     internal static CaptureTargetBounds? FindAccessibleElementForTesting(
@@ -115,14 +131,14 @@ internal sealed class WindowsCaptureTargets : ICaptureTargetSource
                     {
                         // Simple MSAA children expose a child id but not a separate COM object.
                     }
-                    if (rawChild is not null && !owned.Contains(rawChild)) owned.Add(rawChild);
-                    if (rawChild is not IAccessibleNative child) break;
+                    if (rawChild is not null) owned.Add(rawChild);
+                    if (rawChild is not IAccessibleNative child || ReferenceEquals(child, current)) break;
                     current = child;
                     continue;
                 }
 
-                if (hit is not null && !owned.Contains(hit)) owned.Add(hit);
-                if (hit is not IAccessibleNative nested) break;
+                if (hit is not null) owned.Add(hit);
+                if (hit is not IAccessibleNative nested || ReferenceEquals(nested, current)) break;
                 var nestedBounds = TryGetBounds(nested, ChildIdSelf, desktopPoint);
                 if (nestedBounds is null || nestedBounds == best) break;
                 best = nestedBounds;

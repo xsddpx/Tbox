@@ -67,9 +67,18 @@ internal sealed class QuickLookHandlerView : IQuickLookHostedPreview
 
     public void Dispose()
     {
-        var handler = _handler; _handler = null;
-        if (handler is not null) Unload(handler, _stream);
-        _stream = null;
+        var handler = Interlocked.Exchange(ref _handler, null);
+        var stream = Interlocked.Exchange(ref _stream, null);
+        if (handler is not null)
+        {
+            // Unload RPCs into prevhost.exe can hang if the out-of-proc handler stalled;
+            // run off the UI thread so closing or switching QuickLook stays responsive.
+            _ = Task.Run(() => Unload(handler, stream));
+        }
+        else
+        {
+            stream?.Dispose();
+        }
     }
 
     private static void Unload(IPreviewHandler handler, Stream? stream)

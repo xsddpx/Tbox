@@ -252,7 +252,9 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
     private async Task LoadAsync(Guid? id)
     {
         if (_busy) return;
+        var revision = _leaveRevision;
         await _service.InitializeAsync();
+        if (revision != _leaveRevision || _busy) return;
         var connection = id is { } wanted ? _service.Configuration.Connections.FirstOrDefault(c => c.Id == wanted) : null;
         if (id is not null && connection is null)
         {
@@ -740,14 +742,28 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
 
     private async Task DeleteConnectionAsync()
     {
+        if (_busy) return;
+        var targetId = _id;
+        var revision = _leaveRevision;
         if (!await Confirm("删除此模型连接？", "删除连接", "将同时移除这个连接的模型和密钥。")) return;
-        _testFailures.Remove(_id);
-        await Busy(ct => _service.DeleteConnectionAsync(_id, ct));
+        if (_busy || revision != _leaveRevision || targetId != _id) return;
+        _testFailures.Remove(targetId);
+        await Busy(ct => _service.DeleteConnectionAsync(targetId, ct));
+        if (revision != _leaveRevision) return;
         _dirty = false; Secret.Text = "";
         ShowList(); SetStatus("连接已删除");
     }
 
-    private Task<bool> Confirm(string title, string action, string detail) => new ConfirmWindow(title, action, detail, destructive: true).ShowDialog<bool>(_owner());
+    private ConfirmWindow? _confirmDialog;
+    private int _leaveRevision;
+
+    private async Task<bool> Confirm(string title, string action, string detail)
+    {
+        var dialog = new ConfirmWindow(title, action, detail, destructive: true);
+        _confirmDialog = dialog;
+        try { return await dialog.ShowDialog<bool>(_owner()); }
+        finally { if (_confirmDialog == dialog) _confirmDialog = null; }
+    }
 
     private async Task Busy(Func<CancellationToken, Task> work)
     {
@@ -762,7 +778,11 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
         try { await operation(); }
         catch (OperationCanceledException) { SetStatus("已停止"); }
         catch (ModelServiceException e) { if (!_testResult.IsVisible || e.Message != Status) SetStatus(e.Message, error: true); }
-        catch { SetStatus("操作未完成，请检查配置后重试。", error: true); }
+        catch (Exception error)
+        {
+            Platform.AppLog.Write("ModelServicesPage operation failed: " + error);
+            SetStatus("操作未完成，请检查配置后重试。", error: true);
+        }
     }
 
     private void SetStatus(string message, bool error = false)
@@ -775,6 +795,8 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
 
     internal void Leave()
     {
+        _leaveRevision++;
+        _confirmDialog?.Close(false);
         _operation?.Cancel();
         Secret.Text = ""; SetRevealed(false); ClearTestResult(); _dirty = false;
         ShowList();

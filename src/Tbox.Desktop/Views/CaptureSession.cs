@@ -75,17 +75,50 @@ internal sealed class CaptureSession
         origin.SetHint("正在读取截图历史…");
         _controller.Run(async () =>
         {
-            CaptureFrame? loaded = null;
-            try { loaded = await Task.Run(() => CaptureFrameHistory.Load(entry)); }
+            FrameState? state = null;
+            Dictionary<uint, Picture>? predecoded = null;
+            try
+            {
+                var loaded = await Task.Run(() => CaptureFrameHistory.Load(entry));
+                if (loaded is not null && _windows.All(w => loaded.Displays.Any(display => display.Id == w.Display.Id)))
+                {
+                    state = FromFrame(loaded);
+                    // Pre-decode full-screen PNGs off the UI thread so stepping history does not stall rendering.
+                    predecoded = await Task.Run(() =>
+                    {
+                        var pictures = new Dictionary<uint, Picture>(loaded.Displays.Count);
+                        try
+                        {
+                            foreach (var display in loaded.Displays)
+                                pictures[display.Id] = display.CreatePicture();
+                            return pictures;
+                        }
+                        catch
+                        {
+                            foreach (var picture in pictures.Values) picture.Dispose();
+                            throw;
+                        }
+                    });
+                }
+            }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or InvalidOperationException)
             {
                 AppLog.Write("Loading capture history failed: " + error.Message);
             }
-            if (State.IsComplete || _windows.Count == 0) return;
-            var index = _history.FindIndex(item => ReferenceEquals(item.Entry, entry));
-            if (index < 0) return;
-            if (loaded is null || !_windows.All(w => loaded.Displays.Any(display => display.Id == w.Display.Id)))
+            if (State.IsComplete || _windows.Count == 0)
             {
+                DisposeAll(predecoded);
+                return;
+            }
+            var index = _history.FindIndex(item => ReferenceEquals(item.Entry, entry));
+            if (index < 0)
+            {
+                DisposeAll(predecoded);
+                return;
+            }
+            if (state is null)
+            {
+                DisposeAll(predecoded);
                 _controller.CaptureFrames.Forget(entry);
                 _history.RemoveAt(index);
                 if (_historyIndex > index) _historyIndex--;
@@ -93,17 +126,29 @@ internal sealed class CaptureSession
                 if (request == _historyRequest) { _historyTarget = _historyIndex; origin.SetHint("这条截图历史已损坏或被删除，已跳过"); }
                 return;
             }
-            _history[index] = (FromFrame(loaded), entry);
-            if (request != _historyRequest) return;
-            if (_windows.Any(w => w.Surface.IsDragging)) { _historyTarget = _historyIndex; return; }
-            ShowHistory(origin, index);
+            _history[index] = (state, entry);
+            if (request != _historyRequest || _windows.Any(w => w.Surface.IsDragging))
+            {
+                DisposeAll(predecoded);
+                if (request == _historyRequest) _historyTarget = _historyIndex;
+                return;
+            }
+            ShowHistory(origin, index, predecoded);
         });
     }
 
-    private void ShowHistory(CaptureWindow origin, int next)
+    private static void DisposeAll(Dictionary<uint, Picture>? pictures)
+    {
+        if (pictures is null) return;
+        foreach (var picture in pictures.Values) picture.Dispose();
+        pictures.Clear();
+    }
+
+    private void ShowHistory(CaptureWindow origin, int next, Dictionary<uint, Picture>? predecoded = null)
     {
         if (_windows.Any(window => !window.CommitEditing()))
         {
+            DisposeAll(predecoded);
             _historyTarget = _historyIndex;
             return;
         }
@@ -111,12 +156,25 @@ internal sealed class CaptureSession
         _historyIndex = _historyTarget = next;
         var state = _history[next].State!;
         _pendingDetection = null;
-        foreach (var window in _windows)
+        try
         {
-            var saved = state.Displays[window.Display.Id];
-            if (!ReferenceEquals(window.Frame, saved.Frame)) window.SetFrame(saved.Frame);
-            window.Editor.Restore(saved.Annotations);
-            window.Surface.DetectedSelection = null;
+            foreach (var window in _windows)
+            {
+                var saved = state.Displays[window.Display.Id];
+                if (!ReferenceEquals(window.Frame, saved.Frame))
+                {
+                    Picture? picture = null;
+                    if (predecoded is not null && predecoded.Remove(window.Display.Id, out var decoded))
+                        picture = decoded;
+                    window.SetFrame(saved.Frame, picture);
+                }
+                window.Editor.Restore(saved.Annotations);
+                window.Surface.DetectedSelection = null;
+            }
+        }
+        finally
+        {
+            DisposeAll(predecoded);
         }
         // Selecting advances the revision so an older asynchronous detection result is discarded.
         State.Select(state.ActiveDisplay ?? origin.Display.Id, state.Selection, state.Detected);
@@ -161,8 +219,10 @@ internal sealed class CaptureSession
             {
                 _pendingDetection = null;
                 var window = request.Window; var display = window.Display;
-                var point = new DesktopPoint(display.Left + request.Point.X / window.Surface.Bounds.Width * display.Width,
-                    display.Top + request.Point.Y / window.Surface.Bounds.Height * display.Height);
+                var surfaceBounds = window.Surface.Bounds;
+                if (surfaceBounds.Width <= 0 || surfaceBounds.Height <= 0 || display.Width <= 0 || display.Height <= 0) continue;
+                var point = new DesktopPoint(display.Left + request.Point.X / surfaceBounds.Width * display.Width,
+                    display.Top + request.Point.Y / surfaceBounds.Height * display.Height);
                 var mode = DetectionMode;
                 var revision = State.Revision;
                 // Accessibility providers may be slow. Never block the input/render thread or build a request backlog.
@@ -171,9 +231,9 @@ internal sealed class CaptureSession
                 CaptureSelectionBounds? local = null;
                 if (target is { } bounds && CaptureTargetPolicy.MapClippedToDisplay(
                     new CaptureDisplayBounds((int)display.Left, (int)display.Top, (int)display.Width, (int)display.Height), bounds) is { } clipped)
-                    local = new CaptureSelectionBounds(clipped.Left / display.Width * window.Surface.Bounds.Width,
-                        clipped.Top / display.Height * window.Surface.Bounds.Height,
-                        clipped.Width / display.Width * window.Surface.Bounds.Width, clipped.Height / display.Height * window.Surface.Bounds.Height);
+                    local = new CaptureSelectionBounds(clipped.Left / display.Width * surfaceBounds.Width,
+                        clipped.Top / display.Height * surfaceBounds.Height,
+                        clipped.Width / display.Width * surfaceBounds.Width, clipped.Height / display.Height * surfaceBounds.Height);
                 if (request.Replace && State.SelectionWasDetected && !_windows.Any(peer => peer.Editor.Document.Commands.Count > 0 || peer.Editor.IsDrawing))
                     Select(display.Id, local, true);
                 else if (State.Selection is null)
@@ -245,22 +305,33 @@ internal sealed class CaptureSession
             Close();
             return;
         }
-        if (!State.TryComplete()) return;
         if (action == CaptureAction.Long)
         {
+            if (region.Width < 16 || region.Height < 25) { window.SetHint("长截图区域至少为 16 × 25 像素，请重新调整选区。"); return; }
+            if (!State.TryComplete()) return;
             _controller.Run(() => _controller.StartLongCaptureAsync(placement, _restoreForeground));
             Close();
             return;
         }
+        if (!State.TryComplete()) return;
         var picture = action is CaptureAction.Ocr or CaptureAction.Pin ? window.Picture.Crop(region)
             : AnnotationRenderer.Render(window.Picture, region, window.Editor.Document.Commands);
-        var frame = new CaptureFrame(_windows.Select(peer => peer.Frame).ToArray(),
-            window.Display.Id, selection, window.Editor.Document.Snapshot());
-        var annotations = action == CaptureAction.Pin ? window.Editor.Document.Commands
-            .Select(command => AnnotationTransform.Translate(command, -region.Left, -region.Top)).ToArray() : [];
-        Close();
-        _controller.Run(() => _controller.CompleteCaptureAsync(picture, placement, action, annotations, frame: frame,
-            restoreForeground: _restoreForeground));
+        try
+        {
+            var frame = new CaptureFrame(_windows.Select(peer => peer.Frame).ToArray(),
+                window.Display.Id, selection, window.Editor.Document.Snapshot());
+            var annotations = action == CaptureAction.Pin ? window.Editor.Document.Commands
+                .Select(command => AnnotationTransform.Translate(command, -region.Left, -region.Top)).ToArray() : [];
+            Close();
+            if (_controller.IsQuitting) { picture.Dispose(); return; }
+            _controller.Run(() => _controller.CompleteCaptureAsync(picture, placement, action, annotations, frame: frame,
+                restoreForeground: _restoreForeground));
+        }
+        catch
+        {
+            picture.Dispose();
+            throw;
+        }
     }
 
     public void Cancel()

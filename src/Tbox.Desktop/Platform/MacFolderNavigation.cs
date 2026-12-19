@@ -25,12 +25,12 @@ internal sealed class MacFolderNavigation : IFolderNavigation
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
-            while (await timer.WaitForNextTickAsync(cancellationToken))
+            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
             {
                 // Only Finder's front window can move. Polling while another app is frontmost costs a
                 // cross-process AX round trip three times a second for no new information.
-                if (!HasPermission || NativeFinderFrontmost() == 0 || !await _gate.WaitAsync(0, cancellationToken)) continue;
-                try { await Task.Run(() => Refresh(false), cancellationToken); }
+                if (!HasPermission || NativeFinderFrontmost() == 0 || !await _gate.WaitAsync(0, cancellationToken).ConfigureAwait(false)) continue;
+                try { await Task.Run(() => Refresh(false), cancellationToken).ConfigureAwait(false); }
                 catch (Exception error) when (error is not OperationCanceledException) { AppLog.Write("Finder observation: " + error.GetType().Name); }
                 finally { _gate.Release(); }
             }
@@ -80,7 +80,14 @@ internal sealed class MacFolderNavigation : IFolderNavigation
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { }
         finally
         {
-            try { if (!process.HasExited) process.Kill(); }
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                    process.WaitForExit(200);
+                }
+            }
             catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
         return paths;
@@ -92,7 +99,7 @@ internal sealed class MacFolderNavigation : IFolderNavigation
     public async Task<FolderNavigationResult> JumpToAsync(long target, nint activeBar, string path, Shortcut? shortcut,
         CancellationToken cancellationToken)
     {
-        if (!await _gate.WaitAsync(0, cancellationToken)) return new(false, "文件夹跳转正在进行。");
+        if (!await _gate.WaitAsync(TimeSpan.FromMilliseconds(500), cancellationToken)) return new(false, "文件夹跳转正在进行。");
         try
         {
             return await Task.Run(() =>
@@ -106,7 +113,7 @@ internal sealed class MacFolderNavigation : IFolderNavigation
     }
     public async Task<FolderNavigationResult> JumpAsync(Shortcut shortcut, CancellationToken cancellationToken)
     {
-        if (!await _gate.WaitAsync(0, cancellationToken)) return new(false, "正在刷新 Finder 目录，请稍后再试。");
+        if (!await _gate.WaitAsync(TimeSpan.FromMilliseconds(500), cancellationToken)) return new(false, "正在刷新 Finder 目录，请稍后再试。");
         try
         {
             return await Task.Run(() =>

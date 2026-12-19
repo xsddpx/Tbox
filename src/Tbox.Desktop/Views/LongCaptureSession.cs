@@ -67,6 +67,8 @@ internal sealed class LongCaptureSession
             CornerRadius = new CornerRadius(DesignTokens.TaskRadius), Padding = new Thickness(6), Child = preview
         });
         _preview.Width = 180; _preview.Height = 360; _preview.ShowActivated = false;
+        _border.Closed += (_, _) => Stop();
+        _toolbar.Closed += (_, _) => Stop();
         _preview.Closed += (_, _) => Stop();
     }
 
@@ -168,16 +170,33 @@ internal sealed class LongCaptureSession
     private async Task FinishAsync(CaptureAction? action)
     {
         if (_finished || _buffer?.HasFrame != true) return;
-        _finished = true; _stop.Cancel(); await _loop;
-        var pinPlacement = action == CaptureAction.Pin
-            ? LongCapturePinPlacement.Fit(_region, _controller.Platform.GetWorkArea(_border.TryGetPlatformHandle()!.Handle),
-                _buffer.Width, _buffer.Height)
-            : null;
-        CloseWindows();
-        var pixels = _buffer.Complete();
-        var width = _buffer.Width;
-        var height = _buffer.Height;
-        _buffer = null;
+        _finished = true;
+        byte[] pixels;
+        int width, height;
+        DesktopPlacement? pinPlacement;
+        try
+        {
+            _stop.Cancel();
+            await _loop;
+            pinPlacement = action == CaptureAction.Pin
+                ? LongCapturePinPlacement.Fit(
+                    _region,
+                    _border.TryGetPlatformHandle() is { } borderHandle
+                        ? _controller.Platform.GetWorkArea(borderHandle.Handle)
+                        : _controller.Platform.GetWorkAreaFor(_region),
+                    _buffer.Width,
+                    _buffer.Height)
+                : null;
+            var buffer = _buffer;
+            _buffer = null;
+            width = buffer.Width;
+            height = buffer.Height;
+            pixels = await Task.Run(buffer.Complete);
+        }
+        finally
+        {
+            CloseWindows();
+        }
         var picture = Picture.FromPixels(pixels, width, height, opaque: true);
         if (action is { } requested) await _controller.CompleteCaptureAsync(picture, _region, requested, pinPlacement: pinPlacement, restoreForeground: _restoreForeground);
         else
@@ -194,8 +213,12 @@ internal sealed class LongCaptureSession
         if (!_controller.IsQuitting) _restoreForeground?.Invoke();
     }
 
+    private bool _windowsClosed;
+
     private void CloseWindows()
     {
+        if (_windowsClosed) return;
+        _windowsClosed = true;
         _border.Close(); _toolbar.Close(); _preview.Close();
         _surface.Picture = null; _previewPicture?.Dispose(); _previewPicture = null;
         _closed();
@@ -220,6 +243,7 @@ internal sealed class LongCaptureSession
 
 internal sealed class LongPreview : Control
 {
+    private static readonly IPen ViewportPen = new Pen(Ui.LongYellow, 2);
     public Picture? Picture { get; set; }
     public PixelSize SourceSize { get; set; }
     public int ViewportTop { get; set; }
@@ -232,7 +256,7 @@ internal sealed class LongPreview : Control
         var size = new Size(SourceSize.Width * ratio, SourceSize.Height * ratio);
         var left = (Bounds.Width - size.Width) / 2;
         context.DrawImage(picture.Bitmap, new Rect(left, 0, size.Width, size.Height));
-        context.DrawRectangle(null, new Pen(Ui.LongYellow, 2),
+        context.DrawRectangle(null, ViewportPen,
             new Rect(left, ViewportTop * ratio, size.Width, Math.Min(ViewportHeight * ratio, size.Height)));
     }
 }

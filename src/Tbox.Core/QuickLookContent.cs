@@ -34,11 +34,19 @@ public sealed record QuickLookArchive(IReadOnlyList<QuickLookArchiveEntry> Root,
         else if (extension.Equals(".gz", StringComparison.OrdinalIgnoreCase))
         {
             // A single compressed file: one entry named after the archive, with its decompressed length.
+            // Cap scanning to avoid CPU/time exhaustion on huge archives or gzip bombs.
+            const long maxDecompressedScan = 256L * 1024 * 1024;
             using var stream = new GZipStream(File.OpenRead(path), CompressionMode.Decompress);
             var buffer = new byte[81920];
             long length = 0;
             int read;
-            while ((read = stream.Read(buffer)) > 0) { cancellationToken.ThrowIfCancellationRequested(); length += read; }
+            while ((read = stream.Read(buffer)) > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                length += read;
+                if (length > maxDecompressedScan)
+                    throw new InvalidDataException("压缩文件内容过大，无法完整预览。");
+            }
             builder.Add(Path.GetFileNameWithoutExtension(path), false, length);
         }
         else

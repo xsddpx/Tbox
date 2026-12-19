@@ -20,7 +20,8 @@ public static class ClipboardImageDib
             throw new ArgumentException("像素数据长度与图像尺寸不匹配。", nameof(bgra));
 
         var imageSize = checked(width * height * BytesPerPixel);
-        var dib = new byte[HeaderSize + imageSize];
+        var dib = GC.AllocateUninitializedArray<byte>(checked(HeaderSize + imageSize));
+        dib.AsSpan(0, HeaderSize).Clear();
         WriteInt32(dib, 0, HeaderSize);                 // biSize
         WriteInt32(dib, 4, width);                      // biWidth
         WriteInt32(dib, 8, height);                     // biHeight: positive, rows are stored bottom-up

@@ -39,10 +39,17 @@ internal sealed class ShortcutRecorder : Button
         Refresh();
     }
 
+    private string[] _renderedCaps = [];
+
     public void Refresh()
     {
-        _caps.Children.Clear();
-        foreach (var cap in ShortcutLabels.Caps(_action)) _caps.Children.Add(Ui.Key(cap));
+        var caps = ShortcutLabels.Caps(_action);
+        if (!caps.AsSpan().SequenceEqual(_renderedCaps))
+        {
+            _renderedCaps = caps;
+            _caps.Children.Clear();
+            foreach (var cap in caps) _caps.Children.Add(Ui.Key(cap));
+        }
         _caps.IsVisible = !IsRecording; _prompt.IsVisible = IsRecording;
         _prompt.Text = "按下组合键…";
         // Idle uses the theme's secondary-button outline; recording shows an amethyst one.

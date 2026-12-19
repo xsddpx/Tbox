@@ -105,15 +105,23 @@ public sealed class PinnedWindow : Window
         };
     }
 
-    internal PinSessionImage SnapshotForUpgrade()
+    internal (SavedPin State, Picture Snapshot) PrepareUpgradeSnapshot()
     {
         if (!_text.Commit()) throw new InvalidOperationException(AnnotationTextEditor.OverflowMessage);
         Editor.FinishPolyline();
-        var handle = this.TryGetPlatformHandle()!.Handle;
+        var platformHandle = this.TryGetPlatformHandle()
+            ?? throw new InvalidOperationException("贴图窗口句柄不可用。");
+        var handle = platformHandle.Handle;
         var bounds = ReadZoomGeometry(handle, _controller.Platform.DesktopUnitsPerDip(handle));
         var state = new SavedPin(bounds, _pixelsPerUnit, _zoomScale, Region,
             AnnotationSnapshotData.From(Editor.Document.Snapshot()), IsVisible, Picture.CachePath);
-        return new PinSessionImage(state, Picture.Png);
+        return (state, Picture.Clone());
+    }
+
+    internal PinSessionImage SnapshotForUpgrade()
+    {
+        var (state, snapshot) = PrepareUpgradeSnapshot();
+        using (snapshot) return new PinSessionImage(state, snapshot.Png);
     }
 
     internal void RestoreForUpgrade(SavedPin state)
@@ -130,7 +138,9 @@ public sealed class PinnedWindow : Window
         Region = region;
         Editor.Restore(state.Annotations.ToSnapshot());
         var platform = _controller.Platform;
-        var handle = this.TryGetPlatformHandle()!.Handle;
+        var platformHandle = this.TryGetPlatformHandle()
+            ?? throw new InvalidOperationException("贴图窗口句柄不可用。");
+        var handle = platformHandle.Handle;
         platform.PlaceWindow(handle, bounds, false);
         var work = platform.GetWorkArea(handle);
         _pixelsPerUnit = RenderScaling / platform.DesktopUnitsPerDip(handle);
@@ -199,6 +209,7 @@ public sealed class PinnedWindow : Window
             _toolbarWindow.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
             _toolbarWindow.Activated += (_, _) => _surface.InvalidateVisual();
             _toolbarWindow.Deactivated += (_, _) => _surface.InvalidateVisual();
+            _toolbarWindow.Closed += (_, _) => { _toolbarWindow = null; _annotationToolbar = null; };
         }
         var prepareToolbar = !_toolbarWindow.IsVisible && IsVisible && !_closing;
         if (prepareToolbar) _controller.Platform.PrepareFloatingWindow(_toolbarWindow);
@@ -268,7 +279,10 @@ public sealed class PinnedWindow : Window
 
     public void Crop(Point start, Point end)
     {
-        var handle = this.TryGetPlatformHandle()!.Handle;
+        if (_surface.Bounds.Width <= 0 || _surface.Bounds.Height <= 0) return;
+        var platformHandle = this.TryGetPlatformHandle()
+            ?? throw new InvalidOperationException("贴图窗口句柄不可用。");
+        var handle = platformHandle.Handle;
         var p = _controller.Platform.GetWindowPlacement(handle);
         if (!PinCropPolicy.TryCreate(Region, ToBounds(p), _surface.Bounds.Width, _surface.Bounds.Height,
             start.X, start.Y, end.X, end.Y, 8, out var crop)) return;
@@ -280,7 +294,9 @@ public sealed class PinnedWindow : Window
 
     private void Restore()
     {
-        var handle = this.TryGetPlatformHandle()!.Handle;
+        var platformHandle = this.TryGetPlatformHandle()
+            ?? throw new InvalidOperationException("贴图窗口句柄不可用。");
+        var handle = platformHandle.Handle;
         var p = _controller.Platform.GetWindowPlacement(handle);
         var crop = PinCropPolicy.Restore(Region, ToBounds(p), Picture.Bitmap.PixelSize.Width, Picture.Bitmap.PixelSize.Height);
         InvalidateZoom(); Region = crop.Region;
@@ -412,8 +428,8 @@ public sealed class PinnedWindow : Window
 
     internal static DesktopPlacement ZoomAround(DesktopPlacement bounds, Point anchor, double width, double height)
     {
-        var x = Math.Clamp((anchor.X - bounds.Left) / bounds.Width, 0, 1);
-        var y = Math.Clamp((anchor.Y - bounds.Top) / bounds.Height, 0, 1);
+        var x = bounds.Width > 0 ? Math.Clamp((anchor.X - bounds.Left) / bounds.Width, 0, 1) : 0.5;
+        var y = bounds.Height > 0 ? Math.Clamp((anchor.Y - bounds.Top) / bounds.Height, 0, 1) : 0.5;
         return new(bounds.Left + x * (bounds.Width - width), bounds.Top + y * (bounds.Height - height), width, height);
     }
 
@@ -463,6 +479,8 @@ public sealed class PinnedWindow : Window
 
 internal sealed class PinSurface : Control
 {
+    private static readonly IPen SelectedPen = new Pen(new SolidColorBrush(Color.Parse(DesignTokens.Accent), .6).ToImmutable(), 1);
+    private static readonly IPen CropPen = new Pen(Ui.Blue, 1);
     private readonly PinnedWindow _window;
     private Point? _cropStart;
     private Point _cropEnd;
@@ -476,8 +494,8 @@ internal sealed class PinSurface : Control
         {
             _window.Editor.Draw(context, _window.Picture);
         }
-        if (_window.IsSelected) context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse(DesignTokens.Accent), .6), 1), new Rect(Bounds.Size).Deflate(.5));
-        if (_cropStart is { } start) context.DrawRectangle(null, new Pen(Ui.Blue, 1), new Rect(start, _cropEnd).Normalize());
+        if (_window.IsSelected) context.DrawRectangle(null, SelectedPen, new Rect(Bounds.Size).Deflate(.5));
+        if (_cropStart is { } start) context.DrawRectangle(null, CropPen, new Rect(start, _cropEnd).Normalize());
     }
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {

@@ -68,9 +68,12 @@ internal sealed class VideoConversionEditor : UserControl
     private LibVLCSharp.Shared.Media? _media;
     private CancellationTokenSource? _exportCancellation;
     private readonly CancellationTokenSource _scrubCancellation = new();
+    private CancellationTokenSource? _scrubStepCancellation;
+    private readonly bool _hasFfmpeg = File.Exists(RecordingExporter.FfmpegPath);
     private Task _scrubTask = Task.CompletedTask;
     private Picture? _scrubFrame;
     private TimeSpan? _scrubPosition, _resumeFrom;
+    private string? _lastTimeText;
     private Task _restartTask = Task.CompletedTask;
     // Contact-sheet sample thumbnails keyed by time; a new range cancels the batch still decoding.
     private readonly Dictionary<TimeSpan, Picture> _thumbnails = [];
@@ -376,10 +379,12 @@ internal sealed class VideoConversionEditor : UserControl
         _resumeFrom = null;
         _scrubPosition = time;
         if (_player?.IsPlaying == true) _player.SetPause(true);
+        _timer.Stop();
         _track.Position = time;
         UpdateTime(time);
-        if (File.Exists(RecordingExporter.FfmpegPath))
+        if (_hasFfmpeg)
         {
+            _scrubStepCancellation?.Cancel();
             if (_scrubTask.IsCompleted) _scrubTask = PreviewScrubAsync();
         }
         else if (_player?.IsSeekable == true) _player.Time = (long)time.TotalMilliseconds;
@@ -393,10 +398,25 @@ internal sealed class VideoConversionEditor : UserControl
         var size = RecordingSizePolicy.FitLongEdge(Source, 960, false);
         try
         {
-            while (_resumeFrom is null && _scrubPosition is { } time)
+            while (_resumeFrom is null && _scrubPosition is { } time && !_closing)
             {
-                var lastFrame = _track.Duration > frameLength ? _track.Duration - frameLength : TimeSpan.Zero;
-                var pixels = await RecordingExporter.ReadFrameAsync(_mediaSource.Path, _mediaSource.FrameAt(time > lastFrame && _mediaSource.AnimationFrames is null ? lastFrame : time), size, _scrubCancellation.Token);
+                using var step = CancellationTokenSource.CreateLinkedTokenSource(_scrubCancellation.Token);
+                _scrubStepCancellation = step;
+                byte[] pixels;
+                try
+                {
+                    var lastFrame = _track.Duration > frameLength ? _track.Duration - frameLength : TimeSpan.Zero;
+                    pixels = await RecordingExporter.ReadFrameAsync(_mediaSource.Path, _mediaSource.FrameAt(time > lastFrame && _mediaSource.AnimationFrames is null ? lastFrame : time), size, step.Token);
+                }
+                catch (OperationCanceledException) when (!_closing && !_scrubCancellation.IsCancellationRequested)
+                {
+                    // Superseded by a newer scrub position or playback resume; loop to check latest position.
+                    continue;
+                }
+                finally
+                {
+                    if (_scrubStepCancellation == step) _scrubStepCancellation = null;
+                }
                 if (_closing || _resumeFrom is not null || _scrubPosition is null) break;
                 var previous = _scrubFrame;
                 _scrubFrame = Picture.FromPixels(pixels, size.Width, size.Height);
@@ -435,14 +455,27 @@ internal sealed class VideoConversionEditor : UserControl
     // Decodes the six sample frames at thumbnail size once the handles settle; the cache keeps frames shared by both ranges.
     private void LoadThumbnails(IReadOnlyList<TimeSpan> ticks)
     {
-        if (_closing || _track.IsDragging || (_thumbnailLoad is not null && ticks.SequenceEqual(_thumbnailTicks))) return;
-        _thumbnailLoad?.Cancel(); _thumbnailLoad = null;
-        if (ticks.All(_thumbnails.ContainsKey) || !File.Exists(RecordingExporter.FfmpegPath)) return;
-        var cancellation = _thumbnailLoad = new CancellationTokenSource(); _thumbnailTicks = ticks;
-        foreach (var stale in _thumbnails.Keys.Except(ticks).ToArray())
+        if (_closing) return;
+        if (_track.IsDragging)
         {
-            _thumbnails[stale].Dispose(); _thumbnails.Remove(stale);
+            _thumbnailLoad?.Cancel();
+            _thumbnailLoad = null;
+            return;
         }
+        if (_thumbnailLoad is not null && ticks.SequenceEqual(_thumbnailTicks)) return;
+        _thumbnailLoad?.Cancel(); _thumbnailLoad = null;
+        var staleKeys = _thumbnails.Keys.Except(ticks).ToArray();
+        if (staleKeys.Length > 0)
+        {
+            foreach (var stale in staleKeys)
+            {
+                if (_thumbnailImage.Source == _thumbnails[stale].Bitmap) _thumbnailImage.Source = null;
+                _thumbnails[stale].Dispose();
+                _thumbnails.Remove(stale);
+            }
+        }
+        if (ticks.All(_thumbnails.ContainsKey) || !_hasFfmpeg) return;
+        var cancellation = _thumbnailLoad = new CancellationTokenSource(); _thumbnailTicks = ticks;
         var size = RecordingSizePolicy.FitLongEdge(Source, 480, false);
         var previous = _thumbnailTask;
         _thumbnailTask = LoadAsync();
@@ -499,9 +532,11 @@ internal sealed class VideoConversionEditor : UserControl
         {
             _resumeFrom = null;
             player.SetPause(true);
+            _timer.Stop();
         }
         else
         {
+            _scrubStepCancellation?.Cancel();
             var range = _track.Range;
             var position = _scrubPosition ?? _track.Position;
             var ended = player.State == VLCState.Ended;
@@ -515,6 +550,7 @@ internal sealed class VideoConversionEditor : UserControl
                 if (_closing || _resumeFrom is null) return;
             }
             player.Play();
+            _timer.Start();
         }
         UpdatePlayback();
     }
@@ -545,6 +581,8 @@ internal sealed class VideoConversionEditor : UserControl
             _lastPlayIconPaused = showPause;
             _play.Content = showPause ? _pauseIcon : _playIcon;
         }
+        if (_resumeFrom is null && player.State is VLCState.Paused or VLCState.Ended or VLCState.Stopped or VLCState.Error)
+            _timer.Stop();
     }
 
     private static readonly IBrush PlayIconBrush = Brush.Parse("#1A1B22");
@@ -552,8 +590,11 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly LineIcon _pauseIcon = new(IconKind.Pause, brush: PlayIconBrush) { Width = 18, Height = 18 };
     private bool? _lastPlayIconPaused;
 
-    private void UpdateTime(TimeSpan now) =>
-        _time.Text = $"{RecordingTrimBar.FormatPrecise(now, _track.Duration.TotalHours >= 1)} / {RecordingTrimBar.FormatPrecise(_track.Duration)}";
+    private void UpdateTime(TimeSpan now)
+    {
+        var text = $"{RecordingTrimBar.FormatPrecise(now, _track.Duration.TotalHours >= 1)} / {RecordingTrimBar.FormatPrecise(_track.Duration)}";
+        if (_lastTimeText != text) { _lastTimeText = text; _time.Text = text; }
+    }
 
     private async Task SaveAsync()
     {
@@ -634,9 +675,9 @@ internal sealed class VideoConversionEditor : UserControl
 
     internal async Task ReleaseAsync(Action detach)
     {
-        if (_closing) { await _released.Task; return; }
+        if (_closing) { await _released.Task; detach(); return; }
         _closing = true;
-        _timer.Stop(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false;
+        _timer.Stop(); _scrubStepCancellation?.Cancel(); _scrubCancellation.Cancel(); _thumbnailLoad?.Cancel(); ThumbnailPopup.IsOpen = false;
         try
         {
             _exportCancellation?.Cancel();
@@ -655,6 +696,7 @@ internal sealed class VideoConversionEditor : UserControl
             detach();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             await Task.Run(() => { _player?.Dispose(); _media?.Dispose(); _engine?.Dispose(); });
+            _thumbnailImage.Source = null;
             foreach (var image in _gridImages) image.Source = null;
             foreach (var picture in _thumbnails.Values) picture.Dispose();
             _thumbnails.Clear();

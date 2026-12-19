@@ -96,4 +96,18 @@ public sealed class ImageResizePolicyTests
             _ => true);
         Assert.Equal(source, overwrite);
     }
+
+    [Fact]
+    public void overwriteOriginalWithFormatChangeAvoidsClobberingExistingFile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "tbox-image-resize-tests");
+        var source = Path.Combine(root, "photos", "pic.jpg");
+        var existingPng = Path.Combine(root, "photos", "pic.png");
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { source, existingPng };
+
+        var output = ImageResizePolicy.ResolveOutputPath(source,
+            new ImageResizeOptions(OutputFormat: ImageOutputFormat.Png, Destination: ImageOutputDestination.OverwriteOriginal),
+            existing.Contains);
+        Assert.Equal(Path.Combine(root, "photos", "pic_1.png"), output);
+    }
 }

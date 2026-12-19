@@ -151,7 +151,11 @@ internal sealed class ModelOrderList : StackPanel
             if (restoreFocus) _rows.Children.OfType<Row>().FirstOrDefault(item => item.Reference == row.Reference)?.Handle.Focus();
         }
         catch (ModelServiceException error) { ShowError(error.Message); }
-        catch { ShowError("模型顺序未保存，请重试。"); }
+        catch (Exception error)
+        {
+            Platform.AppLog.Write("ModelOrderList move failed: " + error);
+            ShowError("模型顺序未保存，请重试。");
+        }
         finally { _saving = false; }
     }
 

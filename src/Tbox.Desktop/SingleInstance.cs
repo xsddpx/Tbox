@@ -81,27 +81,64 @@ internal sealed class SingleInstance : IDisposable
         catch (ObjectDisposedException) { return; }
         while (!token.IsCancellationRequested)
         {
+            NamedPipeServerStream? pipe = null;
             try
             {
-                await using var pipe = new NamedPipeServerStream(_pipeName, PipeDirection.InOut, 1,
+                pipe = new NamedPipeServerStream(_pipeName, PipeDirection.InOut,
+                    NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(token);
+                // Handle each accepted connection concurrently so slow probes or Explorer image
+                // launches cannot block subsequent reopen or --quit signals past their 2s connect timeout.
+                var accepted = pipe;
+                pipe = null;
+                _ = HandleConnectionAsync(accepted, command, imageRequest, token);
+            }
+            catch (OperationCanceledException) { if (token.IsCancellationRequested) break; }
+            catch (IOException)
+            {
+                if (token.IsCancellationRequested) break;
+                try { await Task.Delay(200, token); } catch (OperationCanceledException) { break; }
+            }
+            catch (Exception error)
+            {
+                Platform.AppLog.Write("SingleInstance listen error: " + error);
+                if (token.IsCancellationRequested) break;
+                try { await Task.Delay(200, token); } catch (OperationCanceledException) { break; }
+            }
+            finally
+            {
+                if (pipe is not null) await pipe.DisposeAsync();
+            }
+        }
+    }
+
+    private static async Task HandleConnectionAsync(
+        NamedPipeServerStream pipe,
+        Func<byte, Task<string?>> command,
+        Func<string[], Task>? imageRequest,
+        CancellationToken token)
+    {
+        await using (pipe)
+        {
+            try
+            {
+                using var readTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                readTimeout.CancelAfter(TimeSpan.FromSeconds(5));
                 var buffer = new byte[1];
-                if (await pipe.ReadAsync(buffer, token) != 1) continue;
+                if (await pipe.ReadAsync(buffer, readTimeout.Token) != 1) return;
                 if (buffer[0] == 4)
                 {
-                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
                     var lengthBytes = new byte[4];
-                    await pipe.ReadExactlyAsync(lengthBytes, timeout.Token);
+                    await pipe.ReadExactlyAsync(lengthBytes, readTimeout.Token);
                     var length = BitConverter.ToInt32(lengthBytes);
-                    if (length is <= 0 or > 1024 * 1024) continue;
+                    if (length is <= 0 or > 1024 * 1024) return;
                     var payload = new byte[length];
-                    await pipe.ReadExactlyAsync(payload, timeout.Token);
+                    await pipe.ReadExactlyAsync(payload, readTimeout.Token);
                     var args = JsonSerializer.Deserialize<string[]>(payload);
                     if (args is not null && ExplorerImageRequest.TryParse(args, out _) && imageRequest is not null)
                         await imageRequest(args);
-                    continue;
+                    return;
                 }
                 if (await command(buffer[0]) is { } response)
                 {
@@ -109,14 +146,12 @@ internal sealed class SingleInstance : IDisposable
                     await writer.WriteLineAsync(response.AsMemory(), token);
                 }
             }
-            catch (OperationCanceledException) { if (token.IsCancellationRequested) break; }
-            catch (IOException) { if (token.IsCancellationRequested) break; await Task.Delay(200); }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
             catch (JsonException) { }
             catch (Exception error)
             {
-                Platform.AppLog.Write("SingleInstance listen error: " + error);
-                if (token.IsCancellationRequested) break;
-                try { await Task.Delay(200, token); } catch (OperationCanceledException) { break; }
+                Platform.AppLog.Write("SingleInstance connection error: " + error);
             }
         }
     }

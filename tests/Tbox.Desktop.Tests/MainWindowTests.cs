@@ -94,6 +94,26 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task QuitCompletesEvenWhenPinSessionSaveFails()
+    {
+        using var scope = new Scope(new FakePlatform());
+        await scope.InitializeAsync();
+        using var original = Picture.FromPixels([1, 2, 3, 255], 1, 1);
+        await scope.Controller.PinPictureAsync(original);
+        var archive = Path.Combine(Path.GetDirectoryName(scope.Controller.CacheDirectory)!, "update-pins.zip");
+        Directory.CreateDirectory(archive);
+        try
+        {
+            await scope.Controller.QuitAsync();
+            Assert.True(scope.Controller.IsQuitting);
+        }
+        finally
+        {
+            Directory.Delete(archive);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task LongCaptureReusesItsBoundedPreviewWhenTheViewportMovesInsideTheStitch()
     {
         const int width = 360;

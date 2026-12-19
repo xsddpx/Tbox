@@ -33,5 +33,7 @@ public func hasLid() -> Int32 {
     let root = IORegistryEntryFromPath(kIOMainPortDefault, "IOPower:/IOPowerConnection/IOPMrootDomain")
     guard root != 0 else { return 0 }
     defer { IOObjectRelease(root) }
-    return IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0) != nil ? 1 : 0
+    guard let property = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0) else { return 0 }
+    _ = property.takeRetainedValue()
+    return 1
 }

@@ -655,8 +655,11 @@ public sealed class MainWindow : Window
         foreach (var row in _shortcuts.Values) row.Refresh();
     }
 
+    private bool _recentLoaded;
+
     private void RefreshRecent()
     {
+        if (!IsVisible) return;
         RecentFile[] files;
         try
         {
@@ -665,7 +668,8 @@ public sealed class MainWindow : Window
                 .Select(file => new RecentFile(file.FullName, file.LastWriteTimeUtc, file.CreationTimeUtc, file.Length)).ToArray();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { files = []; }
-        if (files.AsSpan().SequenceEqual(_recentFiles) && _thumbnails.Count == files.Length) return;
+        if (_recentLoaded && files.AsSpan().SequenceEqual(_recentFiles)) return;
+        _recentLoaded = true;
         _recentFiles = files;
         _recent.Children.Clear();
         var previous = _thumbnails;

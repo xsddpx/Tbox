@@ -63,12 +63,21 @@ internal sealed class GitHubUpdateClient : IDisposable
                 await using (var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
                 {
                     var buffer = new byte[81920]; int count;
+                    var lastReportTick = 0L;
                     while ((count = await input.ReadAsync(buffer, timeout.Token)) != 0)
                     {
                         size = checked(size + count);
                         if (size > release.Size) throw new InvalidDataException("下载内容超出发布大小。");
                         hash.AppendData(buffer, 0, count); await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                        progress?.Report((double)size / release.Size);
+                        if (progress is not null)
+                        {
+                            var now = Environment.TickCount64;
+                            if (size == release.Size || now - lastReportTick >= 50)
+                            {
+                                lastReportTick = now;
+                                progress.Report((double)size / release.Size);
+                            }
+                        }
                     }
                     await output.FlushAsync(timeout.Token);
                 }

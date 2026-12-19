@@ -62,13 +62,12 @@ internal static class ImageResizer
     {
         try
         {
-            if (!File.Exists(path)) return null;
             using var stream = File.OpenRead(path);
+            var bytes = stream.Length;
             using var codec = SKCodec.Create(stream);
             if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
 
             var (width, height) = OrientSize(codec.Info.Width, codec.Info.Height, codec.EncodedOrigin);
-            var bytes = new FileInfo(path).Length;
             return new ImageQueueItem(path, Path.GetFileName(path), width, height, bytes);
         }
         catch
@@ -83,17 +82,31 @@ internal static class ImageResizer
         IProgress<ImageBatchProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
-        var results = new List<ImageResizeItemResult>(items.Count);
+        if (items.Count == 0) return [];
+        var results = new ImageResizeItemResult[items.Count];
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pathLock = new object();
+        var completed = 0;
 
-        for (var i = 0; i < items.Count; i++)
+        // Bound concurrency to balance multi-core throughput against Skia bitmap memory usage.
+        var maxParallelism = options.Destination == ImageOutputDestination.OverwriteOriginal
+            ? 1
+            : Math.Clamp(Environment.ProcessorCount, 1, 4);
+        var parallelOptions = new ParallelOptions
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var item = items[i];
-            var result = await Task.Run(() => ResizeSingle(item.SourcePath, options, reservedPaths), cancellationToken);
-            results.Add(result);
-            progress?.Report(new ImageBatchProgress(i + 1, items.Count, result));
-        }
+            MaxDegreeOfParallelism = maxParallelism,
+            CancellationToken = cancellationToken
+        };
+
+        await Parallel.ForEachAsync(Enumerable.Range(0, items.Count), parallelOptions, (index, ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var result = ResizeSingle(items[index].SourcePath, options, reservedPaths, pathLock);
+            results[index] = result;
+            var done = Interlocked.Increment(ref completed);
+            progress?.Report(new ImageBatchProgress(done, items.Count, result));
+            return ValueTask.CompletedTask;
+        });
 
         return results;
     }
@@ -101,7 +114,8 @@ internal static class ImageResizer
     internal static ImageResizeItemResult ResizeSingle(
         string sourcePath,
         ImageResizeOptions options,
-        ISet<string>? reservedPaths = null)
+        ISet<string>? reservedPaths = null,
+        object? pathLock = null)
     {
         try
         {
@@ -111,22 +125,49 @@ internal static class ImageResizer
 
             var targetSize = ImageResizePolicy.CalculateTargetSize(decoded.Width, decoded.Height, options);
             var format = ImageResizePolicy.ResolveOutputFormat(sourcePath, options.OutputFormat);
-            var outputPath = ImageResizePolicy.ResolveOutputPath(
-                sourcePath,
-                options,
-                candidate => File.Exists(candidate) || (reservedPaths?.Contains(candidate) ?? false));
-
-            reservedPaths?.Add(outputPath);
+            string outputPath;
+            if (pathLock is not null)
+            {
+                lock (pathLock)
+                {
+                    outputPath = ImageResizePolicy.ResolveOutputPath(
+                        sourcePath,
+                        options,
+                        candidate => File.Exists(candidate) || (reservedPaths?.Contains(candidate) ?? false));
+                    reservedPaths?.Add(outputPath);
+                }
+            }
+            else
+            {
+                outputPath = ImageResizePolicy.ResolveOutputPath(
+                    sourcePath,
+                    options,
+                    candidate => File.Exists(candidate) || (reservedPaths?.Contains(candidate) ?? false));
+                reservedPaths?.Add(outputPath);
+            }
 
             var outDir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
 
-            using var scaled = ScaleBitmap(decoded, targetSize.Width, targetSize.Height);
-            if (scaled is null)
-                return new ImageResizeItemResult(sourcePath, null, targetSize, false, "缩放图片失败");
+            SKBitmap? scaled = null;
+            try
+            {
+                var toEncode = decoded;
+                if (decoded.Width != targetSize.Width || decoded.Height != targetSize.Height)
+                {
+                    scaled = ScaleBitmap(decoded, targetSize.Width, targetSize.Height);
+                    if (scaled is null)
+                        return new ImageResizeItemResult(sourcePath, null, targetSize, false, "缩放图片失败");
+                    toEncode = scaled;
+                }
 
-            EncodeToFile(scaled, outputPath, format, Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality));
-            return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true);
+                EncodeToFile(toEncode, outputPath, format, Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality));
+                return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true);
+            }
+            finally
+            {
+                scaled?.Dispose();
+            }
         }
         catch (Exception ex)
         {
@@ -142,7 +183,8 @@ internal static class ImageResizer
 
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         var bitmap = new SKBitmap(info);
-        if (codec.GetPixels(info, bitmap.GetPixels()) != SKCodecResult.Success)
+        var pixelPtr = bitmap.GetPixels();
+        if (pixelPtr == nint.Zero || codec.GetPixels(info, pixelPtr) != SKCodecResult.Success)
         {
             bitmap.Dispose();
             return null;
@@ -162,7 +204,6 @@ internal static class ImageResizer
                 ApplyOriginTransform(canvas, bitmap.Width, bitmap.Height, origin);
                 canvas.DrawBitmap(bitmap, 0, 0);
             }
-            bitmap.Dispose();
             var result = oriented;
             oriented = null;
             return result;
