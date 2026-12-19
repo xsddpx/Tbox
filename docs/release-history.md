@@ -162,6 +162,7 @@
 | 1.1.188 | macOS osx-arm64 | 2026-12-10 22:53:49 +0800 | `3be68129b395a75d7ad9e71c5498f7c08140911eaafdcbc6f5143a94d9bbb46f` |
 | 1.1.189 | macOS osx-arm64 | 2026-12-10 23:29:22 +0800 | `57342c01f781039c77542722db1dfc168ed87466033ee8462936c284c42f316a` |
 | 1.1.190 | macOS osx-arm64 | 2026-12-19 18:37:20 +0800 | `dbf9122503be86ca8ab354be342beb6b6080fd1978c7fbe84378bd7f5af92d2d` |
+| 1.1.193 | macOS osx-arm64 | 2026-12-19 18:54:09 +0800 | `c341d0ec2db404cc49cf8f88be80a8bf701406e5eb67c0d34c944f8e5b06fc53` |
 
 ## Windows 共用桌面开发包
 
@@ -759,3 +760,11 @@ macOS 签名及运行验证通过，已下载并核对摘要。
 | 版本 | 平台 | 打包时间（Asia/Shanghai） | SHA-256 |
 | --- | --- | --- | --- |
 | 1.1.191 | macOS osx-arm64 | 2026-12-19 18:46:11 +0800 | `5bdcfd9fab63cc9eb3d3d9fddd179df6ab8fceb95f918fbf069c9b4cc5f1a04d` |
+
+## 发布尝试 v1.1.192
+
+[发布流水线](https://github.com/xsddpx/Tbox/actions/runs/50477828762) 中 Windows MSIX 验签通过，安装后再次检测到暂停期间的绿色测试画面，未留存 MSIX 或文件 SHA-256。第三方源码任务获取 libXau 失败。macOS 验证通过，已下载核对摘要。整轮未公开。
+
+| 版本 | 平台 | 打包时间（Asia/Shanghai） | SHA-256 |
+| --- | --- | --- | --- |
+| 1.1.192 | macOS osx-arm64 | 2026-12-19 18:51:01 +0800 | `1f8b7012477a24fc0f771fc360b971d7d58fb879fea1d05456bbff9b2bc0728c` |

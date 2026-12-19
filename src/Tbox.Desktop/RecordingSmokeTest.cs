@@ -20,7 +20,7 @@ internal static class RecordingSmokeTest
         if (result.Frames < 20 || result.RedFrames < 5 || result.BlueFrames < 5)
             throw new InvalidOperationException("真实录屏没有包含暂停前后的测试画面。");
         if (result.GreenFrames != 0)
-            throw new InvalidOperationException("暂停期间的绿色测试画面进入了录屏。");
+            throw new InvalidOperationException($"暂停期间的绿色测试画面进入了录屏。{result}");
         if (result.DurationMs is < 3000 or > 5250)
             throw new InvalidOperationException($"录屏时长不符合两段有效录制时间：{result.DurationMs} ms。");
     }
@@ -44,7 +44,20 @@ internal static class RecordingSmokeTest
             if (work.Width < 360 || work.Height < 280) throw new InvalidOperationException("显示区域不足以验证录屏。");
             var area = new DesktopPlacement(work.Left + 20, work.Top + 20, 320, 240);
             platform.PlaceWindow(handle, area, overlay: false);
-            await Task.Delay(500, cancellation);
+            // A fixed delay does not tell us when the desktop compositor presented the new color.
+            var sample = new DesktopPlacement(area.Left + 80, area.Top + 60, 1, 1);
+            async Task PresentAsync(byte red, byte green, byte blue)
+            {
+                fixture.Background = Brush(red, green, blue);
+                for (var attempt = 0; attempt < 60; attempt++)
+                {
+                    await Task.Delay(50, cancellation);
+                    var pixel = await platform.CaptureRegionAsync(sample, cancellation);
+                    if (MatchesColor(pixel.Pixels, red, green, blue)) return;
+                }
+                throw new InvalidOperationException($"录屏测试窗口未显示预期颜色 RGB({red}, {green}, {blue})。");
+            }
+            await PresentAsync(224, 48, 48);
             var source = Path.Combine(directory, "recording.mp4");
             await using (var recorder = platform.CreateRecorder(new RecordingArea(area, 320, 240), false, false, RecordingFrameRatePolicy.RecordingFrameRate))
             {
@@ -52,9 +65,15 @@ internal static class RecordingSmokeTest
                 await Task.Delay(2000, cancellation);
                 recorder.Pause();
                 await Task.Delay(300, cancellation);
-                fixture.Background = Brush(48, 224, 48);
+                await PresentAsync(48, 224, 48);
                 await Task.Delay(2000, cancellation);
-                fixture.Background = Brush(48, 48, 224);
+                // Present several distinct blue frames while paused so the capture queue
+                // can advance even on an otherwise completely static virtual desktop.
+                for (byte blue = 176; blue <= 224; blue += 8)
+                {
+                    await PresentAsync(48, 48, blue);
+                    await Task.Delay(100, cancellation);
+                }
                 await Task.Delay(300, cancellation);
                 recorder.Resume();
                 await Task.Delay(2000, cancellation);
@@ -95,6 +114,9 @@ internal static class RecordingSmokeTest
         }
         finally { fixture.Close(); }
     }
+
+    internal static bool MatchesColor(byte[] bgra, byte red, byte green, byte blue) =>
+        Math.Abs(bgra[2] - red) <= 3 && Math.Abs(bgra[1] - green) <= 3 && Math.Abs(bgra[0] - blue) <= 3;
 
     private static SolidColorBrush Brush(byte red, byte green, byte blue) => new(Color.FromRgb(red, green, blue));
     private static int UInt24(byte[] bytes, int offset) => bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16;

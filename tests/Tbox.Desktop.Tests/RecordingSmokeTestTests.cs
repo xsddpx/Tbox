@@ -5,6 +5,15 @@ namespace Tbox.Desktop.Tests;
 public sealed class RecordingSmokeTestTests
 {
     [Fact]
+    public void ResumeRequiresTheExpectedBlueFrameOnTheDesktop()
+    {
+        Assert.False(RecordingSmokeTest.MatchesColor([48, 224, 48, 255], 48, 48, 224));
+        Assert.False(RecordingSmokeTest.MatchesColor([48, 48, 224, 255], 48, 48, 224));
+        Assert.False(RecordingSmokeTest.MatchesColor([216, 48, 48, 255], 48, 48, 224));
+        Assert.True(RecordingSmokeTest.MatchesColor([223, 48, 48, 255], 48, 48, 224));
+    }
+
+    [Fact]
     public void AcceptsBothRecordedPhasesWithPausedTimeRemoved() =>
         RecordingSmokeTest.Validate(new(4000, 40, 20, 0, 20));
 
