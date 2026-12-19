@@ -15,7 +15,7 @@ public sealed class ModelService : ITextModelService, IDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private sealed record StateSnapshot(ModelConfiguration Configuration, IReadOnlyDictionary<Guid, string> Keys, IReadOnlyDictionary<Guid, Guid> Legacy);
     private StateSnapshot _state = new(new ModelConfiguration(), new Dictionary<Guid, string>(), new Dictionary<Guid, Guid>());
-    private bool _loaded;
+    private volatile bool _loaded;
     private int _disposed;
     internal TimeSpan RequestTimeout { get; init; } = TimeSpan.FromSeconds(120);
     public ModelConfiguration Configuration => Clone(Volatile.Read(ref _state).Configuration);
@@ -24,6 +24,7 @@ public sealed class ModelService : ITextModelService, IDisposable
 
     public async Task InitializeAsync(CancellationToken ct = default)
     {
+        if (_loaded) return;
         await _changes.WaitAsync(ct);
         try
         {

@@ -39,7 +39,7 @@ public sealed record QuickLookOffice(QuickLookOfficeKind Kind, byte[]? Thumbnail
         switch (kind)
         {
             case QuickLookOfficeKind.Word:
-                if (Load(zip, "word/document.xml") is { } document)
+                if (Load(zip, "word/document.xml", cancellationToken) is { } document)
                     foreach (var paragraph in document.Descendants(W + "p"))
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -70,15 +70,32 @@ public sealed record QuickLookOffice(QuickLookOfficeKind Kind, byte[]? Thumbnail
         return memory.ToArray();
     }
 
-    private static XDocument? Load(ZipArchive zip, string name)
+    private static XDocument? Load(ZipArchive zip, string name, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var entry = zip.GetEntry(name);
         if (entry is null) return null;
         if (entry.Length > MaximumPartBytes) throw new InvalidDataException("文档过大，无法预览。");
-        using var stream = entry.Open();
+        using var raw = entry.Open();
+        using var stream = new CancellingStream(raw, cancellationToken);
         // Office parts never need a DTD; refusing it blocks entity expansion.
         using var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
         return XDocument.Load(reader);
+    }
+
+    private sealed class CancellingStream(Stream inner, CancellationToken token) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) { token.ThrowIfCancellationRequested(); return inner.Read(buffer, offset, count); }
+        public override int Read(Span<byte> buffer) { token.ThrowIfCancellationRequested(); return inner.Read(buffer); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private static string WordText(XElement paragraph)
@@ -124,12 +141,12 @@ public sealed record QuickLookOffice(QuickLookOfficeKind Kind, byte[]? Thumbnail
 
     private static (string? Name, bool Truncated) FirstSheet(ZipArchive zip, List<IReadOnlyList<string>> rows, CancellationToken cancellationToken)
     {
-        if (Load(zip, "xl/workbook.xml") is not { } workbook) return (null, false);
+        if (Load(zip, "xl/workbook.xml", cancellationToken) is not { } workbook) return (null, false);
         var sheet = workbook.Descendants(S + "sheet").FirstOrDefault(s => s.Attribute("state")?.Value is not ("hidden" or "veryHidden"))
             ?? workbook.Descendants(S + "sheet").FirstOrDefault();
         if (sheet?.Attribute(R + "id")?.Value is not { } id || !Relationships(zip, "xl", "workbook.xml").TryGetValue(id, out var part)) return (sheet?.Attribute("name")?.Value, false);
-        var shared = Load(zip, "xl/sharedStrings.xml")?.Root?.Elements(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList() ?? [];
-        if (Load(zip, part) is not { } data) return (sheet.Attribute("name")?.Value, false);
+        var shared = Load(zip, "xl/sharedStrings.xml", cancellationToken)?.Root?.Elements(S + "si").Select(si => string.Concat(si.Descendants(S + "t").Select(t => t.Value))).ToList() ?? [];
+        if (Load(zip, part, cancellationToken) is not { } data) return (sheet.Attribute("name")?.Value, false);
         var truncated = false;
         foreach (var row in data.Descendants(S + "row"))
         {

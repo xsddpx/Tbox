@@ -168,7 +168,17 @@ internal sealed class WindowsQuickLook : IQuickLookSource
             finally { _render.Release(); }
         }
 
-        public void Dispose() => _disposed = true;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            // Dispose the semaphore once any in-flight RenderAsync has exited.
+            if (_render.Wait(0))
+            {
+                _render.Release();
+                _render.Dispose();
+            }
+        }
     }
 }
 
@@ -204,7 +214,9 @@ internal sealed class StaWorker : IDisposable
                 try
                 {
                     if (cancellationToken.IsCancellationRequested) { result.TrySetCanceled(cancellationToken); return; }
-                    result.TrySetResult(work());
+                    var value = work();
+                    if (!result.TrySetResult(value) && value is IDisposable disposable)
+                        disposable.Dispose();
                 }
                 catch (Exception error) { result.TrySetException(error); }
                 finally { registration.Dispose(); }
@@ -216,7 +228,7 @@ internal sealed class StaWorker : IDisposable
     public void Dispose()
     {
         lock (_gate) { _queue.CompleteAdding(); }
-        _thread.Join(1000);
+        if (_thread.Join(1000)) _queue.Dispose();
     }
 }
 #endif

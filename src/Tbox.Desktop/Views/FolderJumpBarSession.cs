@@ -90,7 +90,16 @@ internal sealed class FolderJumpBarSession : IDisposable
         }
         if (_bar is null && Placement(next, FolderJumpBarWindow.CompactHeight) is not null)
         {
-            _bar = new FolderJumpBarWindow(_controller, _navigation, SelectAsync, ReturnAsync, LayoutBar);
+            var created = new FolderJumpBarWindow(_controller, _navigation, SelectAsync, ReturnAsync, LayoutBar);
+            created.Closed += (_, _) =>
+            {
+                if (_bar == created)
+                {
+                    _bar = null;
+                    _placement = null;
+                }
+            };
+            _bar = created;
             _refreshAfter = 0;
         }
         LayoutBar();

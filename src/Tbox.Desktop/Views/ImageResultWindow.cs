@@ -85,7 +85,6 @@ internal sealed class ImageResultWindow : Window
         Content = new DockPanel { Children = { strip, header, bar, canvas } };
         if (fullScreen) WindowState = WindowState.FullScreen;
 
-        KeyDown += OnPreviewKeyDown;
         // Arrow keys are the primary way to step captures, so they are handled on the tunnel route:
         // otherwise Avalonia's focus navigation moves focus to a button first and never bubbles them here.
         AddHandler(KeyDownEvent, OnPreviewKeyDown, RoutingStrategies.Tunnel);
@@ -105,7 +104,11 @@ internal sealed class ImageResultWindow : Window
 
     private void OnPreviewKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_loading && e.Key is Key.Left or Key.Right) { e.Handled = true; return; }
+        if (_loading && e.Key is Key.Left or Key.Right or Key.OemComma or Key.OemPeriod or Key.Add or Key.OemPlus or Key.Subtract or Key.Home or Key.End)
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.Escape: Close(); break;
@@ -187,7 +190,10 @@ internal sealed class ImageResultWindow : Window
             _status.Text = "截图已保存在缓存文件夹";
         }
         catch (InvalidOperationException error) { if (revision == _loadRevision) _status.Text = error.Message; }
-        catch (IOException) { if (revision == _loadRevision) _status.Text = "这张截图暂时无法读取。"; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            if (revision == _loadRevision) _status.Text = "这张截图暂时无法读取。";
+        }
         finally { if (revision == _loadRevision) { _loading = false; SetNavigationEnabled(); } }
     }
 
@@ -218,6 +224,7 @@ internal sealed class ImageResultWindow : Window
 
     private void ReleasePicture()
     {
+        _image.Source = null;
         _picture?.Dispose();
         _picture = null;
     }

@@ -141,11 +141,22 @@ public sealed class DesktopController : IDisposable
             await RestorePinsAfterUpgradeAsync();
             PruneCache();
             await CaptureFrames.OpenAsync(_cache.DirectoryPath);
-            RecordingWorkspace.CleanupExpired();
-            // Update downloads and macOS rollback stages outlive the process, so prune them on startup.
-            UpdateCache.CleanupDownloads(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates"));
-            if (OperatingSystem.IsMacOS())
-                UpdateCache.CleanupMacStages(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..")));
+            var updatesDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates");
+            var macAppRoot = OperatingSystem.IsMacOS()
+                ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."))
+                : null;
+            _ = Task.Run(() =>
+            {
+                try { RecordingWorkspace.CleanupExpired(); }
+                catch (Exception error) { AppLog.Write("Recording workspace cleanup failed: " + error.GetType().Name); }
+                try { UpdateCache.CleanupDownloads(updatesDir); }
+                catch (Exception error) { AppLog.Write("Update download cleanup failed: " + error.GetType().Name); }
+                if (macAppRoot is not null)
+                {
+                    try { UpdateCache.CleanupMacStages(macAppRoot); }
+                    catch (Exception error) { AppLog.Write("macOS update stage cleanup failed: " + error.GetType().Name); }
+                }
+            });
             if (migrationNotice is not null) Main.SetStatus(migrationNotice);
             if (SettingsLoadWarning is { } warning) Main.SetStatus(warning);
         }
@@ -577,6 +588,10 @@ public sealed class DesktopController : IDisposable
         if (!_settings.ScreenPasteEnabled) return;
         var pinned = picture.Clone();
         Pin(pinned);
+        if (picture.CachePath is { } cached &&
+            string.Equals(Path.GetDirectoryName(Path.GetFullPath(cached)), CacheDirectory, StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(cached))
+            return;
         await CacheAsync(picture, pinned);
     }
 
@@ -717,24 +732,38 @@ public sealed class DesktopController : IDisposable
         SavedPin? restored = null)
     {
         if (!_settings.ScreenPasteEnabled || IsQuitting || _quitRequested || _installingUpdate) { picture.Dispose(); return; }
-        var pin = new PinnedWindow(this, picture);
-        foreach (var command in annotations ?? []) pin.Editor.Document.Commit(command);
-        _pins.Add(pin);
-        pin.Closed += (_, _) => { _pins.Remove(pin); PruneCache(); };
-        _pinsHidden = false;
-        pin.ShowActivated = restored is null;
-        Platform.PrepareFloatingWindow(pin);
-        pin.Show();
-        if (restored is not null)
+        PinnedWindow? pin = null;
+        var ownershipTransferred = false;
+        try
         {
-            try { pin.RestoreForUpgrade(restored); }
-            catch { pin.Close(); throw; }
-            return;
+            pin = new PinnedWindow(this, picture);
+            ownershipTransferred = true;
+            foreach (var command in annotations ?? []) pin.Editor.Document.Commit(command);
+            _pins.Add(pin);
+            pin.Closed += (_, _) => { _pins.Remove(pin); PruneCache(); };
+            _pinsHidden = false;
+            pin.ShowActivated = restored is null;
+            Platform.PrepareFloatingWindow(pin);
+            pin.Show();
+            if (restored is not null)
+            {
+                pin.RestoreForUpgrade(restored);
+                return;
+            }
+            if (pin.TryGetPlatformHandle() is { } platformHandle)
+            {
+                var handle = platformHandle.Handle;
+                if (placement is not null) Platform.PlaceWindow(handle, placement, false);
+                else Platform.MoveToPointer(handle);
+            }
+            pin.Activate();
         }
-        var handle = pin.TryGetPlatformHandle()!.Handle;
-        if (placement is not null) Platform.PlaceWindow(handle, placement, false);
-        else Platform.MoveToPointer(handle);
-        pin.Activate();
+        catch
+        {
+            if (pin is not null) pin.Close();
+            if (!ownershipTransferred) picture.Dispose();
+            throw;
+        }
     }
 
     private async Task RestorePinsAfterUpgradeAsync()
@@ -769,9 +798,31 @@ public sealed class DesktopController : IDisposable
     internal Task SavePinsForUpgradeAsync()
     {
         if (!_pinSessionReady || !_pinSessionWrite.IsCompleted) return _pinSessionWrite;
-        var pins = _pins.Select(pin => pin.SnapshotForUpgrade()).ToArray();
+        var prepared = new List<(SavedPin State, Picture Snapshot)>(_pins.Count);
+        try
+        {
+            foreach (var pin in _pins) prepared.Add(pin.PrepareUpgradeSnapshot());
+        }
+        catch
+        {
+            foreach (var item in prepared) item.Snapshot.Dispose();
+            throw;
+        }
         var hidden = _pinsHidden;
-        return _pinSessionWrite = Task.Run(() => _pinSession.Save(AppVersion, hidden, pins));
+        return _pinSessionWrite = Task.Run(() =>
+        {
+            try
+            {
+                var pins = new PinSessionImage[prepared.Count];
+                for (var i = 0; i < prepared.Count; i++)
+                    pins[i] = new PinSessionImage(prepared[i].State, prepared[i].Snapshot.Png);
+                _pinSession.Save(AppVersion, hidden, pins);
+            }
+            finally
+            {
+                foreach (var item in prepared) item.Snapshot.Dispose();
+            }
+        });
     }
 
     public void TogglePins()
@@ -831,7 +882,7 @@ public sealed class DesktopController : IDisposable
             _ocr.Show();
             if (_ocr.WindowState == WindowState.Minimized) _ocr.WindowState = WindowState.Normal;
             _ocr.Activate();
-            _ocr.Recognize(takeOwnership ? picture : new Picture(picture.Png));
+            _ocr.Recognize(takeOwnership ? picture : picture.Clone());
             takeOwnership = false;
         }
         finally
@@ -843,12 +894,21 @@ public sealed class DesktopController : IDisposable
 
     public async Task CopyAsync(Picture picture)
     {
-        if (OperatingSystem.IsWindows() &&
-            Platform.TryWriteClipboardImage(picture.Png, picture.GetPixels(), picture.Bitmap.PixelSize.Width,
-                picture.Bitmap.PixelSize.Height))
+        if (OperatingSystem.IsWindows())
         {
-            Main.SetStatus("图片已复制。");
-            return;
+            var width = picture.Bitmap.PixelSize.Width;
+            var height = picture.Bitmap.PixelSize.Height;
+            var copy = picture.Clone();
+            var copied = await Task.Run(() =>
+            {
+                using (copy)
+                    return Platform.TryWriteClipboardImage(copy.Png, copy.GetPixels(), width, height);
+            });
+            if (copied)
+            {
+                Main.SetStatus("图片已复制。");
+                return;
+            }
         }
         var clipboard = Main.Clipboard ?? throw new InvalidOperationException("系统剪贴板不可用。");
         var transfer = new ClipboardImageTransfer(picture);
@@ -932,7 +992,19 @@ public sealed class DesktopController : IDisposable
 
     private async Task CacheAsync(Picture picture, Picture? pinned = null)
     {
-        var png = await Task.Run(() => picture.Png, _stop.Token);
+        byte[] png;
+        if (picture.HasEncodedPng)
+        {
+            png = picture.Png;
+        }
+        else
+        {
+            // Clone on the UI thread so the caller closing/disposing picture cannot race with Bitmap.Save.
+            var snapshot = picture.Clone();
+            png = await Task.Run(() => { using (snapshot) return snapshot.Png; }).WaitAsync(_stop.Token);
+            picture.CacheEncodedPng(png);
+            pinned?.CacheEncodedPng(png);
+        }
         var cache = _cache;
         try { picture.CachePath = await Task.Run(() => cache.SaveAsync(png, _stop.Token), _stop.Token); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -944,7 +1016,7 @@ public sealed class DesktopController : IDisposable
         }
         if (pinned is not null) pinned.CachePath = picture.CachePath;
         // Protect the image about to become a pin as well as all currently visible/hidden pins.
-        _cache.Prune(_pins.Select(pin => pin.Picture.CachePath ?? "").Append(picture.CachePath));
+        PruneCache(picture.CachePath);
         if (Main.IsVisible) Main.Refresh();
     }
 
@@ -953,10 +1025,26 @@ public sealed class DesktopController : IDisposable
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
     internal void UseCacheDirectoryForTests(string path) => _cache = new CaptureCache(path);
 
-    private void PruneCache()
+    private void PruneCache(string? extraProtectedPath = null)
     {
-        try { _cache.Prune(_pins.Select(pin => pin.Picture.CachePath ?? "")); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Main.SetStatus("缓存清理暂时失败，下次启动会重试。"); }
+        var cache = _cache;
+        var protectedPaths = _pins
+            .Select(pin => pin.Picture.CachePath ?? "")
+            .Append(extraProtectedPath ?? "")
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .ToArray();
+        _ = Task.Run(() =>
+        {
+            try { cache.Prune(protectedPaths); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("Cache prune failed: " + e.GetType().Name);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (!IsQuitting) Main.SetStatus("缓存清理暂时失败，下次启动会重试。");
+                });
+            }
+        });
     }
 
     private async Task UpdateSettingsAsync(Func<AppSettings, AppSettings> update)
@@ -1018,11 +1106,25 @@ public sealed class DesktopController : IDisposable
             var refusedSystem = request.System && !result.Applied.System;
             var refusedLid = request.System && result.Applied.System && request.Lid && !result.Applied.Lid && !result.RequiresLidApproval;
             if ((refusedSystem || refusedLid) && SettingsLoadWarning is null)
-                await UpdateSettingsAsync(settings => settings with
+            {
+                try
                 {
-                    KeepAwakeEnabled = settings.KeepAwakeEnabled && !refusedSystem,
-                    KeepAwakeLidClosed = settings.KeepAwakeLidClosed && !refusedLid
-                });
+                    await UpdateSettingsAsync(settings => settings with
+                    {
+                        KeepAwakeEnabled = settings.KeepAwakeEnabled && !refusedSystem,
+                        KeepAwakeLidClosed = settings.KeepAwakeLidClosed && !refusedLid
+                    });
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                {
+                    AppLog.Write("Keep awake settings update failed: " + error.GetType().Name);
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Keep awake apply failed: " + error.GetType().Name);
+            Main.SetStatus("保持唤醒状态同步失败，请稍后重试。");
         }
         finally { _keepAwakeChanges.Release(); Main.Refresh(); }
     }
@@ -1070,7 +1172,7 @@ public sealed class DesktopController : IDisposable
     public void OpenCache()
     {
         Directory.CreateDirectory(CacheDirectory);
-        Process.Start(new ProcessStartInfo(CacheDirectory) { UseShellExecute = true });
+        using var _ = Process.Start(new ProcessStartInfo(CacheDirectory) { UseShellExecute = true });
     }
 
     public async Task ChooseCacheAsync()
@@ -1108,7 +1210,11 @@ public sealed class DesktopController : IDisposable
             if (_recording is { } recording) await recording.CancelAsync();
             if (_installingUpdate) return;
             await Main.Converter.RequestCloseAsync(Main, true, () => { });
-            await SavePinsForUpgradeAsync();
+            try { await SavePinsForUpgradeAsync(); }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                AppLog.Write("Pin session save skipped on quit: " + error);
+            }
             if (_installingUpdate || IsQuitting) return;
             await ReleaseKeepAwakeAsync();
             if (_installingUpdate || IsQuitting) return;
@@ -1119,7 +1225,7 @@ public sealed class DesktopController : IDisposable
 
     internal async Task InstallUpdateAsync(Action launchInstaller)
     {
-        if (_installingUpdate || IsQuitting) return;
+        if (_installingUpdate || IsQuitting || _quitRequested) return;
         _installingUpdate = true;
         try
         {

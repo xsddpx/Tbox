@@ -9,7 +9,7 @@ internal static class WindowsFolderIndex
     internal static IReadOnlyList<string> Search(string query, CancellationToken cancellationToken)
     {
         var paths = new List<string>();
-        object? connection = null, records = null, field = null;
+        object? connection = null, records = null, fields = null, field = null;
         try
         {
             if (Type.GetTypeFromProgID("ADODB.Connection") is not { } type) return paths;
@@ -25,7 +25,8 @@ internal static class WindowsFolderIndex
                 $"WHERE System.ItemType = 'Directory' AND (System.ItemPathDisplay LIKE '%{term}%' " +
                 $"OR System.ItemUrl LIKE '%{urlTerm}%') ORDER BY System.ItemNameDisplay");
             dynamic rows = records!;
-            field = rows.Fields.Item(0);
+            fields = rows.Fields;
+            field = ((dynamic)fields!).Item(0);
             while (!(bool)rows.EOF)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -37,9 +38,10 @@ internal static class WindowsFolderIndex
         catch (COMException error) { AppLog.Write("Windows folder index: " + error.GetType().Name); }
         finally
         {
+            if (field is not null && Marshal.IsComObject(field)) Marshal.ReleaseComObject(field);
+            if (fields is not null && Marshal.IsComObject(fields)) Marshal.ReleaseComObject(fields);
             Close(records);
             Close(connection);
-            if (field is not null) Marshal.ReleaseComObject(field);
         }
         return paths;
     }

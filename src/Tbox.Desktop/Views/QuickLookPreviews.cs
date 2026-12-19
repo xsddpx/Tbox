@@ -165,8 +165,17 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         if ((long)info.BytesSize * codec.FrameCount > 384L * 1024 * 1024) return null;
         var frames = codec.FrameInfo;
-        var decoded = new List<SKBitmap>();
-        var result = new List<Frame>();
+        // Track the last frame that depends on each decoded frame so SKBitmaps can be freed as soon
+        // as they are no longer needed as RequiredFrame, cutting peak decode memory roughly in half.
+        var lastNeededBy = new int[frames.Length];
+        Array.Fill(lastNeededBy, -1);
+        for (var i = 0; i < frames.Length; i++)
+        {
+            var req = frames[i].RequiredFrame;
+            if (req >= 0 && req < i && i > lastNeededBy[req]) lastNeededBy[req] = i;
+        }
+        var decoded = new SKBitmap?[frames.Length];
+        var result = new List<Frame>(frames.Length);
         try
         {
             for (var index = 0; index < frames.Length; index++)
@@ -174,12 +183,11 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
                 cancellationToken.ThrowIfCancellationRequested();
                 var bitmap = new SKBitmap(info);
                 var required = frames[index].RequiredFrame;
-                if (required >= 0 && required < decoded.Count) decoded[required].CopyTo(bitmap);
+                if (required >= 0 && required < index && decoded[required] is { } baseFrame) baseFrame.CopyTo(bitmap);
                 else bitmap.Erase(SKColors.Transparent);
                 var options = new SKCodecOptions(index, required);
                 var status = codec.GetPixels(info, bitmap.GetPixels(), options);
                 if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) { bitmap.Dispose(); break; }
-                decoded.Add(bitmap);
                 var avalonia = new WriteableBitmap(new PixelSize(info.Width, info.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
                 using (var target = avalonia.Lock())
                 {
@@ -200,6 +208,13 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
                         }
                     }
                 }
+                if (lastNeededBy[index] > index) decoded[index] = bitmap;
+                else bitmap.Dispose();
+                if (required >= 0 && required < index && lastNeededBy[required] <= index && decoded[required] is { } obsolete)
+                {
+                    obsolete.Dispose();
+                    decoded[required] = null;
+                }
                 // Browsers treat very short frame delays as 100 ms.
                 var duration = frames[index].Duration <= 10 ? 100 : frames[index].Duration;
                 result.Add(new Frame(avalonia, TimeSpan.FromMilliseconds(duration)));
@@ -213,7 +228,7 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
             foreach (var frame in result) frame.Bitmap.Dispose();
             throw;
         }
-        finally { foreach (var bitmap in decoded) bitmap.Dispose(); }
+        finally { foreach (var bitmap in decoded) bitmap?.Dispose(); }
     }
 
     private bool _disposed;
@@ -245,8 +260,9 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     private Button? _play;
     private LibVLCSharp.Shared.Media? _media;
     private MediaPlayer? _player;
-    private bool _updating, _disposed;
+    private bool _updating, _disposed, _replaying;
     private bool? _lastPlaying;
+    private string? _lastTimeText;
     internal Task DisposalTask { get; private set; } = Task.CompletedTask;
 
     public override bool EffectivePixels => false;
@@ -257,11 +273,26 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
         var engine = await Context.Engine();
         if (_disposed || cancellationToken.IsCancellationRequested) return null;
         var media = new LibVLCSharp.Shared.Media(engine, Path, FromType.FromPath);
-        _media = media;
-        await media.Parse(MediaParseOptions.ParseLocal, 3000, cancellationToken);
-        if (_disposed || cancellationToken.IsCancellationRequested) return null;
+        try
+        {
+            await media.Parse(MediaParseOptions.ParseLocal, 3000, cancellationToken);
+        }
+        catch
+        {
+            media.Dispose();
+            throw;
+        }
+        lock (_mediaLock)
+        {
+            if (_disposed || cancellationToken.IsCancellationRequested)
+            {
+                media.Dispose();
+                return null;
+            }
+            _media = media;
+        }
         BuildView();
-        foreach (var track in _media.Tracks)
+        foreach (var track in media.Tracks)
         {
             if (track.TrackType != TrackType.Video || track.Data.Video.Width == 0 || track.Data.Video.Height == 0) continue;
             double width = track.Data.Video.Width, height = track.Data.Video.Height;
@@ -313,11 +344,17 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
 
     public override void TogglePlayback()
     {
-        if (_player is not { } player || _disposed) return;
-        if (player.IsPlaying) player.Pause();
+        if (_player is not { } player || _disposed || _replaying) return;
+        if (player.IsPlaying)
+        {
+            player.Pause();
+            _timer.Stop();
+        }
         else if (player.State == VLCState.Ended)
         {
             var media = _media;
+            _replaying = true;
+            _timer.Stop();
             _ = Task.Run(() =>
             {
                 lock (_mediaLock)
@@ -326,25 +363,42 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
                     try { player.Stop(); player.Play(media); }
                     catch (Exception error) { AppLog.Write("QuickLook video replay: " + error.GetType().Name); }
                 }
-            });
+            }).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+            {
+                _replaying = false;
+                if (_disposed) return;
+                _timer.Start();
+                Update();
+            }), TaskScheduler.Default);
+            return;
         }
-        else player.Play();
+        else
+        {
+            player.Play();
+            _timer.Start();
+        }
         Update();
     }
 
     private void Update()
     {
-        if (_player is not { } player || _disposed) return;
+        if (_player is not { } player || _disposed || _replaying) return;
+        var length = Math.Max(0, player.Length);
+        var time = Math.Max(0, player.Time);
         _updating = true;
-        _position.Maximum = Math.Max(1, player.Length); _position.Value = Math.Max(0, player.Time);
+        _position.Maximum = Math.Max(1, length); _position.Value = time;
         _updating = false;
-        _time.Text = $"{RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, player.Time)))} / {RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(Math.Max(0, player.Length)))}";
+        var text = $"{RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(time))} / {RecordingReviewWindow.FormatTime(TimeSpan.FromMilliseconds(length))}";
+        if (_lastTimeText != text) { _lastTimeText = text; _time.Text = text; }
+        var state = player.State;
         var playing = player.IsPlaying;
         if (_play is not null && _lastPlaying != playing)
         {
             _lastPlaying = playing;
             _play.Content = playing ? _pauseIcon : _playIcon;
         }
+        if (state is VLCState.Paused or VLCState.Ended or VLCState.Stopped or VLCState.Error)
+            _timer.Stop();
     }
 
     public override void Dispose()
@@ -450,10 +504,12 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
         try
         {
             var token = _stop.Token;
+            if (_scroll.Viewport.Width <= 0) return;
             var top = _scroll.Offset.Y; var height = Math.Max(1, _scroll.Viewport.Height);
             var pixels = (int)Math.Round(PageWidth * Context.Scale);
             for (var index = 0; index < _items.Count; index++)
             {
+                if (_renderPending || _disposed || token.IsCancellationRequested) break;
                 var page = _items[index];
                 var bounds = page.Frame.Bounds;
                 var near = bounds.Bottom >= top - height && bounds.Top <= top + height * 2;

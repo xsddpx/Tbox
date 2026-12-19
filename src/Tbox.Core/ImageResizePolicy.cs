@@ -150,9 +150,17 @@ public static class ImageResizePolicy
 
         if (options.Destination == ImageOutputDestination.OverwriteOriginal)
         {
-            return options.OutputFormat == ImageOutputFormat.KeepOriginal
-                ? sourcePath
-                : Path.Combine(sourceDir, stem + ext);
+            if (options.OutputFormat == ImageOutputFormat.KeepOriginal) return sourcePath;
+            var converted = Path.Combine(sourceDir, stem + ext);
+            if (string.Equals(converted, sourcePath, StringComparison.OrdinalIgnoreCase)) return sourcePath;
+            var existsCheck = fileExists ?? File.Exists;
+            if (!existsCheck(converted)) return converted;
+            for (var i = 1; i < 10000; i++)
+            {
+                var numbered = Path.Combine(sourceDir, $"{stem}_{i}{ext}");
+                if (!existsCheck(numbered)) return numbered;
+            }
+            return Path.Combine(sourceDir, $"{stem}_{Guid.NewGuid():N}{ext}");
         }
 
         var targetDir = options.Destination == ImageOutputDestination.CustomFolder &&

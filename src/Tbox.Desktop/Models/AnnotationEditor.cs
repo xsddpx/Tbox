@@ -77,6 +77,14 @@ public sealed class AnnotationEditor
         }
         else
         {
+            if (Tool is AnnotationTool.Pen or AnnotationTool.Highlighter or AnnotationTool.Mosaic or AnnotationTool.Eraser &&
+                _points.Count > 0)
+            {
+                var last = _points[^1];
+                var dx = point.X - last.X;
+                var dy = point.Y - last.Y;
+                if (dx * dx + dy * dy < 0.25) return;
+            }
             _points.Add(point); UpdateDraft(point, shift);
         }
         Changed?.Invoke();

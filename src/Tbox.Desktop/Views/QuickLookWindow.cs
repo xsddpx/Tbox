@@ -145,26 +145,34 @@ internal sealed class QuickLookWindow : Window
         ShowInTaskbar = settings.ShowInTaskbar;
     }
 
+    private bool _toggling;
+
     // Peek's Toggle: a second activation switches to a newly selected single file, otherwise closes.
     internal async Task ToggleAsync(nint foreground)
     {
-        var selection = foreground == Handle ? null : await _source.ReadSelectionAsync(foreground, CancellationToken.None);
-        // A minimized window (Show desktop, the minimize button) counts as closed, so the key opens it again.
-        var open = IsVisible && WindowState != WindowState.Minimized;
-        AppLog.Write($"QuickLook toggle: open={open} state={WindowState} items={selection?.Items.Count ?? 0}");
-        if (open)
+        if (_toggling) return;
+        _toggling = true;
+        try
         {
-            if (selection is { Multiple: false } && !string.Equals(selection.Items[0], _items.Current, StringComparison.OrdinalIgnoreCase))
+            var selection = foreground == Handle ? null : await _source.ReadSelectionAsync(foreground, CancellationToken.None);
+            // A minimized window (Show desktop, the minimize button) counts as closed, so the key opens it again.
+            var open = IsVisible && WindowState != WindowState.Minimized;
+            AppLog.Write($"QuickLook toggle: open={open} state={WindowState} items={selection?.Items.Count ?? 0}");
+            if (open)
             {
-                Open(selection, foreground);
-                _source.BringToForeground(Handle);
+                if (selection is { Multiple: false } && !string.Equals(selection.Items[0], _items.Current, StringComparison.OrdinalIgnoreCase))
+                {
+                    Open(selection, foreground);
+                    _source.BringToForeground(Handle);
+                }
+                else Dismiss();
+                return;
             }
-            else Dismiss();
-            return;
+            // Nothing selectable (renaming, a virtual folder): Peek returns without showing a window.
+            if (selection is null) return;
+            Open(selection, foreground);
         }
-        // Nothing selectable (renaming, a virtual folder): Peek returns without showing a window.
-        if (selection is null) return;
-        Open(selection, foreground);
+        finally { _toggling = false; }
     }
 
     private void Open(QuickLookSelection selection, nint foreground)
@@ -305,7 +313,11 @@ internal sealed class QuickLookWindow : Window
         return next;
     }
 
-    private Task<LibVLC> Engine() => _engineTask ??= Task.Run(() => _engine = MediaRuntime.Create());
+    private Task<LibVLC> Engine()
+    {
+        if (_engineTask is { IsFaulted: false, IsCanceled: false } existing) return existing;
+        return _engineTask = Task.Run(() => _engine = MediaRuntime.Create());
+    }
 
     // Peek's window size: the preview's request fitted within 80% of the monitor, centred on it. A pinned window stays put.
     private void Place(QuickLookMonitor monitor, (double Width, double Height)? requested, bool effectivePixels)
@@ -376,7 +388,7 @@ internal sealed class QuickLookWindow : Window
         {
             video.Dispose();
             var previous = _videoCleanup;
-            _videoCleanup = Task.WhenAll(previous, video.DisposalTask);
+            _videoCleanup = previous.IsCompleted ? video.DisposalTask : Task.WhenAll(previous, video.DisposalTask);
             return;
         }
         preview?.Dispose();
@@ -490,6 +502,9 @@ internal sealed class QuickLookWindow : Window
                 if (dialog.DontAskAgain) await _controller.SetQuickLookAsync(_controller.Settings.QuickLook with { ConfirmFileDelete = false });
             }
             _loading?.Cancel(); ClearPreview();
+            try { await _videoCleanup.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { }
+            catch (Exception cleanupError) { AppLog.Write("QuickLook video cleanup before delete: " + cleanupError.GetType().Name); }
             var (deleted, error) = await _source.DeleteAsync(path, Handle);
             if (!deleted)
             {

@@ -98,6 +98,20 @@ public sealed class QuickLookOfficeTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void HonorsCancellationWhileLoadingXml()
+    {
+        var path = Package(".docx", zip => Write(zip, "word/document.xml",
+            $"<w:document xmlns:w='{Main}wordprocessingml/2006/main'><w:body><w:p><w:r><w:t>hello</w:t></w:r></w:p></w:body></w:document>"));
+        try
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() => QuickLookOffice.Read(path, cts.Token));
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData("A1", 0)]
     [InlineData("Z9", 25)]

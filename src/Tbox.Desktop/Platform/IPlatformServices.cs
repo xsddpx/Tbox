@@ -8,7 +8,12 @@ public sealed record CapturedPixels(byte[] Pixels, int Width, int Height);
 public sealed record CapturedDisplay(uint Id, double Left, double Top, double Width, double Height, byte[] Png)
 {
     private byte[] _png = Png;
-    internal byte[]? BgraPixels { get; set; }
+    private byte[]? _bgraPixels;
+    internal byte[]? BgraPixels
+    {
+        get => Volatile.Read(ref _bgraPixels);
+        set => Volatile.Write(ref _bgraPixels, value);
+    }
     internal int PixelWidth { get; init; }
     internal int PixelHeight { get; init; }
     // Compatibility for diagnostics/export. The interactive capture path never needs PNG encoding.
@@ -16,30 +21,34 @@ public sealed record CapturedDisplay(uint Id, double Left, double Top, double Wi
     {
         get
         {
-            if (_png.Length != 0 || BgraPixels is null) return _png;
+            var cached = Volatile.Read(ref _png);
+            if (cached.Length != 0 || BgraPixels is null) return cached;
             using var picture = CreatePicture();
-            return _png = picture.Png;
+            var encoded = picture.Png;
+            Volatile.Write(ref _png, encoded);
+            return encoded;
         }
-        init => _png = value;
+        init => Volatile.Write(ref _png, value);
     }
-    internal long HistoryBytes => BgraPixels?.LongLength ?? _png.LongLength;
+    internal long HistoryBytes => BgraPixels?.LongLength ?? Volatile.Read(ref _png).LongLength;
     // Legacy PNG captures do not set PixelWidth/Height; read their IHDR without decoding.
     internal (int Width, int Height) HistoryPixelSize
     {
         get
         {
             if (PixelWidth > 0 && PixelHeight > 0) return (PixelWidth, PixelHeight);
+            var png = Volatile.Read(ref _png);
             ReadOnlySpan<byte> signature = [137, 80, 78, 71, 13, 10, 26, 10];
-            if (_png.Length < 24 || !_png.AsSpan(0, 8).SequenceEqual(signature)) return (0, 0);
-            return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(_png.AsSpan(16, 4)),
-                System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(_png.AsSpan(20, 4)));
+            if (png.Length < 24 || !png.AsSpan(0, 8).SequenceEqual(signature)) return (0, 0);
+            return (System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)),
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
         }
     }
     internal Models.Picture CreatePicture() => BgraPixels is { } pixels
         ? Models.Picture.FromPixels(pixels, PixelWidth, PixelHeight, opaque: true) : new Models.Picture(Png);
     internal void CacheEncodedPng(byte[] png)
     {
-        if (_png.Length == 0 && png.Length > 0) _png = png;
+        if (Volatile.Read(ref _png).Length == 0 && png.Length > 0) Volatile.Write(ref _png, png);
     }
     // History keeps the encoded frame once it is on disk; the raw BGRA buffer is what makes a
     // Retina capture cost ~24 MB per display, so it is dropped after the encode succeeds.

@@ -20,8 +20,8 @@ private func currentConnection() -> NSXPCConnection {
         let newConnection = NSXPCConnection(machServiceName: lidSleepServiceName, options: .privileged)
         newConnection.setCodeSigningRequirement(lidSleepDaemonRequirement)
         newConnection.remoteObjectInterface = NSXPCInterface(with: LidSleepService.self)
-        newConnection.invalidationHandler = { resetConnection(newConnection) }
-        newConnection.interruptionHandler = { resetConnection(newConnection) }
+        newConnection.invalidationHandler = { [weak newConnection] in resetConnection(newConnection) }
+        newConnection.interruptionHandler = { [weak newConnection] in resetConnection(newConnection) }
         newConnection.resume()
         connection = newConnection
         return newConnection

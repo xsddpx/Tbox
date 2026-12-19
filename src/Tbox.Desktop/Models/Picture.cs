@@ -9,17 +9,25 @@ namespace Tbox.Desktop.Models;
 public sealed class Picture : IDisposable
 {
     private byte[]? _png;
+    private readonly object _pngGate = new();
     public byte[] Png
     {
         get
         {
-            if (_png is not null) return _png;
-            using var output = new MemoryStream();
-            Bitmap.Save(output);
-            return _png = output.ToArray();
+            if (Volatile.Read(ref _png) is { } cached) return cached;
+            lock (_pngGate)
+            {
+                if (_png is not null) return _png;
+                using var output = new MemoryStream();
+                Bitmap.Save(output);
+                var encoded = output.ToArray();
+                Volatile.Write(ref _png, encoded);
+                return encoded;
+            }
         }
     }
-    internal bool HasEncodedPng => _png is not null;
+    internal bool HasEncodedPng => Volatile.Read(ref _png) is not null;
+    internal void CacheEncodedPng(byte[] png) => Volatile.Write(ref _png, png);
     internal bool IsKnownOpaque { get; private set; }
     public Bitmap Bitmap { get; }
     public string? CachePath { get; set; }
@@ -37,7 +45,12 @@ public sealed class Picture : IDisposable
         IsKnownOpaque = isKnownOpaque;
     }
 
-    internal Picture Clone() => new Picture(CopyBitmap(Bitmap), IsKnownOpaque) { CachePath = CachePath };
+    internal Picture Clone()
+    {
+        var clone = new Picture(CopyBitmap(Bitmap), IsKnownOpaque) { CachePath = CachePath };
+        if (Volatile.Read(ref _png) is { } png) clone.CacheEncodedPng(png);
+        return clone;
+    }
 
     internal static Picture FromBitmap(Bitmap source) => new(CopyBitmap(source));
 
@@ -81,7 +94,12 @@ public sealed class Picture : IDisposable
         catch { target.Dispose(); throw; }
     }
 
-    public void Dispose() => Bitmap.Dispose();
+    public void Dispose()
+    {
+        Bitmap.Dispose();
+        _pixels = null;
+        Volatile.Write(ref _png, null);
+    }
 
     public static Picture FromPixels(byte[] pixels, int width, int height) => FromPixels(pixels, width, height, opaque: false);
 
@@ -125,13 +143,31 @@ public sealed class Picture : IDisposable
 
     internal byte[] CopyPixels()
     {
-        using var decoded = new WriteableBitmap(Bitmap.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
-        using var frame = decoded.Lock();
-        Bitmap.CopyPixels(frame, AlphaFormat.Unpremul);
         var width = Bitmap.PixelSize.Width;
         var height = Bitmap.PixelSize.Height;
         var stride = checked(width * 4);
         var pixels = GC.AllocateUninitializedArray<byte>(checked(stride * height));
+
+        // Opaque premultiplied BGRA8888 has identical bytes to unpremultiplied BGRA8888 (A=255),
+        // so we can read directly from the WriteableBitmap without allocating an intermediate copy.
+        if (Bitmap is WriteableBitmap writeable &&
+            writeable.Format == PixelFormat.Bgra8888 &&
+            (writeable.AlphaFormat == AlphaFormat.Unpremul || IsKnownOpaque))
+        {
+            using var direct = writeable.Lock();
+            CopyLockedFrame(direct, pixels, stride, height);
+            return pixels;
+        }
+
+        using var decoded = new WriteableBitmap(Bitmap.PixelSize, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
+        using var frame = decoded.Lock();
+        Bitmap.CopyPixels(frame, AlphaFormat.Unpremul);
+        CopyLockedFrame(frame, pixels, stride, height);
+        return pixels;
+    }
+
+    private static void CopyLockedFrame(ILockedFramebuffer frame, byte[] pixels, int stride, int height)
+    {
         unsafe
         {
             fixed (byte* dstBase = pixels)
@@ -149,6 +185,5 @@ public sealed class Picture : IDisposable
                 }
             }
         }
-        return pixels;
     }
 }

@@ -157,4 +157,57 @@ public sealed class PictureTests
         Assert.True(cloned.IsKnownOpaque);
         Assert.False(nonOpaque.IsKnownOpaque);
     }
+
+    [AvaloniaFact]
+    public void ClonePreservesAlreadyEncodedPngWithoutReencoding()
+    {
+        using var source = Picture.FromPixels([10, 20, 30, 255], 1, 1, opaque: true);
+        var png = source.Png;
+        using var cloned = source.Clone();
+        Assert.True(cloned.HasEncodedPng);
+        Assert.Same(png, cloned.Png);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<Picture> RenderMosaicAndDisposeOriginal(MosaicAnnotationCommand command)
+    {
+        var pixels = Enumerable.Repeat((byte)200, 16 * 16 * 4).ToArray();
+        var original = Picture.FromPixels(pixels, 16, 16, opaque: true);
+        var weak = new WeakReference<Picture>(original);
+        using var rendered = AnnotationRenderer.Render(original, new PixelRegion(0, 0, 16, 16), [command]);
+        original.Dispose();
+        return weak;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool IsAlive(WeakReference<Picture> weak) => weak.TryGetTarget(out _);
+
+    [AvaloniaFact]
+    public void MosaicCacheDoesNotStronglyPinDisposedOriginalPicture()
+    {
+        var mosaic = new MosaicAnnotationCommand(
+            [new AnnotationPoint(2, 2), new AnnotationPoint(6, 6)],
+            new AnnotationStyle(0xFF000000, 6, 16),
+            blockSizePixels: 4);
+
+        var weakOriginal = RenderMosaicAndDisposeOriginal(mosaic);
+        for (var i = 0; i < 4; i++)
+        {
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            if (!IsAlive(weakOriginal)) break;
+        }
+        Assert.False(IsAlive(weakOriginal));
+        GC.KeepAlive(mosaic);
+    }
+
+    [AvaloniaFact]
+    public void ZoomAroundHandlesZeroSizeBoundsWithoutNaN()
+    {
+        var result = PinnedWindow.ZoomAround(new Platform.DesktopPlacement(10, 20, 0, 0), new Point(15, 25), 100, 80);
+        Assert.True(double.IsFinite(result.Left));
+        Assert.True(double.IsFinite(result.Top));
+        Assert.Equal(100, result.Width);
+        Assert.Equal(80, result.Height);
+    }
 }

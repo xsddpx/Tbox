@@ -124,8 +124,8 @@ internal sealed class FolderJumpBarWindow : Window
     private void SetView(View view)
     {
         CancelSearch();
-        _search.Text = "";
         _view = view;
+        if (!string.IsNullOrEmpty(_search.Text)) _search.Text = "";
         _selected = 0;
         _failure.IsVisible = false;
         Render();

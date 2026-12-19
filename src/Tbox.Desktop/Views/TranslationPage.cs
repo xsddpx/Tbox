@@ -5,6 +5,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Tbox.Core.ModelServices;
 using Tbox.Core.Translation;
 using Tbox.Desktop.Translation;
@@ -36,6 +37,9 @@ internal sealed class TranslationPage : UserControl, IDisposable
     private ModelReference? _chosen;
     private bool _loading, _disposed;
     private long _openRevision;
+    private readonly DispatcherTimer _streamTimer = new() { Interval = TimeSpan.FromMilliseconds(33) };
+    private TranslationState _lastRenderedState = TranslationState.Idle;
+    private long _lastStreamRenderTick;
 
     public TranslationPage(ITextModelService capability, Func<Task<ModelConfiguration>> configuration, Action configure,
         Func<Task<string?>>? readClipboard = null, Func<string, Task>? writeClipboard = null)
@@ -43,7 +47,8 @@ internal sealed class TranslationPage : UserControl, IDisposable
         _configuration = configuration;
         _readClipboard = readClipboard ?? (() => (TopLevel.GetTopLevel(this)?.Clipboard ?? throw new InvalidOperationException()).TryGetTextAsync());
         _writeClipboard = writeClipboard ?? (text => (TopLevel.GetTopLevel(this)?.Clipboard ?? throw new InvalidOperationException()).SetTextAsync(text));
-        Session = new(capability); Session.Changed += Refresh;
+        _streamTimer.Tick += (_, _) => { _streamTimer.Stop(); Refresh(); };
+        Session = new(capability); Session.Changed += OnSessionChanged;
         Source.MaxLength = TranslationPolicy.MaximumInputLength; Result.IsReadOnly = true;
         Target.ItemsSource = TranslationPolicy.Languages; Target.SelectedItem = TranslationPolicy.Languages[0];
         Target.ItemTemplate = new FuncDataTemplate<TranslationLanguage>((item, _) => Ui.Text(item?.Name ?? "", 13));
@@ -170,22 +175,43 @@ internal sealed class TranslationPage : UserControl, IDisposable
         }
         catch (ModelServiceException error) { _resolved = null; _destination.Text = error.Message; }
     }
+    private void OnSessionChanged()
+    {
+        if (_disposed) return;
+        // Coalesce high-frequency streaming tokens (~30 fps) to prevent O(N^2) string/layout churn
+        // while still flushing immediately on state transitions (start, complete, stop, error).
+        if (Session.IsRunning && _lastRenderedState == TranslationState.Running)
+        {
+            var now = Environment.TickCount64;
+            if (now - _lastStreamRenderTick < 33)
+            {
+                if (!_streamTimer.IsEnabled) _streamTimer.Start();
+                return;
+            }
+        }
+        _streamTimer.Stop();
+        Refresh();
+    }
+
     private void Refresh()
     {
         if (_disposed) return;
-        Result.Text = Session.Text;
+        _lastRenderedState = Session.State;
+        _lastStreamRenderTick = Environment.TickCount64;
+        var text = Session.Text;
+        if (Result.Text != text) Result.Text = text;
         ShowStatus(Session.State == TranslationState.Idle ? "" : Session.Status);
         _count.Text = $"{Source.Text?.Length ?? 0} / 20000"; _count.FontSize = 10.5;
         _resultLabel.Text = Session.State switch
-        { TranslationState.Running => "生成中", TranslationState.Completed => "已完成", TranslationState.Partial or TranslationState.Stopped when Session.Text.Length > 0 => "未完成", _ => "待翻译" };
+        { TranslationState.Running => "生成中", TranslationState.Completed => "已完成", TranslationState.Partial or TranslationState.Stopped when text.Length > 0 => "未完成", _ => "待翻译" };
         _resultLabel.FontSize = 11;
         Source.IsReadOnly = Session.IsRunning;
         Target.IsEnabled = _paste.IsEnabled = _clear.IsEnabled = !Session.IsRunning;
         Model.IsEnabled = !Session.IsRunning && Model.ItemCount > 0;
         _translate.Classes.Set("accent", !_unconfigured.IsVisible);
-        _copy.IsEnabled = !Session.IsRunning && Session.Text.Length > 0;
+        _copy.IsEnabled = !Session.IsRunning && text.Length > 0;
         _translate.IsEnabled = Session.IsRunning || (_resolved is not null && !string.IsNullOrWhiteSpace(Source.Text));
-        _translate.Content = Session.IsRunning ? "停止生成" : Session.Text.Length > 0 ? "重新翻译" : "翻译";
+        _translate.Content = Session.IsRunning ? "停止生成" : text.Length > 0 ? "重新翻译" : "翻译";
         AutomationProperties.SetName(_translate, Session.IsRunning ? "停止翻译" : "开始翻译");
     }
     private void Reflow()
@@ -202,9 +228,13 @@ internal sealed class TranslationPage : UserControl, IDisposable
     {
         try { await operation(); }
         catch (ArgumentException error) { ShowStatus(error.Message); }
-        catch { ShowStatus("操作未完成，请检查模型配置或系统剪贴板后重试。"); }
+        catch (Exception error)
+        {
+            Platform.AppLog.Write("TranslationPage operation failed: " + error);
+            ShowStatus("操作未完成，请检查模型配置或系统剪贴板后重试。");
+        }
     }
-    internal void Leave() { ++_openRevision; Session.Stop(); }
+    internal void Leave() { ++_openRevision; _streamTimer.Stop(); Session.Stop(); }
     public void Dispose() { Leave(); _disposed = true; Session.Dispose(); Source.Text = ""; Result.Text = ""; }
     private static TextBox Editor(string name, string placeholder)
     {

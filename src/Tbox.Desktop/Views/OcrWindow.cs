@@ -243,7 +243,18 @@ public sealed class OcrWindow : Window
 
             SetMode(Mode.Ai);
             SetStatus("AI 识别中…", null);
-            var png = await Task.Run(() => EncodePng(picture), operation.Token);
+            operation.Token.ThrowIfCancellationRequested();
+            // Clone on the UI thread so closing the window or starting a new recognition cannot
+            // dispose the Bitmap concurrently with background PNG encoding.
+            var snapshot = picture.Clone();
+            var png = await Task.Run(() =>
+            {
+                using (snapshot)
+                {
+                    operation.Token.ThrowIfCancellationRequested();
+                    return EncodePng(snapshot);
+                }
+            }).WaitAsync(operation.Token);
             var result = await _models.RecognizeImageAsync(destination.Model, destination.Endpoint, png, operation.Token);
             if (!_requests.IsCurrent(operation)) return;
             if (string.IsNullOrWhiteSpace(result)) SetStatus("AI 未识别到文字，已保留当前结果。", DesignTokens.AttentionDot);
@@ -255,7 +266,11 @@ public sealed class OcrWindow : Window
         }
         catch (OperationCanceledException) { }
         catch (ModelServiceException error) { if (_requests.IsCurrent(operation)) SetStatus(error.Message, DesignTokens.Error); }
-        catch (Exception) { if (_requests.IsCurrent(operation)) SetStatus("AI 识别未完成，已保留当前结果。", DesignTokens.Error); }
+        catch (Exception error)
+        {
+            Platform.AppLog.Write("AI OCR failed: " + error);
+            if (_requests.IsCurrent(operation)) SetStatus("AI 识别未完成，已保留当前结果。", DesignTokens.Error);
+        }
         finally
         {
             if (_requests.IsCurrent(operation)) SetMode(Mode.Idle);
@@ -288,6 +303,7 @@ internal sealed class LogicalLineGutter : Control
     private static readonly IBrush LightSecondary = Brush.Parse(DesignTokens.Colors(false).SecondaryText);
     private static readonly IBrush DarkSecondary = Brush.Parse(DesignTokens.Colors(true).SecondaryText);
     private readonly TextBox _editor;
+    private TextPresenter? _presenter;
     private IReadOnlyList<int> _lineStarts = [0];
     private string? _cachedText;
     public LogicalLineGutter(TextBox editor)
@@ -299,7 +315,9 @@ internal sealed class LogicalLineGutter : Control
     public override void Render(DrawingContext context)
     {
         base.Render(context);
-        var presenter = _editor.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
+        if (_presenter is null || !_presenter.IsAttachedToVisualTree())
+            _presenter = _editor.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
+        var presenter = _presenter;
         if (presenter is null || presenter.TranslatePoint(default, this) is not { } offset) return;
         var currentText = _editor.Text ?? "";
         if (!ReferenceEquals(_cachedText, currentText))

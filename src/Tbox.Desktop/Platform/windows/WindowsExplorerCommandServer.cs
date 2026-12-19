@@ -46,6 +46,8 @@ internal static class WindowsExplorerCommandServer
             while (GetMessage(out var msg, 0, 0, 0) > 0)
             {
                 if (msg.Message == WmTimer &&
+                    msg.Hwnd == 0 &&
+                    msg.WParam == timer &&
                     Volatile.Read(ref _serverLocks) <= 0 &&
                     Environment.TickCount64 - Interlocked.Read(ref _lastActivityTick) >= IdleTimeoutMs)
                 {
@@ -88,8 +90,9 @@ internal static class WindowsExplorerCommandServer
 
     internal static void DecrementCommandCount()
     {
+        // Do not call TouchActivity() here: finalizers triggered by the idle timer's GC.Collect()
+        // would otherwise reset _lastActivityTick and delay idle exit by another full interval.
         Interlocked.Decrement(ref _activeCommands);
-        TouchActivity();
     }
 
     internal static void AdjustServerLock(bool lockServer)
@@ -194,6 +197,11 @@ internal static class WindowsExplorerCommandServer
             return SOk;
         }
 
+        private const int EPending = unchecked((int)0x8000000A);
+        private static readonly object SettingsCacheLock = new();
+        private static DateTime _cachedSettingsWriteUtc;
+        private static bool _cachedFeatureEnabled = true;
+
         public int GetState(IShellItemArray? psiItemArray, bool fOkToBeSlow, out uint pCmdState)
         {
             TouchActivity();
@@ -201,6 +209,12 @@ internal static class WindowsExplorerCommandServer
             {
                 pCmdState = EcsHidden;
                 return SOk;
+            }
+
+            if (!fOkToBeSlow && GetItemCount(psiItemArray) > 16)
+            {
+                pCmdState = EcsHidden;
+                return EPending;
             }
 
             var paths = ReadSelectedFileSystemPaths(psiItemArray);
@@ -249,8 +263,21 @@ internal static class WindowsExplorerCommandServer
             {
                 var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
                 var settingsPath = Path.Combine(local, "Tbox", "desktop-settings.json");
-                var settings = new JsonSettingsStore(settingsPath).LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
-                return settings.NewFolderWithSelectionEnabled;
+                if (!File.Exists(settingsPath)) return true;
+                var writeUtc = File.GetLastWriteTimeUtc(settingsPath);
+                lock (SettingsCacheLock)
+                {
+                    if (writeUtc == _cachedSettingsWriteUtc) return _cachedFeatureEnabled;
+                }
+                using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(settingsPath));
+                var enabled = !doc.RootElement.TryGetProperty(nameof(AppSettings.NewFolderWithSelectionEnabled), out var prop) ||
+                    prop.ValueKind != System.Text.Json.JsonValueKind.False;
+                lock (SettingsCacheLock)
+                {
+                    _cachedSettingsWriteUtc = writeUtc;
+                    _cachedFeatureEnabled = enabled;
+                }
+                return enabled;
             }
             catch
             {
@@ -460,9 +487,16 @@ internal static class WindowsExplorerCommandServer
         public int GetToolTip(IShellItemArray? items, out nint tip) { tip = 0; return ENotImpl; }
         public int GetCanonicalName(out Guid name) { name = _pin ? PinImageClsid : ResizeImageClsid; return 0; }
 
+        private const int EPending = unchecked((int)0x8000000A);
+
         public int GetState(IShellItemArray? items, bool canBeSlow, out uint state)
         {
             TouchActivity();
+            if (!canBeSlow && NewFolderWithSelectionCommand.GetItemCount(items) > 16)
+            {
+                state = 2u;
+                return EPending;
+            }
             var paths = NewFolderWithSelectionCommand.ReadSelectedFileSystemPaths(items);
             state = ExplorerImageRequest.MatchesSelection(paths, NewFolderWithSelectionCommand.GetItemCount(items)) ? 0u : 2u;
             return 0;

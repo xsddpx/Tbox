@@ -96,12 +96,19 @@ public sealed class CaptureCache
         if (count < 1) throw new ArgumentOutOfRangeException(nameof(count));
         if (!Directory.Exists(DirectoryPath)) return [];
 
-        return Directory
-            .EnumerateFiles(DirectoryPath, "*.png", SearchOption.TopDirectoryOnly)
-            .Select(path => new FileInfo(path))
-            .OrderByDescending(file => file.LastWriteTimeUtc)
-            .ThenByDescending(file => file.Name, StringComparer.Ordinal)
+        var candidates = new List<(FileInfo Info, DateTime LastWriteUtc)>();
+        foreach (var path in Directory.EnumerateFiles(DirectoryPath, "*.png", SearchOption.TopDirectoryOnly))
+        {
+            var info = new FileInfo(path);
+            try { candidates.Add((info, info.LastWriteTimeUtc)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+
+        return candidates
+            .OrderByDescending(item => item.LastWriteUtc)
+            .ThenByDescending(item => item.Info.Name, StringComparer.Ordinal)
             .Take(count)
+            .Select(item => item.Info)
             .ToList();
     }
 
@@ -124,24 +131,31 @@ public sealed class CaptureCache
             }
         }
 
-        var files = new DirectoryInfo(DirectoryPath)
-            .EnumerateFiles("*.png", SearchOption.TopDirectoryOnly)
-            .OrderByDescending(file => file.LastWriteTimeUtc)
-            .ThenByDescending(file => file.Name, StringComparer.Ordinal)
-            .ToList();
-        var retainedCount = files.Count;
-        var retainedBytes = files.Sum(file => file.Length);
+        var entries = new List<(FileInfo Info, DateTime LastWriteUtc, long Length)>();
+        foreach (var file in new DirectoryInfo(DirectoryPath).EnumerateFiles("*.png", SearchOption.TopDirectoryOnly))
+        {
+            try { entries.Add((file, file.LastWriteTimeUtc, file.Length)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+        entries.Sort((a, b) =>
+        {
+            var timeOrder = b.LastWriteUtc.CompareTo(a.LastWriteUtc);
+            return timeOrder != 0 ? timeOrder : StringComparer.Ordinal.Compare(b.Info.Name, a.Info.Name);
+        });
+        var retainedCount = entries.Count;
+        long retainedBytes = 0;
+        foreach (var entry in entries) retainedBytes += entry.Length;
         var cutoff = DateTime.UtcNow - (maximumAge ?? DefaultMaximumAge);
         var removed = 0;
 
-        foreach (var file in files.AsEnumerable().Reverse())
+        for (var i = entries.Count - 1; i >= 0; i--)
         {
+            var (file, lastWriteUtc, length) = entries[i];
             if (protectedPaths.Contains(file.FullName)) continue;
-            var expired = file.LastWriteTimeUtc < cutoff;
+            var expired = lastWriteUtc < cutoff;
             var exceedsLimits = retainedCount > maximumFileCount || retainedBytes > maximumTotalBytes;
             if (!expired && !exceedsLimits) continue;
 
-            var length = file.Length;
             try
             {
                 file.Delete();

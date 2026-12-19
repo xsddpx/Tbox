@@ -27,12 +27,14 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
 {
     private static readonly RegistryOptions Grammars = new(ThemeName.LightPlus);
     private TextMate.Installation? _textMate;
+    private bool _disposed;
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
         var settings = Context.Settings;
         var maxBytes = (long)QuickLookPolicy.ClampMaxTextKb(settings.MaxTextFileSizeKb) * 1024;
         var (text, encoding, truncated) = await Task.Run(() => QuickLookPolicy.ReadText(Path, maxBytes, Context.Source.AnsiEncoding), cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
         var editor = new TextEditor
         {
             IsReadOnly = true, ShowLineNumbers = true, Background = Brushes.White, Foreground = Brush.Parse("#1A1B22"),
@@ -77,7 +79,7 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
         try { return Grammars.GetScopeByExtension(extension); } catch (Exception) { return null; }
     }
 
-    public override void Dispose() { _textMate?.Dispose(); _textMate = null; }
+    public override void Dispose() { _disposed = true; _textMate?.Dispose(); _textMate = null; }
 }
 
 // Markdown laid out with native controls in a GitHub-like style: headings, paragraphs, lists, task lists, quotes,
@@ -88,18 +90,78 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
     private static readonly IBrush Text = Brush.Parse("#1F2328"), Muted = Brush.Parse("#59636E"), Line = Brush.Parse("#D1D9E0"), CodeBack = Brush.Parse("#F6F8FA"), Link = Brush.Parse("#0969DA");
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Microsoft YaHei UI, monospace");
     private readonly List<Bitmap> _images = [];
+    private Dictionary<string, Bitmap> _decodedImages = new(StringComparer.OrdinalIgnoreCase);
+    private bool _disposed;
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
         var settings = Context.Settings;
         var maxBytes = (long)QuickLookPolicy.ClampMaxTextKb(settings.MaxTextFileSizeKb) * 1024;
         var (text, _, truncated) = await Task.Run(() => QuickLookPolicy.ReadText(Path, maxBytes, Context.Source.AnsiEncoding), cancellationToken);
-        var document = await Task.Run(() => Markdown.Parse(text, Pipeline), cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
+        var (document, predecoded) = await Task.Run(() =>
+        {
+            var doc = Markdown.Parse(text, Pipeline);
+            var decoded = PredecodeLocalImages(doc, cancellationToken);
+            return (doc, decoded);
+        }, cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            foreach (var bitmap in predecoded.Values) bitmap.Dispose();
+            return;
+        }
+        _decodedImages = predecoded;
         var body = new StackPanel { Spacing = 16, Margin = new Thickness(32, 24), MaxWidth = 900, HorizontalAlignment = HorizontalAlignment.Stretch };
         if (truncated) body.Children.Add(Note($"文件超过 {QuickLookPolicy.ReadableSize(maxBytes, false)}，只显示开头部分"));
         foreach (var block in document) if (Render(block) is { } control) body.Children.Add(control);
+        // Any predecoded image that was not placed into the visual tree is released immediately.
+        foreach (var bitmap in _decodedImages.Values)
+            if (!_images.Contains(bitmap)) bitmap.Dispose();
+        _decodedImages.Clear();
         View = new ScrollViewer { Background = Brushes.White, Focusable = true, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = body };
+    }
+
+    private Dictionary<string, Bitmap> PredecodeLocalImages(MarkdownDocument document, CancellationToken cancellationToken)
+    {
+        var decoded = new Dictionary<string, Bitmap>(StringComparer.OrdinalIgnoreCase);
+        var baseDir = System.IO.Path.GetDirectoryName(Path);
+        if (string.IsNullOrEmpty(baseDir)) return decoded;
+        try
+        {
+            foreach (var link in document.Descendants<LinkInline>())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!link.IsImage || ResolveLocalImagePath(baseDir, link.Url) is not { } file || decoded.ContainsKey(file))
+                    continue;
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                    decoded[file] = Bitmap.DecodeToWidth(stream, 1800);
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+            }
+            return decoded;
+        }
+        catch
+        {
+            foreach (var bitmap in decoded.Values) bitmap.Dispose();
+            throw;
+        }
+    }
+
+    private static string? ResolveLocalImagePath(string baseDir, string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || url.Contains("://", StringComparison.Ordinal) || url.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return null;
+        try
+        {
+            var file = System.IO.Path.GetFullPath(System.IO.Path.Combine(baseDir, Uri.UnescapeDataString(url.Split('#', '?')[0])));
+            return File.Exists(file) && QuickLookPolicy.IsSkiaImage(file) ? file : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or UriFormatException)
+        {
+            return null;
+        }
     }
 
     private Control? Render(MdBlock block) => block switch
@@ -255,18 +317,12 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
     // Only images next to the file are shown; nothing is fetched from the network.
     private Control? Picture(string? url)
     {
-        if (string.IsNullOrWhiteSpace(url) || url.Contains("://", StringComparison.Ordinal) || url.StartsWith("data:", StringComparison.OrdinalIgnoreCase)) return null;
-        try
-        {
-            var file = System.IO.Path.GetFullPath(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Path)!, Uri.UnescapeDataString(url.Split('#', '?')[0])));
-            if (!File.Exists(file) || !QuickLookPolicy.IsSkiaImage(file)) return null;
-            using var stream = File.OpenRead(file);
-            var bitmap = Bitmap.DecodeToWidth(stream, 1800);
-            _images.Add(bitmap);
-            return new Image { Source = bitmap, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
-                MaxHeight = 900 };
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return null; }
+        var baseDir = System.IO.Path.GetDirectoryName(Path);
+        if (string.IsNullOrEmpty(baseDir) || ResolveLocalImagePath(baseDir, url) is not { } file) return null;
+        if (!_decodedImages.TryGetValue(file, out var bitmap)) return null;
+        if (!_images.Contains(bitmap)) _images.Add(bitmap);
+        return new Image { Source = bitmap, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Left,
+            MaxHeight = 900 };
     }
 
     private static Control Note(string text) => new Border
@@ -277,8 +333,11 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
 
     public override void Dispose()
     {
+        _disposed = true;
         foreach (var image in _images) image.Dispose();
         _images.Clear();
+        foreach (var image in _decodedImages.Values) image.Dispose();
+        _decodedImages.Clear();
     }
 }
 
@@ -319,29 +378,77 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
-        if (_svg?.Picture is not { } picture || _bounds.Width <= 0 || _bounds.Height <= 0) throw new InvalidDataException("SVG 没有可绘制的内容。");
+        // Transfer SKSvg ownership to the background render so Dispose() on the UI thread
+        // can never free the native SKPicture while Skia is actively drawing it.
+        var svg = Interlocked.Exchange(ref _svg, null);
+        if (svg?.Picture is null || _bounds.Width <= 0 || _bounds.Height <= 0)
+        {
+            svg?.Dispose();
+            throw new InvalidDataException("SVG 没有可绘制的内容。");
+        }
         // Rasterize at the size the window can show: within the monitor, at most 8192 px a side.
         var scale = Math.Min(Math.Min(Context.MonitorWidth / _bounds.Width, Context.MonitorHeight / _bounds.Height), Context.Scale);
         scale = Math.Min(scale, MaximumSide / Math.Max(_bounds.Width, _bounds.Height));
         if (scale <= 0) scale = 1;
         var width = Math.Max(1, (int)Math.Ceiling(_bounds.Width * scale)); var height = Math.Max(1, (int)Math.Ceiling(_bounds.Height * scale));
-        var pixels = await Task.Run(() =>
+        var bounds = _bounds;
+        var renderTask = Task.Run(() =>
         {
-            using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
-                ?? throw new InvalidOperationException("无法创建 SVG 渲染画布。");
-            surface.Canvas.Clear(SKColors.Transparent);
-            surface.Canvas.Scale((float)scale);
-            surface.Canvas.Translate(-_bounds.Left, -_bounds.Top);
-            surface.Canvas.DrawPicture(picture);
-            using var image = surface.Snapshot();
-            using var bitmap = SKBitmap.FromImage(image);
-            return bitmap.Bytes;
-        }, cancellationToken);
-        if (_disposed || cancellationToken.IsCancellationRequested) return;
-        var writeable = new WriteableBitmap(new PixelSize(width, height), new Vector(96 * scale, 96 * scale), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        using (var target = writeable.Lock())
-            for (var row = 0; row < height; row++)
-                System.Runtime.InteropServices.Marshal.Copy(pixels, row * width * 4, target.Address + row * target.RowBytes, width * 4);
+            using (svg)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                using var surface = SKSurface.Create(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+                    ?? throw new InvalidOperationException("无法创建 SVG 渲染画布。");
+                surface.Canvas.Clear(SKColors.Transparent);
+                surface.Canvas.Scale((float)scale);
+                surface.Canvas.Translate(-bounds.Left, -bounds.Top);
+                surface.Canvas.DrawPicture(svg.Picture);
+                surface.Canvas.Flush();
+                using var pixmap = surface.PeekPixels() ?? throw new InvalidOperationException("无法读取 SVG 渲染像素。");
+                var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96 * scale, 96 * scale), PixelFormat.Bgra8888, AlphaFormat.Premul);
+                try
+                {
+                    using var target = bitmap.Lock();
+                    unsafe
+                    {
+                        var src = (byte*)pixmap.GetPixels();
+                        var dst = (byte*)target.Address;
+                        var rowBytes = width * 4;
+                        if (pixmap.RowBytes == target.RowBytes)
+                        {
+                            var totalBytes = (long)rowBytes * height;
+                            Buffer.MemoryCopy(src, dst, totalBytes, totalBytes);
+                        }
+                        else
+                        {
+                            for (var row = 0; row < height; row++)
+                                Buffer.MemoryCopy(src + (long)row * pixmap.RowBytes, dst + (long)row * target.RowBytes, target.RowBytes, rowBytes);
+                        }
+                    }
+                    return bitmap;
+                }
+                catch { bitmap.Dispose(); throw; }
+            }
+        });
+        WriteableBitmap writeable;
+        try
+        {
+            writeable = await renderTask.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = renderTask.ContinueWith(static t =>
+            {
+                if (t.IsCompletedSuccessfully) t.Result.Dispose();
+                else _ = t.Exception;
+            }, TaskScheduler.Default);
+            throw;
+        }
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            writeable.Dispose();
+            return;
+        }
         _bitmap = writeable;
         _image.Source = writeable;
     }
@@ -358,7 +465,13 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
         return new DrawingBrush(tile) { TileMode = TileMode.Tile, DestinationRect = new RelativeRect(0, 0, 16, 16, RelativeUnit.Absolute) };
     }
 
-    public override void Dispose() { _disposed = true; _bitmap?.Dispose(); _bitmap = null; _svg?.Dispose(); _svg = null; }
+    public override void Dispose()
+    {
+        _disposed = true;
+        _image.Source = null;
+        _bitmap?.Dispose(); _bitmap = null;
+        Interlocked.Exchange(ref _svg, null)?.Dispose();
+    }
 }
 
 // 7z and rar listings through SharpCompress, into the same tree and totals as zip and tar.
@@ -383,16 +496,24 @@ internal static class QuickLookSharpArchive
 internal sealed class QuickLookShellHandler(string path, QuickLookContext context) : QuickLookPreview(path, context)
 {
     private Platform.IQuickLookHostedPreview? _hosted;
+    private bool _disposed;
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
-        _hosted = await Context.Source.OpenPreviewHandlerAsync(Path, cancellationToken) ?? throw new NotSupportedException("没有可用的预览处理程序。");
+        var hosted = await Context.Source.OpenPreviewHandlerAsync(Path, cancellationToken) ?? throw new NotSupportedException("没有可用的预览处理程序。");
+        if (_disposed || cancellationToken.IsCancellationRequested)
+        {
+            hosted.Dispose();
+            return;
+        }
+        _hosted = hosted;
         _hosted.Failed += Fail;
         View = _hosted.View;
     }
 
     public override void Dispose()
     {
+        _disposed = true;
         if (_hosted is null) return;
         _hosted.Failed -= Fail;
         _hosted.Dispose();
@@ -406,10 +527,12 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
 {
     private static readonly IBrush Text = Brush.Parse("#1A1B22"), Muted = Brush.Parse("#5F6270"), Line = Brush.Parse("#E6E5EC"), Header = Brush.Parse("#F5F5F8");
     private Bitmap? _thumbnail;
+    private bool _disposed;
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
         var office = await Task.Run(() => QuickLookOffice.Read(Path, cancellationToken), cancellationToken);
+        if (_disposed || cancellationToken.IsCancellationRequested) return;
         if (office.Thumbnail is { } bytes)
             try { using var stream = new MemoryStream(bytes); _thumbnail = new Bitmap(stream); }
             catch (Exception error) when (error is not OperationCanceledException) { _thumbnail = null; }
@@ -453,9 +576,13 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
         }, 13, Brush.Parse("#2B3A67"))
     };
 
+    private const int MaximumRenderedExcelRows = 250;
+
     private static Control Grid(IReadOnlyList<IReadOnlyList<string>> rows)
     {
-        var columns = rows.Count == 0 ? 0 : rows.Max(row => row.Count);
+        var visibleRows = Math.Min(rows.Count, MaximumRenderedExcelRows);
+        var columns = 0;
+        for (var r = 0; r < visibleRows; r++) columns = Math.Max(columns, rows[r].Count);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
         for (var i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
@@ -466,7 +593,7 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
             {
                 BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(8, 4), MinWidth = header && row == 0 && column > 0 ? 64 : 0,
                 Background = header ? Header : Brushes.White,
-                Child = new TextBlock { Text = text, FontSize = 13, Foreground = header ? Muted : Text, MaxWidth = 320, TextTrimming = TextTrimming.CharacterEllipsis,
+                Child = text.Length == 0 && !header ? null : new TextBlock { Text = text, FontSize = 13, Foreground = header ? Muted : Text, MaxWidth = 320, TextTrimming = TextTrimming.CharacterEllipsis,
                     HorizontalAlignment = header ? HorizontalAlignment.Center : HorizontalAlignment.Left }
             };
             Avalonia.Controls.Grid.SetRow(border, row); Avalonia.Controls.Grid.SetColumn(border, column);
@@ -474,16 +601,22 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
         }
         Cell("", 0, 0, true);
         for (var c = 0; c < columns; c++) Cell(ColumnName(c), 0, c + 1, true);
-        for (var r = 0; r < rows.Count; r++)
+        for (var r = 0; r < visibleRows; r++)
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             Cell((r + 1).ToString(System.Globalization.CultureInfo.InvariantCulture), r + 1, 0, true);
             for (var c = 0; c < columns; c++) Cell(c < rows[r].Count ? rows[r][c] : "", r + 1, c + 1, false);
         }
-        return new ScrollViewer
+        var scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto, VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = new Border { BorderBrush = Line, BorderThickness = new Thickness(1, 1, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, Child = grid }
+        };
+        if (rows.Count <= MaximumRenderedExcelRows) return scroll;
+        return new StackPanel
+        {
+            Spacing = 8,
+            Children = { scroll, Label($"为保持流畅仅渲染前 {MaximumRenderedExcelRows} 行（共读取 {rows.Count} 行）。", 12, Muted) }
         };
     }
 
@@ -504,5 +637,5 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
         return new Border { BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(20, 16), Child = panel };
     }
 
-    public override void Dispose() { _thumbnail?.Dispose(); _thumbnail = null; }
+    public override void Dispose() { _disposed = true; _thumbnail?.Dispose(); _thumbnail = null; }
 }

@@ -11,12 +11,39 @@ internal sealed class MosaicStrokePreview(IReadOnlyList<AnnotationPoint> points,
 {
     private readonly int _step = Math.Max(1, (int)Math.Round(blockSize));
     private readonly SortedList<int, SortedList<int, ImmutableSolidColorBrush>> _rows = [];
+    private readonly Dictionary<uint, ImmutableSolidColorBrush> _brushes = [];
     private Picture? _source;
     private int _processedPoints;
 
     public AnnotationStyle Style => style;
     public double BlockSize => blockSize;
-    public AnnotationCommand Freeze() => new MosaicAnnotationCommand(points, style, blockSize);
+    public AnnotationCommand Freeze()
+    {
+        var command = new MosaicAnnotationCommand(points, style, blockSize);
+        if (_source is { } source && _processedPoints == points.Count && _rows.Count > 0)
+        {
+            var size = source.Bitmap.PixelSize;
+            var total = 0;
+            for (var r = 0; r < _rows.Count; r++) total += _rows.GetValueAtIndex(r).Count;
+            var tiles = new AnnotationRenderer.MosaicTile[total];
+            var idx = 0;
+            for (var r = 0; r < _rows.Count; r++)
+            {
+                var y = _rows.GetKeyAtIndex(r);
+                var cells = _rows.GetValueAtIndex(r);
+                var tileHeight = Math.Min(_step, size.Height - y);
+                for (var c = 0; c < cells.Count; c++)
+                {
+                    var x = cells.GetKeyAtIndex(c);
+                    tiles[idx++] = new AnnotationRenderer.MosaicTile(
+                        new Rect(x, y, Math.Min(_step, size.Width - x), tileHeight),
+                        cells.GetValueAtIndex(c));
+                }
+            }
+            AnnotationRenderer.SeedMosaicCache(command, source, tiles);
+        }
+        return command;
+    }
 
     public void Draw(DrawingContext context, Picture picture)
     {
@@ -71,7 +98,10 @@ internal sealed class MosaicStrokePreview(IReadOnlyList<AnnotationPoint> points,
                 if (AnnotationGeometry.DistanceToSegment(center, from, to) > tolerance) continue;
                 if (cells is null) _rows.Add(y, cells = []);
                 var color = AnnotationRenderer.SampleMosaicColor(pixels, size.Width, size.Height, x, y, _step);
-                cells.Add(x, new ImmutableSolidColorBrush(color));
+                var key = color.ToUInt32();
+                if (!_brushes.TryGetValue(key, out var brush))
+                    _brushes[key] = brush = new ImmutableSolidColorBrush(color);
+                cells.Add(x, brush);
             }
         }
     }

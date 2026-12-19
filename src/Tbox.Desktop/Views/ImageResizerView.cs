@@ -395,34 +395,52 @@ internal sealed class ImageResizerView : UserControl
         }
     }
 
+    private bool _loading;
+
     internal async Task AddPathsAsync(IEnumerable<string> paths)
     {
-        if (_running || _preparing) return;
-        var collected = await Task.Run(() => ImageResizer.CollectImageFiles(paths));
-        if (_running || _preparing) return;
-        if (collected.Count == 0)
+        if (_running || _preparing || _loading) return;
+        _loading = true;
+        try
         {
-            if (_items.Count == 0) _status.Text = "未找到支持的图片（PNG/JPG/WebP/BMP）";
-            return;
+            var collected = await Task.Run(() => ImageResizer.CollectImageFiles(paths));
+            if (_running || _preparing) return;
+            if (collected.Count == 0)
+            {
+                if (_items.Count == 0) _status.Text = "未找到支持的图片（PNG/JPG/WebP/BMP）";
+                return;
+            }
+
+            var existing = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
+            var toRead = collected.Where(p => !existing.Contains(p)).ToArray();
+            if (toRead.Length == 0) return;
+
+            var loaded = await Task.Run(() =>
+            {
+                var buffer = new ImageQueueItem?[toRead.Length];
+                Parallel.For(0, toRead.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 4) },
+                    index => buffer[index] = ImageResizer.TryReadItem(toRead[index]));
+                return buffer.Where(i => i is not null).Cast<ImageQueueItem>().ToList();
+            });
+            if (_running || _preparing) return;
+            if (loaded.Count == 0)
+            {
+                _status.Text = "无法读取所选图片";
+                return;
+            }
+
+            // Re-check against _items in case anything changed while reading.
+            var current = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
+            var unique = loaded.Where(item => current.Add(item.SourcePath)).ToList();
+            if (unique.Count == 0) return;
+
+            _items.AddRange(unique);
+            _results.Clear();
+            _openOutput.IsVisible = false;
+            RefreshQueueView();
+            UpdateActionState();
         }
-
-        var existing = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
-        var toRead = collected.Where(p => !existing.Contains(p)).ToArray();
-        if (toRead.Length == 0) return;
-
-        var loaded = await Task.Run(() => toRead.Select(ImageResizer.TryReadItem).Where(i => i is not null).Cast<ImageQueueItem>().ToList());
-        if (_running || _preparing) return;
-        if (loaded.Count == 0)
-        {
-            _status.Text = "无法读取所选图片";
-            return;
-        }
-
-        _items.AddRange(loaded);
-        _results.Clear();
-        _openOutput.IsVisible = false;
-        RefreshQueueView();
-        UpdateActionState();
+        finally { _loading = false; }
     }
 
     internal ImageResizeOptions BuildOptions()
@@ -474,7 +492,31 @@ internal sealed class ImageResizerView : UserControl
     {
         UpdateModeVisibility();
         UpdateQualityVisibility();
-        RefreshQueueView();
+        RefreshQueueEstimates();
+    }
+
+    // Updates existing row labels in place when resize options change so typing in width/height/percentage
+    // boxes does not destroy and recreate the entire visual tree on every keystroke.
+    private void RefreshQueueEstimates()
+    {
+        if (_items.Count == 0 || _rowDetails.Count != _items.Count)
+        {
+            RefreshQueueView();
+            return;
+        }
+        var options = BuildOptions();
+        foreach (var item in _items)
+        {
+            if (!_rowDetails.TryGetValue(item.SourcePath, out var row))
+            {
+                RefreshQueueView();
+                return;
+            }
+            var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
+            var sizeText = $"{item.Width} × {item.Height} → {target.Width} × {target.Height}";
+            _rowDetails[item.SourcePath] = (row.Detail, sizeText);
+            ApplyRowResult(item.SourcePath, row.Detail, sizeText);
+        }
     }
 
     private void UpdateModeVisibility()
@@ -587,7 +629,7 @@ internal sealed class ImageResizerView : UserControl
 
     private void RemoveItem(string sourcePath)
     {
-        if (_running) return;
+        if (_running || _preparing || _loading) return;
         _items.RemoveAll(i => string.Equals(i.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
         _results.Remove(sourcePath);
         RefreshQueueView();
@@ -596,7 +638,7 @@ internal sealed class ImageResizerView : UserControl
 
     private void ClearQueue()
     {
-        if (_running) return;
+        if (_running || _preparing || _loading) return;
         _items.Clear();
         _results.Clear();
         _progress.IsVisible = false;

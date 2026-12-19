@@ -28,9 +28,12 @@ public static class AnnotationRenderer
         return Picture.FromBitmap(target);
     }
 
+    private static readonly ConditionalWeakTable<PathAnnotationCommand, StreamGeometry> PathGeometryCache = new();
+
     public static void Draw(DrawingContext context, Picture original, IEnumerable<AnnotationCommand> commands)
     {
         Dictionary<uint, ImmutableSolidColorBrush>? brushes = null;
+        Dictionary<(uint ColorArgb, double Width), Pen>? pens = null;
         ImmutableSolidColorBrush GetBrush(uint argb)
         {
             brushes ??= [];
@@ -38,28 +41,36 @@ public static class AnnotationRenderer
                 brushes[argb] = cached = new ImmutableSolidColorBrush(Color.FromUInt32(argb));
             return cached;
         }
+        Pen GetPen(uint argb, double width)
+        {
+            pens ??= [];
+            var key = (argb, width);
+            if (!pens.TryGetValue(key, out var cached))
+                pens[key] = cached = new Pen(GetBrush(argb), width) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+            return cached;
+        }
 
         foreach (var command in commands)
         {
-            var brush = GetBrush(command.Style.ColorArgb);
-            var pen = new Pen(brush, command.Style.StrokeWidthPixels) { LineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
             var b = command.Bounds;
             var rect = new Rect(b.Left, b.Top, b.Width, b.Height);
             switch (command)
             {
                 case RectangleAnnotationCommand:
-                    context.DrawRectangle(null, pen, rect); break;
+                    context.DrawRectangle(null, GetPen(command.Style.ColorArgb, command.Style.StrokeWidthPixels), rect); break;
                 case EllipseAnnotationCommand:
-                    context.DrawEllipse(null, pen, rect); break;
+                    context.DrawEllipse(null, GetPen(command.Style.ColorArgb, command.Style.StrokeWidthPixels), rect); break;
                 case LineAnnotationCommand line:
-                    context.DrawLine(pen, P(line.Start), P(line.End)); break;
+                    context.DrawLine(GetPen(command.Style.ColorArgb, command.Style.StrokeWidthPixels), P(line.Start), P(line.End)); break;
                 case ArrowAnnotationCommand arrow:
-                    context.DrawLine(pen, P(arrow.Start), P(arrow.End));
-                    context.DrawLine(pen, P(arrow.End), P(arrow.HeadPoint1));
-                    context.DrawLine(pen, P(arrow.End), P(arrow.HeadPoint2)); break;
+                    var arrowPen = GetPen(command.Style.ColorArgb, command.Style.StrokeWidthPixels);
+                    context.DrawLine(arrowPen, P(arrow.Start), P(arrow.End));
+                    context.DrawLine(arrowPen, P(arrow.End), P(arrow.HeadPoint1));
+                    context.DrawLine(arrowPen, P(arrow.End), P(arrow.HeadPoint2)); break;
                 case NumberAnnotationCommand number:
-                    context.DrawEllipse(brush, null, P(number.Center), number.DiameterPixels / 2, number.DiameterPixels / 2);
-                    var color = brush.Color;
+                    var numberBrush = GetBrush(command.Style.ColorArgb);
+                    context.DrawEllipse(numberBrush, null, P(number.Center), number.DiameterPixels / 2, number.DiameterPixels / 2);
+                    var color = numberBrush.Color;
                     var ink = (color.R * 299 + color.G * 587 + color.B * 114) / 1000 > 160 ? Brushes.Black : Brushes.White;
                     var label = Text(number.Number.ToString(CultureInfo.InvariantCulture), number.DiameterPixels * 0.65, ink);
                     if (label.Width > number.DiameterPixels * 0.8)
@@ -69,32 +80,41 @@ public static class AnnotationRenderer
                 case MosaicAnnotationCommand mosaic:
                     DrawMosaic(context, original, mosaic); break;
                 case PathAnnotationCommand path:
-                    if (path.Points.Count == 1) context.DrawEllipse(brush, null, P(path.Points[0]), pen.Thickness / 2, pen.Thickness / 2);
+                    if (path.Points.Count == 1)
+                        context.DrawEllipse(GetBrush(command.Style.ColorArgb), null, P(path.Points[0]), command.Style.StrokeWidthPixels / 2, command.Style.StrokeWidthPixels / 2);
                     else
-                    {
-                        var geometry = new StreamGeometry();
-                        using (var builder = geometry.Open())
-                        {
-                            builder.BeginFigure(P(path.Points[0]), false);
-                            foreach (var point in path.Points.Skip(1)) builder.LineTo(P(point));
-                            builder.EndFigure(false);
-                        }
-                        context.DrawGeometry(null, pen, geometry);
-                    }
+                        context.DrawGeometry(null, GetPen(command.Style.ColorArgb, command.Style.StrokeWidthPixels), GetPathGeometry(path));
                     break;
                 case TextAnnotationCommand text:
                     if (rect.Width <= 0 || rect.Height <= 0) break;
                     using (context.PushClip(rect))
-                    using (var layout = LayoutText(text.Text, text.Style.FontSizePixels, rect.Width, brush))
+                    using (var layout = LayoutText(text.Text, text.Style.FontSizePixels, rect.Width, GetBrush(command.Style.ColorArgb)))
                         layout.Draw(context, rect.TopLeft);
                     break;
             }
         }
     }
 
-    private sealed record MosaicTile(Rect Bounds, ImmutableSolidColorBrush Brush);
-    private sealed record CachedMosaic(Picture Original, MosaicTile[] Tiles);
+    private static StreamGeometry GetPathGeometry(PathAnnotationCommand path)
+    {
+        if (PathGeometryCache.TryGetValue(path, out var cached)) return cached;
+        var geometry = new StreamGeometry();
+        using (var builder = geometry.Open())
+        {
+            builder.BeginFigure(P(path.Points[0]), false);
+            for (var i = 1; i < path.Points.Count; i++) builder.LineTo(P(path.Points[i]));
+            builder.EndFigure(false);
+        }
+        PathGeometryCache.AddOrUpdate(path, geometry);
+        return geometry;
+    }
+
+    internal sealed record MosaicTile(Rect Bounds, ImmutableSolidColorBrush Brush);
+    private sealed record CachedMosaic(WeakReference<Picture> Original, MosaicTile[] Tiles);
     private static readonly ConditionalWeakTable<MosaicAnnotationCommand, CachedMosaic> MosaicCache = new();
+
+    internal static void SeedMosaicCache(MosaicAnnotationCommand mosaic, Picture original, MosaicTile[] tiles) =>
+        MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(new WeakReference<Picture>(original), tiles));
 
     private static void DrawMosaic(DrawingContext context, Picture original, MosaicAnnotationCommand mosaic)
     {
@@ -106,7 +126,9 @@ public static class AnnotationRenderer
 
     private static MosaicTile[] GetOrBuildMosaicTiles(Picture original, MosaicAnnotationCommand mosaic)
     {
-        if (MosaicCache.TryGetValue(mosaic, out var cached) && ReferenceEquals(cached.Original, original))
+        if (MosaicCache.TryGetValue(mosaic, out var cached) &&
+            cached.Original.TryGetTarget(out var target) &&
+            ReferenceEquals(target, original))
             return cached.Tiles;
 
         var bytes = original.GetPixels();
@@ -139,7 +161,7 @@ public static class AnnotationRenderer
 
         if (visited.Count == 0)
         {
-            MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(original, []));
+            MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(new WeakReference<Picture>(original), []));
             return [];
         }
         // Match MosaicStrokePreview's top-to-bottom, left-to-right order, including antialiased edges at fractional zoom.
@@ -155,7 +177,7 @@ public static class AnnotationRenderer
                 brushes[key] = brush = new ImmutableSolidColorBrush(color);
             tiles[i] = new MosaicTile(new Rect(x, y, Math.Min(step, width - x), Math.Min(step, height - y)), brush);
         }
-        MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(original, tiles));
+        MosaicCache.AddOrUpdate(mosaic, new CachedMosaic(new WeakReference<Picture>(original), tiles));
         return tiles;
     }
 

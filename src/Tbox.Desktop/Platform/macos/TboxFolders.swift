@@ -47,16 +47,16 @@ func finderFolderFromItems(_ itemPaths: [String], title: String) -> String? {
     return parent.path
 }
 
-private func readFinderDirectory(_ window: AXUIElement, title: String) -> FinderDirectory {
+private func readFinderDirectory(_ window: AXUIElement, title: String) -> (directory: FinderDirectory, fastDocument: Bool) {
     var document: CFTypeRef?
     let result = AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &document)
-    guard result == .success || result == .attributeUnsupported || result == .noValue else { return .unavailable }
-    if let path = filePath(document) { return .path(path) }
+    guard result == .success || result == .attributeUnsupported || result == .noValue else { return (.unavailable, true) }
+    if let path = filePath(document) { return (.path(path), true) }
 
     // Finder may omit AXDocument for a real directory. A folder proxy in
     // the title and file URLs in the active content pane provide independent
     // evidence. Never derive a path from the title or a sidebar selection.
-    guard folderElement(folderAttribute(window, "AXProxy")) != nil else { return .virtualLocation }
+    guard folderElement(folderAttribute(window, "AXProxy")) != nil else { return (.virtualLocation, true) }
     let layoutRoles = [kAXWindowRole, kAXSplitGroupRole, kAXScrollAreaRole, kAXGroupRole, kAXTabGroupRole]
     let layout = boundedAXTree(window, maximum: 32, descend: {
         guard let role = folderAttribute($0, kAXRoleAttribute) as? String else { return false }
@@ -65,9 +65,9 @@ private func readFinderDirectory(_ window: AXUIElement, title: String) -> Finder
     guard let content = layout.first(where: {
         let id = folderAttribute($0, kAXIdentifierAttribute) as? String
         return id == "IconView" || id == "ListView"
-    }) else { return .unavailable }
+    }) else { return (.unavailable, false) }
     let itemPaths = boundedAXTree(content, maximum: 48, width: 8).compactMap { filePath(folderAttribute($0, "AXURL")) }
-    return finderFolderFromItems(itemPaths, title: title).map(FinderDirectory.path) ?? .unavailable
+    return (finderFolderFromItems(itemPaths, title: title).map(FinderDirectory.path) ?? .unavailable, false)
 }
 
 private let finderLock = NSLock()
@@ -99,11 +99,14 @@ public func finderDirectory(_ refresh: Int32) -> UnsafeMutablePointer<CChar>? {
         guard front || refresh != 0, let window = lastFinderWindow else { return response(["observed": false]) }
         for _ in 0..<3 {
             if let title = folderAttribute(window, kAXTitleAttribute) as? String {
-                let directory = readFinderDirectory(window, title: title)
-                // A tab switch can change the path while keeping the title.
-                if directory == readFinderDirectory(window, title: title),
-                   title == folderAttribute(window, kAXTitleAttribute) as? String {
-                    switch directory {
+                let first = readFinderDirectory(window, title: title)
+                // Re-read immediately for the cheap AXDocument path; avoid running a second
+                // full 80-node AX tree traversal on the fallback path and verify title stability instead.
+                let stable = first.fastDocument
+                    ? first.directory == readFinderDirectory(window, title: title).directory
+                    : first.directory != .unavailable
+                if stable, title == folderAttribute(window, kAXTitleAttribute) as? String {
+                    switch first.directory {
                     case .path(let path): return response(["observed": true, "path": path])
                     case .virtualLocation: return response(["observed": true, "path": NSNull()])
                     case .unavailable: break
@@ -128,10 +131,11 @@ public func finderOpenFolders() -> UnsafeMutablePointer<CChar>? {
     let deadline = Date().addingTimeInterval(1)
     for window in windows.prefix(32) {
         guard Date() < deadline else { break }
-        guard let title = folderAttribute(window, kAXTitleAttribute) as? String,
-              case .path(let path) = readFinderDirectory(window, title: title),
-              title == folderAttribute(window, kAXTitleAttribute) as? String,
-              readFinderDirectory(window, title: title) == .path(path) else { continue }
+        guard let title = folderAttribute(window, kAXTitleAttribute) as? String else { continue }
+        let first = readFinderDirectory(window, title: title)
+        guard case .path(let path) = first.directory,
+              title == folderAttribute(window, kAXTitleAttribute) as? String else { continue }
+        if first.fastDocument && readFinderDirectory(window, title: title).directory != .path(path) { continue }
         paths.append(path)
     }
     return response(["paths": paths])
@@ -226,12 +230,13 @@ private func hasLocalFilePanel() -> Bool {
 // scanning the front app's accessibility tree then can never find one, and costs cross-process IPC.
 func shouldScanForFolderPanel(serviceRunning: Bool) -> Bool { serviceRunning }
 
-private func panelServiceRunning() -> Bool {
-    !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.appkit.xpc.openAndSavePanelService").isEmpty
+private func runningPanelServices() -> [NSRunningApplication] {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.appkit.xpc.openAndSavePanelService")
 }
 
 private func focusedStandardPanel() -> StandardPanel? {
-    guard shouldScanForFolderPanel(serviceRunning: panelServiceRunning()) else { return nil }
+    let services = runningPanelServices()
+    guard shouldScanForFolderPanel(serviceRunning: !services.isEmpty) else { return nil }
     guard let front = NSWorkspace.shared.frontmostApplication,
           !["com.apple.SecurityAgent", "com.apple.LocalAuthentication.UIAgent", "com.apple.LocalAuthenticationRemoteService"].contains(front.bundleIdentifier ?? "") else { return nil }
     let host = front.processIdentifier
@@ -241,9 +246,13 @@ private func focusedStandardPanel() -> StandardPanel? {
     for attribute in [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute] {
         if let focused = appElement(host, attribute), let panel = panelRoot(focused, host: host) { return panel }
     }
-    let system = AXUIElementCreateSystemWide()
-    if let focused = folderElement(folderAttribute(system, kAXFocusedUIElementAttribute)) {
-        return panelRoot(focused, host: host)
+    // Query the AppKit Open/Save XPC service processes directly (off the main thread) instead of
+    // hitting AXUIElementCreateSystemWide() on the AppKit main thread every 300ms when no panel is open.
+    for service in services {
+        let pid = service.processIdentifier
+        for attribute in [kAXFocusedWindowAttribute, kAXFocusedUIElementAttribute] {
+            if let focused = appElement(pid, attribute), let panel = panelRoot(focused, host: host) { return panel }
+        }
     }
     return nil
 }
@@ -283,7 +292,7 @@ private func panelBounds(_ target: StandardPanel) -> CGRect? {
 public func folderDialog(_ previous: Int64, _ bar: UnsafeRawPointer?) -> UnsafeMutablePointer<CChar>? {
     guard AXIsProcessTrusted() else { return response([:]) }
     let focused = focusedStandardPanel()
-    let keepPrevious = focused == nil && folderBarIsKey(bar)
+    let keepPrevious = focused == nil && previous != 0 && bar != nil && folderBarIsKey(bar)
     let identified: (StandardPanel, Int64)? = retainedPanelLock.withLock {
         if let focused {
             if let previous = retainedPanel, focused.host == previous.host, focused.service == previous.service,

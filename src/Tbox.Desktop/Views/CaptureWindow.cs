@@ -16,6 +16,9 @@ namespace Tbox.Desktop.Views;
 
 internal sealed class CaptureWindow : Window
 {
+    private static readonly IBrush ShadeBrush = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)).ToImmutable();
+    private static readonly IBrush DarkLabelBrush = Brush.Parse("#1A1B22");
+    private static readonly Typeface SizeLabelTypeface = new(Typeface.Default.FontFamily, weight: FontWeight.SemiBold);
     private readonly CaptureSession _session;
     private readonly Border _toolbar;
     private readonly TextBlock _toolbarTipText = Ui.ToolbarLabel("", strong: false);
@@ -268,9 +271,9 @@ internal sealed class CaptureWindow : Window
         else if (args.Key is Key.D1 or Key.D2) { Editor.ChangeSize(args.Key == Key.D1 ? -1 : 1); args.Handled = true; }
     }
 
-    internal void SetFrame(CapturedDisplay frame)
+    internal void SetFrame(CapturedDisplay frame, Picture? predecoded = null)
     {
-        var next = frame.CreatePicture();
+        var next = predecoded ?? frame.CreatePicture();
         var previous = Picture; Picture = next; Frame = frame;
         Surface.InvalidateVisual(); previous.Dispose();
     }
@@ -295,6 +298,9 @@ internal sealed class CaptureSurface : Control
     private static readonly Cursor CursorTopRight = new(StandardCursorType.TopRightCorner);
     private static readonly Cursor CursorBottomLeft = new(StandardCursorType.BottomLeftCorner);
     private static readonly Cursor CursorCross = new(StandardCursorType.Cross);
+    private static readonly IBrush ShadeBrush = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)).ToImmutable();
+    private static readonly IBrush DarkLabelBrush = Brush.Parse("#1A1B22");
+    private static readonly Typeface SizeLabelTypeface = new(Typeface.Default.FontFamily, weight: FontWeight.SemiBold);
     private readonly CaptureSession _session;
     private readonly CaptureWindow _window;
     private Point _start;
@@ -313,7 +319,7 @@ internal sealed class CaptureSurface : Control
     public CaptureSurface(CaptureSession session, CaptureWindow window)
     {
         _session = session; _window = window;
-        Focusable = true; Cursor = new Cursor(StandardCursorType.Cross);
+        Focusable = true; Cursor = CursorCross;
     }
 
     private CaptureSelectionHandle HandleAt(Point point) => Selection is { } selection
@@ -327,10 +333,9 @@ internal sealed class CaptureSurface : Control
         base.Render(context);
         var size = new Rect(Bounds.Size);
         context.DrawImage(_window.Picture.Bitmap, size);
-        var shade = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0));
         if ((Selection ?? DetectedSelection) is not { Width: > 0, Height: > 0 } selection)
         {
-            context.FillRectangle(shade, size);
+            context.FillRectangle(ShadeBrush, size);
             // The hint chip at the top tells the user what to do.
             return;
         }
@@ -340,18 +345,18 @@ internal sealed class CaptureSurface : Control
         {
             _window.Editor.Draw(context, _window.Picture);
         }
-        context.FillRectangle(shade, new Rect(0, 0, Bounds.Width, r.Top));
-        context.FillRectangle(shade, new Rect(0, r.Bottom, Bounds.Width, Math.Max(0, Bounds.Height - r.Bottom)));
-        context.FillRectangle(shade, new Rect(0, r.Top, r.Left, r.Height));
-        context.FillRectangle(shade, new Rect(r.Right, r.Top, Math.Max(0, Bounds.Width - r.Right), r.Height));
+        context.FillRectangle(ShadeBrush, new Rect(0, 0, Bounds.Width, r.Top));
+        context.FillRectangle(ShadeBrush, new Rect(0, r.Bottom, Bounds.Width, Math.Max(0, Bounds.Height - r.Bottom)));
+        context.FillRectangle(ShadeBrush, new Rect(0, r.Top, r.Left, r.Height));
+        context.FillRectangle(ShadeBrush, new Rect(r.Right, r.Top, Math.Max(0, Bounds.Width - r.Right), r.Height));
         var mode = Ui.ModeBrush(_session.Preset);
         SelectionOutline.Draw(context, r, mode, Selection is not null);
         var region = CaptureRegionPolicy.MapToPixels(Bounds.Width, Bounds.Height, r.X, r.Y, r.Width, r.Height,
             _window.Picture.Bitmap.PixelSize.Width, _window.Picture.Bitmap.PixelSize.Height);
         // Size tag in the mode colour; yellow takes dark text for contrast.
         var label = new FormattedText($"{region.Width} × {region.Height}", CultureInfo.InvariantCulture,
-            FlowDirection.LeftToRight, new Typeface(Typeface.Default.FontFamily, weight: FontWeight.SemiBold), 12,
-            _session.Preset == CaptureAction.Long ? Brush.Parse("#1A1B22") : Brushes.White);
+            FlowDirection.LeftToRight, SizeLabelTypeface, 12,
+            _session.Preset == CaptureAction.Long ? DarkLabelBrush : Brushes.White);
         var labelPoint = new Point(r.Left, r.Top >= 28 ? r.Top - 26 : r.Top + 8);
         context.DrawRectangle(mode, null, new RoundedRect(new Rect(labelPoint.X, labelPoint.Y, label.Width + 14, 22), 5));
         context.DrawText(label, labelPoint + new Vector(7, 3));

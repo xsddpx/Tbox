@@ -98,6 +98,7 @@ internal sealed class UpdateCard : StackPanel
     private async Task CheckAsync(CancellationToken token)
     {
         Cleanup(); _file = null; _release = null; _notesText.Text = ""; _notes.IsVisible = false;
+        AvailabilityChanged?.Invoke();
         Detail("正在检查新版本…");
         _progress.IsIndeterminate = true; _progress.IsVisible = true;
         _release = await _client.CheckAsync(_installed, UpdateInstaller.Runtime, token);
