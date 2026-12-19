@@ -317,17 +317,18 @@ public sealed class MainWindow : Window
     // The Mac lid switch reports the applied state when the main switch is on.
     private void RefreshKeepAwake()
     {
-        var settings = _controller.Settings;
+        var request = KeepAwakeRequest.From(_controller.Settings);
         var applied = _controller.KeepAwake;
         var authorizing = _controller.KeepAwakeAuthorizing;
         var needsApproval = _controller.KeepAwakeRequiresLidApproval;
         _updating = true;
-        _awakeToggle.IsChecked = settings.KeepAwakeEnabled;
-        _awakeDisplayToggle.IsChecked = settings.KeepAwakeDisplay;
-        _awakeLidToggle.IsChecked = _controller.KeepAwakeHasLid && settings.KeepAwakeLidClosed
-            && (!_controller.KeepAwakeLidNeedsAuthorization || !settings.KeepAwakeEnabled || applied.Lid);
+        _awakeToggle.IsChecked = request.System;
+        _awakeDisplayToggle.IsChecked = request.Display;
+        _awakeLidToggle.IsChecked = _controller.KeepAwakeHasLid && request.Lid
+            && (!_controller.KeepAwakeLidNeedsAuthorization || applied.Lid);
         _updating = false;
-        _awakeLidToggle.IsEnabled = _controller.KeepAwakeHasLid && !authorizing;
+        _awakeDisplayToggle.IsEnabled = request.System;
+        _awakeLidToggle.IsEnabled = request.System && _controller.KeepAwakeHasLid && !authorizing;
         _awakeLidApproval.IsVisible = _controller.KeepAwakeHasLid && needsApproval;
         _awakeLidApproval.IsEnabled = !authorizing;
         _awakeLid.SetDescription(!_controller.KeepAwakeHasLid ? "这台电脑没有可合上的盖子"
@@ -338,7 +339,7 @@ public sealed class MainWindow : Window
         _awakeStatus.Content = authorizing ? Ui.Status("正在应用合盖设置…", DesignTokens.AttentionDot)
             : needsApproval ? Ui.Status("合盖唤醒待授权", DesignTokens.AttentionDot)
             : Ui.Status(applied.Summary, applied.System ? DesignTokens.Ready : DesignTokens.Hint);
-        _awakeHero.Detail.Text = applied.System ? "关闭右上角开关即可恢复。" : "打开右上角开关后，电脑在你关闭之前一直保持唤醒。";
+        _awakeHero.Detail.Text = applied.System ? "关闭右上角开关即可恢复。" : "打开右上角开关后，将恢复上次的屏幕与合盖设置。";
     }
 
     internal void RefreshWindowTopmost()

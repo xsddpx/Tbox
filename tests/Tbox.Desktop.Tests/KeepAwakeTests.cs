@@ -42,20 +42,29 @@ public sealed class KeepAwakeTests
     }
 
     [AvaloniaFact]
-    public async Task TurningTheMainSwitchOffReleasesEverythingButKeepsThePreferences()
+    public async Task MainSwitchTurnsBothOptionsOffAndDisablesThemUntilReenabled()
     {
-        using var scope = new Scope(new FakePlatform());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true } });
         await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
-        Assert.Equal(new KeepAwakeRequest(true, true, true), scope.Platform.KeepAwake.Applied);
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        var master = Switch(scope.Main, "保持唤醒");
+        var display = Switch(scope.Main, "保持屏幕常亮");
+        var lid = Switch(scope.Main, "合上盖子时保持唤醒");
+        Assert.True(display.IsChecked); Assert.True(lid.IsChecked);
 
-        await scope.Controller.SetKeepAwakeAsync(false);
-        Assert.Equal(KeepAwakeRequest.None, scope.Platform.KeepAwake.Applied);
+        master.IsChecked = false;
+        await WaitAsync(() => scope.Platform.KeepAwake.Applied == KeepAwakeRequest.None);
+        Layout(scope.Main);
+        Assert.False(display.IsChecked); Assert.False(display.IsEffectivelyEnabled);
+        Assert.False(lid.IsChecked); Assert.False(lid.IsEffectivelyEnabled);
         var saved = await scope.ReadSettingsAsync();
         Assert.False(saved.KeepAwakeEnabled); Assert.True(saved.KeepAwakeDisplay); Assert.True(saved.KeepAwakeLidClosed);
 
-        // Preferences changed while off do not ask the system for anything.
-        await scope.Controller.SetKeepAwakeDisplayAsync(false);
-        Assert.Equal(KeepAwakeRequest.None, scope.Platform.KeepAwake.Applied);
+        master.IsChecked = true;
+        await WaitAsync(() => scope.Platform.KeepAwake.Applied == new KeepAwakeRequest(true, true, true));
+        Layout(scope.Main);
+        Assert.True(display.IsChecked); Assert.True(display.IsEffectivelyEnabled);
+        Assert.True(lid.IsChecked); Assert.True(lid.IsEffectivelyEnabled);
     }
 
     [AvaloniaFact]
@@ -74,8 +83,11 @@ public sealed class KeepAwakeTests
     public async Task StartupWithKeepAwakeOffStillReleasesWhatAnEarlierRunLeftBehind()
     {
         using var scope = new Scope(new FakePlatform());
-        await scope.InitializeAsync(new AppSettings());
+        await scope.InitializeAsync(new AppSettings { KeepAwakeLidClosed = true });
         Assert.Equal(KeepAwakeRequest.None, Assert.Single(scope.Platform.KeepAwake.Requests));
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        Assert.False(Switch(scope.Main, "保持屏幕常亮").IsChecked);
+        Assert.False(Switch(scope.Main, "合上盖子时保持唤醒").IsChecked);
     }
 
     [AvaloniaFact]
@@ -91,6 +103,8 @@ public sealed class KeepAwakeTests
         Assert.False(scope.Controller.KeepAwake.System);
         Assert.False((await scope.ReadSettingsAsync()).KeepAwakeEnabled);
         Assert.False(Switch(scope.Main, "保持唤醒").IsChecked);
+        Assert.False(Switch(scope.Main, "保持屏幕常亮").IsChecked);
+        Assert.False(Switch(scope.Main, "保持屏幕常亮").IsEffectivelyEnabled);
         Assert.Contains(scope.Main.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "系统拒绝保持唤醒。");
     }
 
