@@ -124,4 +124,27 @@ public sealed class RecordingPoliciesTests
     {
         Assert.Equal(expected, RecordingRegionPolicy.CalculateVideoBitrate(width, height, 10));
     }
+
+    [Theory]
+    [InlineData(320, 240, 10, 8)]
+    [InlineData(1920, 1080, 14, 8)]
+    [InlineData(1080, 1920, 8, 14)]
+    [InlineData(3000, 16, 1500, 8)]
+    [InlineData(16, 16, 8, 8)]
+    [InlineData(2, 2, 2, 2)]
+    public void CaptureDrainPreviewSizeStaysSmallEvenAndAspectPreserving(int width, int height, int expectedWidth, int expectedHeight)
+    {
+        var size = RecordingRegionPolicy.CalculateCaptureDrainPreviewSize(width, height);
+        Assert.Equal(new VideoSize(expectedWidth, expectedHeight), size);
+        Assert.True(size.Width >= 2 && size.Width % 2 == 0);
+        Assert.True(size.Height >= 2 && size.Height % 2 == 0);
+    }
+
+    [Theory]
+    [InlineData(0, 16)]
+    [InlineData(16, 1)]
+    public void CaptureDrainPreviewSizeRejectsTinyDimensions(int width, int height)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => RecordingRegionPolicy.CalculateCaptureDrainPreviewSize(width, height));
+    }
 }

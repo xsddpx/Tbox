@@ -164,6 +164,7 @@
 | 1.1.190 | macOS osx-arm64 | 2026-12-19 18:37:20 +0800 | `dbf9122503be86ca8ab354be342beb6b6080fd1978c7fbe84378bd7f5af92d2d` |
 | 1.1.193 | macOS osx-arm64 | 2026-12-19 18:54:09 +0800 | `c341d0ec2db404cc49cf8f88be80a8bf701406e5eb67c0d34c944f8e5b06fc53` |
 | 1.1.195 | macOS osx-arm64 | 2026-12-19 22:13:50 +0800 | `1c169ec38e399119a563400d87b37f032cc08ef48d6afba77b39aff3d9046787` |
+| 1.1.197 | macOS osx-arm64 | 2026-12-20 00:30:27 +0800 | `79e4a26f2484b6727382e833fcc6ff640db4293ff332e931021a25899f5214b1` |
 
 ## Windows 共用桌面开发包
 
@@ -778,3 +779,11 @@ macOS 签名及运行验证通过，已下载并核对摘要。
 | --- | --- | --- | --- |
 | 1.1.194 | macOS osx-arm64 | 2026-12-19 19:02:18 +0800 | `0e1bb63e47b80889c4c5d83c7de72af9ad806858be60babdd58b6a2ebce75f44` |
 | 1.1.194.0 | Windows win-x64 | 2026-12-19 18:59:03 +0800 | `da9181813c07b95b60709be0c7704693c2461cdd360911082a0a685607a872b6` |
+
+## 发布尝试 v1.1.196
+
+[发布流水线](https://github.com/xsddpx/Tbox/actions/runs/50498409856) 中 Windows MSIX 已签名并通过验签，但安装后的录屏验收检测到 1 帧暂停期间的绿色测试画面（`RedFrames = 59, GreenFrames = 1, BlueFrames = 60`），未保留 MSIX 或文件 SHA-256。定位为 ScreenRecorderLib v6.6.0 暂停期间停止排空 WGC 捕获管线导致恢复首帧偶发泄出暂停期滞留帧。macOS 签名及运行验证通过，已下载并核对摘要。本轮不公开，修复后使用新版本号重新发布。
+
+| 版本 | 平台 | 打包时间（Asia/Shanghai） | SHA-256 |
+| --- | --- | --- | --- |
+| 1.1.196 | macOS osx-arm64 | 2026-12-19 22:30:52 +0800 | `3cc83b80c1c90508c8d91b8824ecbcfd795236f298a797504630df9581c53fcd` |

@@ -202,4 +202,15 @@ public static class RecordingRegionPolicy
         var calculated = checked((long)Math.Round(width * (double)height * framesPerSecond * 0.12));
         return checked((int)Math.Clamp(calculated, 2_000_000, 20_000_000));
     }
+
+    // Small aspect-preserving even preview dimensions used by Windows capture drain while paused.
+    public static VideoSize CalculateCaptureDrainPreviewSize(int width, int height)
+    {
+        if (width < 2 || height < 2) throw new ArgumentOutOfRangeException();
+        const int targetShortSide = 8;
+        var shortSide = Math.Min(width, height);
+        var scale = shortSide > targetShortSide ? targetShortSide / (double)shortSide : 1.0;
+        static int MakeEvenAtLeast2(double value) => Math.Max(2, ((int)Math.Round(value)) & ~1);
+        return new VideoSize(MakeEvenAtLeast2(width * scale), MakeEvenAtLeast2(height * scale));
+    }
 }

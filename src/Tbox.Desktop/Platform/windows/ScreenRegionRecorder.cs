@@ -7,6 +7,7 @@ namespace Tbox.Desktop.Platform;
 
 internal sealed class ScreenRegionRecorder : IDisposable
 {
+    private readonly DisplayRecordingSource _source;
     private readonly Recorder _recorder;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<string> _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -19,20 +20,26 @@ internal sealed class ScreenRegionRecorder : IDisposable
         var display = ScreenCaptureService.GetDisplayInfo(region);
         var relativeX = region.X - display.Bounds.X;
         var relativeY = region.Y - display.Bounds.Y;
-        var source = new DisplayRecordingSource(display.DeviceName)
+        // Keep ScreenRecorderLib's capture loop draining WGC frames while paused (without encoding them)
+        // so a stale paused frame cannot remain wedged in the capture pipeline and leak out on Resume().
+        var drainPreview = RecordingRegionPolicy.CalculateCaptureDrainPreviewSize(region.Width, region.Height);
+        _source = new DisplayRecordingSource(display.DeviceName)
         {
             RecorderApi = RecorderApi.WindowsGraphicsCapture,
             IsBorderRequired = false,
             IsCursorCaptureEnabled = true,
             SourceRect = new ScreenRect(relativeX, relativeY, region.Width, region.Height),
             OutputSize = new ScreenSize(region.Width, region.Height),
-            Stretch = StretchMode.Fill
+            Stretch = StretchMode.Fill,
+            IsVideoFramePreviewEnabled = true,
+            VideoFramePreviewSize = new ScreenSize(drainPreview.Width, drainPreview.Height)
         };
+        _source.OnFrameRecorded += static (_, _) => { };
         var options = new RecorderOptions
         {
             SourceOptions = new SourceOptions
             {
-                RecordingSources = [source]
+                RecordingSources = [_source]
             },
             OutputOptions = new OutputOptions
             {
@@ -156,7 +163,8 @@ internal sealed class ScreenRegionRecorder : IDisposable
         _recorder.OnStatusChanged -= OnStatusChanged;
         _recorder.OnRecordingComplete -= OnRecordingComplete;
         _recorder.OnRecordingFailed -= OnRecordingFailed;
-        _recorder.Dispose();
+        try { _recorder.Dispose(); }
+        finally { _source.Dispose(); }
     }
 }
 #endif
