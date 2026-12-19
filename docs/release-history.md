@@ -753,3 +753,9 @@ macOS 使用登录钥匙串持久证书 `Tbox Local Development` 签名并已覆
 ## 发布尝试 v1.1.191
 
 [发布流水线](https://github.com/xsddpx/Tbox/actions/runs/50477253247) 中 Windows MSIX 已签名并通过验签。安装后的录屏检查检测到暂停期间的绿色画面，未保留 MSIX 或文件 SHA-256。本轮不公开，使用新版本号重新执行全部检查。
+
+macOS 签名及运行验证通过，已下载并核对摘要。
+
+| 版本 | 平台 | 打包时间（Asia/Shanghai） | SHA-256 |
+| --- | --- | --- | --- |
+| 1.1.191 | macOS osx-arm64 | 2026-12-19 18:46:11 +0800 | `5bdcfd9fab63cc9eb3d3d9fddd179df6ab8fceb95f918fbf069c9b4cc5f1a04d` |
