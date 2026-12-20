@@ -4,39 +4,18 @@ import SystemConfiguration
 
 private let log = Logger(subsystem: lidSleepServiceName, category: "power")
 
-private struct LidSleepSetting {
-    // Written before changing pmset, so a restarted helper can restore it after a crash.
-    let marker = URL(fileURLWithPath: "/private/var/db/com.xsddpx.tbox.lid-sleep")
-    var needsRestore: Bool { FileManager.default.fileExists(atPath: marker.path) }
-
-    func apply(_ hold: Bool, legacyChange: Bool = false) throws {
-        let settings = try pmset(["-g"])
-        let disabled = settings.split(separator: "\n").contains { line in
-            line.split(whereSeparator: \.isWhitespace) == ["SleepDisabled", "1"]
-        }
-        if (hold && !disabled || legacyChange && disabled) && !needsRestore {
-            try Data().write(to: marker, options: .withoutOverwriting)
-        }
-        if hold && !disabled { _ = try pmset(["-a", "disablesleep", "1"]) }
-        if !hold && needsRestore {
-            if disabled { _ = try pmset(["-a", "disablesleep", "0"]) }
-            try FileManager.default.removeItem(at: marker)
-        }
-    }
-
-    private func pmset(_ arguments: [String]) throws -> String {
-        let process = Process()
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
-        process.arguments = arguments
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
-        return String(decoding: data, as: UTF8.self)
-    }
+private func pmset(_ arguments: [String]) throws -> String {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+    process.arguments = arguments
+    process.standardOutput = output
+    process.standardError = FileHandle.nullDevice
+    try process.run()
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+    return String(decoding: data, as: UTF8.self)
 }
 
 private final class Client: NSObject, LidSleepService {
@@ -57,7 +36,9 @@ private final class Client: NSObject, LidSleepService {
 
 private final class Daemon: NSObject, NSXPCListenerDelegate {
     private let queue = DispatchQueue(label: lidSleepServiceName)
-    private let setting = LidSleepSetting()
+    private let setting = LidSleepSetting(
+        marker: URL(fileURLWithPath: "/private/var/db/com.xsddpx.tbox.lid-sleep"),
+        pmset: pmset, systemSleepDisabled: systemSleepDisabled)
     private var clients: Set<UUID> = []
     private var owner: UUID?
 
@@ -78,14 +59,13 @@ private final class Daemon: NSObject, NSXPCListenerDelegate {
         queue.async {
             guard self.clients.contains(client.id), self.owner == nil || self.owner == client.id,
                   !hold || Self.isConsoleUser(client.uid) else { reply(-1); return }
-            let previousOwner = self.owner
-            if hold { self.owner = client.id }
             do {
                 try self.setting.apply(hold, legacyChange: legacyChange)
                 self.owner = hold ? client.id : nil
                 reply(hold ? 1 : 0)
             } catch {
-                self.owner = previousOwner
+                // A write can succeed even if verification fails. Retry on client disconnect.
+                if self.setting.needsRestore { self.owner = client.id }
                 log.error("Power setting change failed: \(error.localizedDescription)")
                 reply(-1)
             }

@@ -68,6 +68,78 @@ public sealed class KeepAwakeTests
     }
 
     [AvaloniaFact]
+    public async Task ClosingKeepAwakeWarnsAboutGlobalSleepOverrideUntilExplicitRecoverySucceeds()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true, SystemSleep = SystemSleepStatus.Disabled } });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        await scope.Controller.RestoreSystemSleepAsync();
+        Assert.Equal(0, awake.RestoreRequests);
+        await scope.Controller.SetKeepAwakeAsync(false);
+        Layout(scope.Main);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("电脑会按系统设置睡眠", Texts(scope.Main));
+        Assert.False(Switch(scope.Main, "合上盖子时保持唤醒").IsEffectivelyEnabled);
+        Assert.Equal(0, awake.RestoreRequests);
+        var restore = Assert.Single(scope.Main.CurrentPageView.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && Equals(b.Content, "恢复系统睡眠"));
+        awake.RestoreError = "未能恢复睡眠";
+        restore.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Layout(scope.Main);
+        Assert.Equal(1, awake.RestoreRequests);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        Assert.True(restore.IsEffectivelyVisible);
+        awake.RestoreError = null;
+        restore.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Layout(scope.Main);
+        Assert.Equal(2, awake.RestoreRequests);
+        Assert.False(restore.IsEffectivelyVisible);
+        Assert.Contains("电脑会按系统设置睡眠", Texts(scope.Main));
+        var saved = await scope.ReadSettingsAsync();
+        Assert.False(saved.KeepAwakeEnabled); Assert.True(saved.KeepAwakeLidClosed);
+    }
+
+    [AvaloniaFact]
+    public async Task ReopeningThePageChecksForExternalChangesWithoutWritingOrRequestingApproval()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true, SystemSleep = SystemSleepStatus.Disabled } });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings());
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        var restore = Assert.Single(scope.Main.CurrentPageView.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && Equals(b.Content, "恢复系统睡眠"));
+        foreach (var width in new[] { 680, 800, 1280 })
+        {
+            scope.Main.Width = width;
+            Layout(scope.Main);
+            Assert.InRange(restore.TranslatePoint(default, scope.Main)!.Value.X, 0, width - restore.Bounds.Width);
+            if (Environment.GetEnvironmentVariable("TBOX_UI_PREVIEWS") is { Length: > 0 } directory)
+            {
+                Directory.CreateDirectory(directory);
+                using var preview = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(width, (int)scope.Main.Bounds.Height), new Vector(96, 96));
+                preview.Render(scope.Main);
+                preview.Save(Path.Combine(directory, $"sleep-recovery-{width}.png"));
+            }
+        }
+        scope.Main.Navigate(MainPage.Capture);
+        awake.SystemSleep = SystemSleepStatus.Unknown;
+        scope.Main.Navigate(MainPage.KeepAwake); Layout(scope.Main);
+        Assert.Contains("无法确认合盖睡眠状态", Texts(scope.Main));
+        Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
+        await scope.Controller.RestoreSystemSleepAsync();
+        awake.SystemSleep = SystemSleepStatus.Normal;
+        scope.Main.Refresh(); Layout(scope.Main);
+        Assert.Contains("电脑会按系统设置睡眠", Texts(scope.Main));
+        Assert.Equal(0, awake.RestoreRequests);
+        Assert.Equal(0, awake.ApprovalRequests);
+        Assert.Single(awake.Requests);
+    }
+
+    [AvaloniaFact]
     public async Task QuittingReleasesKeepAwakeAndLeavesTheSavedSwitchOn()
     {
         using var scope = new Scope(new FakePlatform());
