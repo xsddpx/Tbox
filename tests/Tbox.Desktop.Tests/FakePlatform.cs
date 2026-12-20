@@ -156,6 +156,16 @@ internal sealed class FakeKeepAwake : IKeepAwake
     public TaskCompletionSource? Authorization { get; set; }
     public bool RequiresLidApproval { get; set; }
     public int ApprovalRequests { get; private set; }
+    public SystemSleepStatus SystemSleep { get; set; }
+    public int RestoreRequests { get; private set; }
+    public string? RestoreError { get; set; }
+
+    public Task<string?> RestoreSystemSleepAsync()
+    {
+        RestoreRequests++;
+        if (RestoreError is null) SystemSleep = SystemSleepStatus.Normal;
+        return Task.FromResult(RestoreError);
+    }
 
     public string? RequestLidApproval()
     {

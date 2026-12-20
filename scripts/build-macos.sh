@@ -60,7 +60,8 @@ swiftc -swift-version 5 -O -emit-library -target "$SWIFT_TARGET" \
   "$NATIVE"/*.swift "$NATIVE/lid/LidSleepClient.swift" "$NATIVE/lid/LidSleepService.swift" "$REQUIREMENTS" -o "$APP/Contents/MacOS/libTboxNative.dylib"
 LID_DAEMON="$APP/Contents/MacOS/TboxLidSleep"
 swiftc -swift-version 5 -O -target "$SWIFT_TARGET" \
-  "$NATIVE/lid/main.swift" "$NATIVE/lid/LidSleepService.swift" "$REQUIREMENTS" -o "$LID_DAEMON"
+  "$NATIVE/lid/main.swift" "$NATIVE/lid/LidSleepService.swift" "$NATIVE/lid/LidSleepSetting.swift" \
+  "$NATIVE/SystemSleepStatus.swift" "$REQUIREMENTS" -o "$LID_DAEMON"
 codesign --force --sign "$SIGN_IDENTITY" --identifier "$LID_SERVICE" --options runtime --timestamp=none "$LID_DAEMON"
 mkdir -p "$APP/Contents/Library/LaunchDaemons"
 cp "$NATIVE/lid/$LID_SERVICE.plist" "$APP/Contents/Library/LaunchDaemons/"

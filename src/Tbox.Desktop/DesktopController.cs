@@ -75,6 +75,7 @@ public sealed class DesktopController : IDisposable
     public bool KeepAwakeRequiresLidApproval { get; private set; }
     public bool KeepAwakeHasLid => _keepAwake.HasLid;
     public bool KeepAwakeLidNeedsAuthorization => _keepAwake.LidNeedsAuthorization;
+    public SystemSleepStatus SystemSleep => _keepAwake.SystemSleep;
     public bool HasHotkeyConflict => _hotkeys.Conflicts.Count != 0;
     // Capture, pin and toggle belong to the capture page; folder jump to its own page.
     public bool HasConflictIn(bool capture) => capture
@@ -1079,6 +1080,27 @@ public sealed class DesktopController : IDisposable
     private readonly SemaphoreSlim _keepAwakeChanges = new(1);
 
     public Task RefreshKeepAwakeApprovalAsync() => KeepAwakeRequiresLidApproval ? ApplyKeepAwakeAsync() : Task.CompletedTask;
+
+    public async Task RestoreSystemSleepAsync()
+    {
+        await _keepAwakeChanges.WaitAsync(_stop.Token);
+        try
+        {
+            if (IsQuitting || KeepAwakeRequest.From(_settings).Lid || SystemSleep != SystemSleepStatus.Disabled) return;
+            KeepAwakeAuthorizing = true;
+            Main.Refresh();
+            var error = await _keepAwake.RestoreSystemSleepAsync();
+            if (error == null && SystemSleep == SystemSleepStatus.Normal)
+                KeepAwake = KeepAwake with { Lid = false };
+            Main.SetStatus(error ?? "");
+        }
+        finally
+        {
+            KeepAwakeAuthorizing = false;
+            _keepAwakeChanges.Release();
+            Main.Refresh();
+        }
+    }
 
     public async Task RequestKeepAwakeApprovalAsync()
     {

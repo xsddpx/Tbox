@@ -5,6 +5,7 @@ namespace Tbox.Desktop.Platform;
 
 internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
 {
+    private const string HelperMarker = "/private/var/db/com.xsddpx.tbox.lid-sleep";
     private readonly string _legacyMarker = Path.Combine(stateDirectory, "keep-awake-sleep-disabled");
     private readonly SemaphoreSlim _sync = new(1, 1);
     private KeepAwakeRequest _applied = KeepAwakeRequest.None;
@@ -12,6 +13,12 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
 
     public bool HasLid { get; } = NativeHasLid() != 0;
     public bool LidNeedsAuthorization => true;
+    public SystemSleepStatus SystemSleep => NativeSleepDisabled() switch
+    {
+        0 => SystemSleepStatus.Normal,
+        1 => SystemSleepStatus.Disabled,
+        _ => SystemSleepStatus.Unknown
+    };
 
     public async Task<KeepAwakeResult> ApplyAsync(KeepAwakeRequest request)
     {
@@ -23,7 +30,8 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
             _applied = new KeepAwakeRequest((held & 1) != 0, (held & 2) != 0, _applied.Lid);
             var wantLid = _applied.System && request.Lid && HasLid;
             var legacyChange = File.Exists(_legacyMarker);
-            if (wantLid || legacyChange || _applied.Lid)
+            var needsRestore = legacyChange || File.Exists(HelperMarker);
+            if (wantLid || needsRestore || _applied.Lid)
             {
                 if (NativeLidApproved() == 0)
                 {
@@ -39,19 +47,49 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
                 }
 
                 _applied = _applied with { Lid = status == 1 };
-                if (legacyChange)
+                // An older helper can report success without checking the resulting power setting.
+                if (!wantLid && needsRestore && SystemSleep != SystemSleepStatus.Normal)
                 {
-                    try { File.Delete(_legacyMarker); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                    {
-                        AppLog.Write("Legacy keep-awake marker delete failed: " + error.GetType().Name);
-                    }
+                    return new KeepAwakeResult(_applied, "未能确认合盖睡眠已恢复，请检查「保持唤醒」。");
                 }
+                if (legacyChange) ClearLegacyMarker();
             }
 
             return new KeepAwakeResult(_applied, request.System && !_applied.System ? "系统拒绝保持唤醒。" : null);
         }
         finally { _sync.Release(); }
+    }
+
+    public async Task<string?> RestoreSystemSleepAsync()
+    {
+        await _sync.WaitAsync();
+        try
+        {
+            var sleep = SystemSleep;
+            if (_disposed || sleep == SystemSleepStatus.Unknown) return "无法确认合盖睡眠状态，请重试。";
+            if (sleep == SystemSleepStatus.Normal) return null;
+            if (NativeLidApproved() == 0)
+                return RequestLidApproval() ?? "请在「登录项与扩展」中允许 Tbox 在后台运行，再点击恢复。";
+
+            // Only an explicit user action may adopt an unmarked setting. The existing recovery
+            // operation works with helpers still running from before an in-place upgrade.
+            var status = await Task.Run(() => NativeLidApply(0, 1));
+            if (status != 0 || SystemSleep != SystemSleepStatus.Normal)
+                return "未能确认系统已允许睡眠，请检查后台权限后重试。";
+            _applied = _applied with { Lid = false };
+            if (File.Exists(_legacyMarker)) ClearLegacyMarker();
+            return null;
+        }
+        finally { _sync.Release(); }
+    }
+
+    private void ClearLegacyMarker()
+    {
+        try { File.Delete(_legacyMarker); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Legacy keep-awake marker delete failed: " + error.GetType().Name);
+        }
     }
 
     public string? RequestLidApproval() =>
@@ -80,6 +118,7 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
 
     [DllImport("TboxNative", EntryPoint = "tbox_keep_awake")] private static extern int NativeKeepAwake(int system, int display);
     [DllImport("TboxNative", EntryPoint = "tbox_has_lid")] private static extern int NativeHasLid();
+    [DllImport("TboxNative", EntryPoint = "tbox_system_sleep_disabled")] private static extern int NativeSleepDisabled();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_approved")] private static extern int NativeLidApproved();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_request_approval")] private static extern int NativeRequestLidApproval();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_apply")] private static extern int NativeLidApply(int hold, int legacyChange);

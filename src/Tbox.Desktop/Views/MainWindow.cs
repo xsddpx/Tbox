@@ -80,6 +80,7 @@ public sealed class MainWindow : Window
     private readonly ToggleSwitch _awakeLidToggle = Switch("合上盖子时保持唤醒");
     private readonly SettingsLine _awakeLid = new("合上盖子时保持唤醒", "");
     private readonly Button _awakeLidApproval = new() { Content = "前往系统设置", IsVisible = false };
+    private readonly Button _restoreSleep = new() { Content = "恢复系统睡眠", IsVisible = false };
     private readonly ContentControl _awakeStatus = new();
     private readonly ToolBanner _awakeHero;
     // 通用
@@ -128,7 +129,7 @@ public sealed class MainWindow : Window
         _quickLookHero = new ToolBanner(IconKind.QuickLook, "", "", new StackPanel { Spacing = 5, Children =
             { Ui.Description("激活方法"), _quickLookMethod, _shortcuts[HotkeyAction.QuickLook] } });
         _quickLookSettings = QuickLookSettingsRows();
-        _awakeHero = new ToolBanner(IconKind.Awake, "", "", status: _awakeStatus);
+        _awakeHero = new ToolBanner(IconKind.Awake, "", "", action: _restoreSleep, status: _awakeStatus);
         _topmostHero = new ToolBanner(IconKind.Pin, "", "", _shortcuts[HotkeyAction.WindowTopmost]);
         _topmostClear = Ui.Link("解除全部", () => controller.WindowTopmost?.Clear(), "解除全部窗口置顶");
         _topmostScreenPermission = Ui.WarningBar(IconKind.Warn, "需要屏幕录制权限", "允许后 Tbox 才能在浮窗中显示窗口画面",
@@ -223,6 +224,7 @@ public sealed class MainWindow : Window
         foreach (var (key, item) in _nav) item.Selected = key == page;
         SetStatus("");
         if (page == MainPage.WindowTopmost) RefreshWindowTopmost();
+        if (page == MainPage.KeepAwake) RefreshKeepAwake();
         if (page == MainPage.Settings) _controller.Run(_models.OpenAsync);
         if (page == MainPage.Translation) _controller.Run(_translation.OpenAsync);
     }
@@ -308,7 +310,7 @@ public sealed class MainWindow : Window
         _startup.SetDescription(_controller.Startup.Message ?? "启动后只在托盘运行，不打开窗口");
         _cancelStartup.IsVisible = _controller.Startup.RequiresApproval;
 
-        RefreshKeepAwake();
+        if (CurrentPage == MainPage.KeepAwake) RefreshKeepAwake();
         RefreshWindowTopmost();
         RefreshDots();
         RefreshRecent();
@@ -335,6 +337,18 @@ public sealed class MainWindow : Window
             : needsApproval ? "首次使用需要在「登录项与扩展」中允许 Tbox 在后台运行"
             : authorizing ? "正在应用合盖设置…"
             : "笔记本合盖后继续运行。放进包里前请关闭，以免过热");
+        var sleep = _controller.KeepAwakeHasLid && !request.Lid && !authorizing
+            ? _controller.SystemSleep : SystemSleepStatus.Normal;
+        _restoreSleep.IsVisible = sleep == SystemSleepStatus.Disabled && !needsApproval;
+        if (sleep != SystemSleepStatus.Normal)
+        {
+            _awakeStatus.Content = Ui.Status(applied.System ? "保持唤醒已开启" : "保持唤醒已关闭", DesignTokens.AttentionDot);
+            _awakeHero.Title.Text = sleep == SystemSleepStatus.Disabled ? "系统仍禁止合盖睡眠" : "无法确认合盖睡眠状态";
+            _awakeHero.Detail.Text = sleep == SystemSleepStatus.Unknown ? "请检查系统电源设置，确认合盖后能睡眠再放进包里。"
+                : needsApproval ? "请先允许 Tbox 在后台运行，再恢复睡眠。"
+                : "恢复后，其他应用设置的全局睡眠限制也会解除。";
+            return;
+        }
         _awakeHero.Title.Text = applied.System ? "电脑保持唤醒中" : "电脑会按系统设置睡眠";
         _awakeStatus.Content = authorizing ? Ui.Status("正在应用合盖设置…", DesignTokens.AttentionDot)
             : needsApproval ? Ui.Status("合盖唤醒待授权", DesignTokens.AttentionDot)
@@ -414,6 +428,7 @@ public sealed class MainWindow : Window
         On(_awakeDisplayToggle, _controller.SetKeepAwakeDisplayAsync);
         On(_awakeLidToggle, _controller.SetKeepAwakeLidAsync);
         _awakeLidApproval.Click += (_, _) => _controller.Run(_controller.RequestKeepAwakeApprovalAsync);
+        _restoreSleep.Click += (_, _) => _controller.Run(_controller.RestoreSystemSleepAsync);
     }
 
     private Control Sidebar()
