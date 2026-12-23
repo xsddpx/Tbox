@@ -91,8 +91,14 @@ internal sealed class FolderJumpBarWindow : Window
         };
         AddHandler(KeyDownEvent, HandleKeys, RoutingStrategies.Tunnel);
         _search.TextChanged += (_, _) => _ = UpdateSearchAsync();
-        Closed += (_, _) => { CancelSearch(); brandBitmap.Dispose(); };
+        _controller.ShortcutsChanged += RefreshShortcut;
+        Closed += (_, _) => { _controller.ShortcutsChanged -= RefreshShortcut; CancelSearch(); brandBitmap.Dispose(); };
         Render();
+    }
+
+    private void RefreshShortcut()
+    {
+        if (_view == View.Opened) Render();
     }
 
     private static Control Row(Control child, int index) { Grid.SetRow(child, index); return child; }
@@ -230,7 +236,7 @@ internal sealed class FolderJumpBarWindow : Window
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { label, directory } };
         var content = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8,
             Children = { new LineIcon(IconKind.Folder, brush: Ui.LongYellow), Ui.Column(stack, 1) } };
-        if (showShortcut)
+        if (showShortcut && _controller.FolderHotkeyRegistered)
         {
             var key = Ui.Key(string.Join("+", ShortcutLabels.Caps(HotkeyAction.Folder)));
             content.Children.Add(Ui.Column(key, 2));

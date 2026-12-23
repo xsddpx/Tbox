@@ -12,7 +12,7 @@
 - `Tbox.Desktop`：Avalonia 11.3.22 管理的跨平台界面、输入交互、截图会话、贴图窗口、结果窗、菜单、剪贴板、文件选择器和图像渲染。平台代码不得复制这些工作流。
 - `Platform/IPlatformServices.cs`：截图原始像素、识别、系统快捷键及特殊桌面窗口行为的边界。冻结画面与长截图区域使用紧密排列的 BGRA 像素，缓存和导出按需编码 PNG；桌面位置使用左上原点的系统桌面单位（Mac 为点、Windows 为物理像素），适配层提供 DIP 换算，输出图像始终使用原始像素坐标。
 - `Platform/macos`：macOS 自身提供的 ScreenCaptureKit、Vision、全局快捷键以及跨 Space 浮窗适配。桥接库与主应用同进程，不单独保存整屏图像或识别文字。
-- `Platform/windows`：Win32 原始像素捕获、窗口位置与全局快捷键（默认 F6/F7/F8/Ctrl+G）；系统 OCR 使用 Windows.Media.Ocr，仍要求 MSIX 包身份和已安装语言。共用工程在 Windows 自动选择 Windows TFM，也可在 Mac 以 `-p:TboxWindows=true` 编译检查。
+- `Platform/windows`：Win32 原始像素捕获、窗口位置与全局快捷键（默认组合见 `ShortcutPolicy`）；系统 OCR 使用 Windows.Media.Ocr，仍要求 MSIX 包身份和已安装语言。共用工程在 Windows 自动选择 Windows TFM，也可在 Mac 以 `-p:TboxWindows=true` 编译检查。
 - `tests/Tbox.Core.Tests`、`tests/Tbox.Desktop.Tests`：两平台共用规则和实际渲染测试；系统权限及真实桌面集成另做本机验证。
 
 采用 Avalonia 是为了延续 C# 核心并共用桌面交互。应用和检查项目使用 .NET 10 LTS。Mac Bundle、Swift 桥接、合盖唤醒组件与媒体构建以 macOS 26 为最低部署版本，主程序仅含 arm64 架构。Windows 托管程序集和 MSIX 使用相同的 Windows 11 x64 最低系统版本（build 22000）。
@@ -45,7 +45,7 @@
 
 录屏新增 `IRegionRecorder` 小型平台边界：Windows 沿用原 `ScreenRegionRecorder`，Mac 以 ScreenCaptureKit 取屏幕/系统输出、AVAssetWriter 编码 H.264。`RecordingOperation` 统一准备、音频降级、暂停计时、取消与文件所有权转移；取消等待原生写入退出，不提前删除母版。回放使用 LibVLCSharp.Avalonia；首次媒体初始化放到后台，关闭按停止、卸载视图、关闭窗口、释放媒体、删除会话的顺序执行。GIF/WebP 在应用临时目录转换，成功后使用目标目录的临时文件原子替换，取消不会破坏用户已有文件。
 
-文件夹跳转通过 `IFolderNavigation` 接入共用模块开关和 Ctrl+G。Windows 沿用原 `ExplorerFolderTracker`、`ExplorerShellViewResolver`、`FileDialogNavigator`，避免重写已验证的活动标签逻辑。Mac 使用辅助功能接口观察 Finder 的选中窗口。窗口未提供目录地址时，从同一窗口的图标或列表视图读取文件 URL，要求父目录一致并与窗口标题相符。无法核实的目录保留上一次可信记录。系统文件面板可能以宿主应用的辅助功能节点呈现。Tbox 用实际 AppKit 服务控件核实面板来源，仅向该服务进程发送导航按键。确认“前往文件夹”子面板获得焦点并选中完整目标路径后才提交，再检查原面板已显示目标目录。失败仅在当前状态区反馈。模块设置只在热键注册完整成功后保存，失败会重新注册上一组热键。
+文件夹跳转通过 `IFolderNavigation` 接入共用模块，跳转栏和全局快捷键独立启停。仅模块和 `FolderJumpHotkeyEnabled` 同时开启时才尝试注册，旧设置缺少此字段时按关闭处理。Windows 沿用原 `ExplorerFolderTracker`、`ExplorerShellViewResolver`、`FileDialogNavigator`，避免重写已验证的活动标签逻辑。Mac 使用辅助功能接口观察 Finder 的选中窗口。窗口未提供目录地址时，从同一窗口的图标或列表视图读取文件 URL，要求父目录一致并与窗口标题相符。分栏视图读取末尾内容栏，跳过文件预览，用上一栏选中项的完整路径核对当前栏项目和标题。空目录可通过上一栏选中项与标题核实。无法核实的目录保留上一次可信记录。系统文件面板可能以宿主应用的辅助功能节点呈现。Tbox 用实际 AppKit 服务控件核实面板来源，仅向该服务进程发送导航按键。确认“前往文件夹”子面板获得焦点并选中完整目标路径后才提交，再检查原面板已显示目标目录。快捷键冲突在对应设置项提示，不影响跳转栏的鼠标操作。
 
 CI 覆盖 Windows/macOS 的核心与共用 UI 测试；CI 测试不代替屏幕授权、真实文件对话框、混合 DPI 和安装升级验收。
 

@@ -329,8 +329,54 @@ public sealed class MainWindowTests
         Assert.Contains(main.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "截图与贴图已关闭，快捷键已释放。打开右上角开关即可恢复。");
         Click(main, "文件夹跳转", sidebar: true); Layout(main);
         var switches = main.CurrentPageView.GetVisualDescendants().OfType<ToggleSwitch>().Where(t => t.IsEffectivelyVisible);
-        Assert.Equal(2, switches.Count());
+        Assert.Equal(3, switches.Count());
         Assert.All(switches, toggle => Assert.True(toggle.IsEffectivelyEnabled));
+    }
+
+    [AvaloniaFact]
+    public async Task FolderShortcutIsOptInAndReleasesItsSavedCombinationIndependentlyOfTheBar()
+    {
+        var platform = new FakePlatform();
+        using var scope = new Scope(platform);
+        var controller = scope.Controller;
+        var saved = new Shortcut(true, false, true, false, "J");
+        await scope.InitializeAsync(new HotkeyBindings(Folder: saved));
+        controller.ShowMain(MainPage.Folders);
+        Layout(controller.Main);
+        var page = controller.Main.CurrentPageView;
+        var option = Assert.Single(page.GetVisualDescendants().OfType<ToggleSwitch>(), t => Name(t) == "启用文件夹跳转快捷键");
+        var recorder = Assert.Single(page.GetVisualDescendants().OfType<ShortcutRecorder>());
+        Assert.False(option.IsChecked);
+        Assert.False(recorder.IsEffectivelyEnabled);
+        Assert.DoesNotContain(HotkeyAction.Folder, platform.Hotkeys.Keys);
+        TaskToolbarTests.Preview(controller.Main, "folder-jump-hotkey-off");
+
+        await controller.SetFolderJumpHotkeyAsync(true);
+        Assert.True(option.IsChecked);
+        Assert.True(recorder.IsEffectivelyEnabled);
+        Assert.Equal(saved, platform.Hotkeys[HotkeyAction.Folder]);
+        await controller.SetModulesAsync(null, false);
+        Assert.DoesNotContain(HotkeyAction.Folder, platform.Hotkeys.Keys);
+        Assert.True((await scope.ReadSettingsAsync()).FolderJumpHotkeyEnabled);
+        await controller.SetModulesAsync(null, true);
+        Assert.Equal(saved, platform.Hotkeys[HotkeyAction.Folder]);
+
+        await controller.SetFolderJumpHotkeyAsync(false);
+        Assert.DoesNotContain(HotkeyAction.Folder, platform.Hotkeys.Keys);
+        var settings = await scope.ReadSettingsAsync();
+        Assert.True(settings.FolderJumpEnabled);
+        Assert.True(settings.ShowFolderJumpBar);
+        Assert.False(settings.FolderJumpHotkeyEnabled);
+        Assert.Equal(saved, settings.Hotkeys?.Folder);
+        Assert.Null(await controller.SetShortcutAsync(HotkeyAction.Capture, saved));
+        Assert.Equal(saved, platform.Hotkeys[HotkeyAction.Capture]);
+        await controller.SetFolderJumpHotkeyAsync(true);
+        Assert.True(controller.HasHotkeyConflictFor(HotkeyAction.Folder));
+        Assert.DoesNotContain(HotkeyAction.Folder, platform.Hotkeys.Keys);
+        Assert.Equal(saved, platform.Hotkeys[HotkeyAction.Capture]);
+        Assert.Null(await controller.SetShortcutAsync(HotkeyAction.Folder, null));
+        Assert.False(controller.HasHotkeyConflictFor(HotkeyAction.Folder));
+        Assert.Equal(controller.ShortcutFor(HotkeyAction.Folder), platform.Hotkeys[HotkeyAction.Folder]);
     }
 
     [AvaloniaFact]
@@ -345,10 +391,13 @@ public sealed class MainWindowTests
         Assert.True(main.IsVisible);
     }
 
-    [AvaloniaFact]
-    public void FolderJumpBarShowsTheOfficialIconAndOnlyThreeRecommendations()
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FolderJumpBarShowsTheOfficialIconAndOnlyThreeRecommendations(bool hotkeyEnabled)
     {
         using var scope = new Scope(new FakePlatform());
+        if (hotkeyEnabled) await scope.Controller.SetFolderJumpHotkeyAsync(true);
         using var navigation = scope.Controller.Platform.CreateFolderNavigation();
         var bar = new FolderJumpBarWindow(scope.Controller, navigation, (_, _) => Task.CompletedTask,
             () => Task.FromResult(true), () => { }) { Width = 500, Height = 220 };
@@ -368,6 +417,11 @@ public sealed class MainWindowTests
             foreach (var path in paths.Take(3))
                 Assert.Contains(bar.GetVisualDescendants().OfType<Button>(), button => AutomationProperties.GetName(button) == path);
             Assert.DoesNotContain(bar.GetVisualDescendants().OfType<Button>(), button => AutomationProperties.GetName(button) == paths[3]);
+            var hint = string.Join("+", ShortcutLabels.Caps(HotkeyAction.Folder));
+            Assert.Equal(hotkeyEnabled, bar.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == hint));
+            await scope.Controller.SetFolderJumpHotkeyAsync(!hotkeyEnabled);
+            Layout(bar);
+            Assert.Equal(!hotkeyEnabled, bar.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible && t.Text == hint));
         }
         finally { bar.Close(); }
     }
@@ -751,7 +805,7 @@ public sealed class MainWindowTests
         Layout(main); TaskToolbarTests.Preview(main, "main-shortcut-recording");
         row.Recorder.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
         Assert.False(row.Recorder.IsRecording);
-        Assert.Equal(5, platform.Hotkeys.Count);
+        Assert.Equal(4, platform.Hotkeys.Count);
         Assert.Equal(captureDefault, platform.Hotkeys[HotkeyAction.Capture]);
 
         // A combination already used by another Tbox shortcut is refused and the old one stays.
@@ -813,7 +867,7 @@ public sealed class MainWindowTests
         platform.TakenShortcuts.Add(ShortcutPolicy.Default(HotkeyAction.Pin, OperatingSystem.IsMacOS()));
         using var scope = new Scope(platform);
         var controller = scope.Controller; var main = controller.Main;
-        await scope.InitializeAsync();
+        await scope.InitializeAsync(folderHotkey: true);
         controller.ShowMain(); Layout(main);
         Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Capture)); Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Folder));
         ExpandGroup(main, "快捷键");
@@ -1053,12 +1107,13 @@ public sealed class MainWindowTests
             Controller.UseCacheDirectoryForTests(directory ?? Path.Combine(_settings, "cache"));
             Controller.Main = new MainWindow(Controller);
         }
-        public async Task InitializeAsync(HotkeyBindings? hotkeys = null, bool screenshotTakeover = false)
+        public async Task InitializeAsync(HotkeyBindings? hotkeys = null, bool screenshotTakeover = false, bool folderHotkey = false)
         {
             await new JsonSettingsStore(Path.Combine(_settings, "settings.json")).SaveAsync(new AppSettings
             {
                 ScreenCaptureCacheDirectory = Path.Combine(_settings, "cache"),
                 Hotkeys = hotkeys,
+                FolderJumpHotkeyEnabled = folderHotkey,
                 TakeOverSystemScreenshotShortcut = screenshotTakeover
             });
             await Controller.InitializeAsync([]);

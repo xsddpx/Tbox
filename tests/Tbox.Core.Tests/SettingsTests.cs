@@ -70,12 +70,30 @@ public sealed class SettingsTests
     }
 
     [Fact]
-    public void DefaultHotkeyIsCtrlG()
+    public void FolderJumpStartsWithItsBarEnabledAndCtrlGDisabled()
     {
         var settings = new AppSettings();
+        Assert.True(settings.FolderJumpEnabled);
+        Assert.True(settings.ShowFolderJumpBar);
+        Assert.False(settings.FolderJumpHotkeyEnabled);
         Assert.Equal("Ctrl + G", settings.FolderJumpHotkey.DisplayText);
         Assert.True(settings.ScreenPasteEnabled);
         Assert.Equal("system", settings.AppTheme);
+    }
+
+    [Fact]
+    public async Task OlderSettingsKeepTheSavedFolderShortcutWithoutEnablingIt()
+    {
+        var directory = Directory.CreateTempSubdirectory("tbox-settings-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "settings.json");
+            await File.WriteAllTextAsync(path, """{"Hotkeys":{"Folder":{"Control":true,"Shift":true,"Key":"J"}}}""");
+            var settings = await new JsonSettingsStore(path).LoadAsync();
+            Assert.False(settings.FolderJumpHotkeyEnabled);
+            Assert.Equal(new Shortcut(true, false, true, false, "J"), settings.Hotkeys?.Folder);
+        }
+        finally { directory.Delete(recursive: true); }
     }
 
     [Fact]

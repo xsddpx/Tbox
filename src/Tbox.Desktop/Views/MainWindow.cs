@@ -52,6 +52,7 @@ public sealed class MainWindow : Window
     // 文件夹跳转
     private readonly ToggleSwitch _folderToggle = Switch("启用文件夹跳转");
     private readonly ToggleSwitch _folderBarToggle = Switch("显示文件对话框跳转栏");
+    private readonly ToggleSwitch _folderHotkeyToggle = Switch("启用文件夹跳转快捷键");
     private readonly ToggleSwitch _newFolderWithSelectionToggle = Switch("用所选项目新建文件夹");
     private readonly Button _folderPermission;
     private readonly ToolBanner _folderHero;
@@ -250,6 +251,8 @@ public sealed class MainWindow : Window
         _captureToggle.IsChecked = capture; _folderToggle.IsChecked = folders;
         _folderBarToggle.IsChecked = settings.ShowFolderJumpBar;
         _folderBarToggle.IsEnabled = folders;
+        _folderHotkeyToggle.IsChecked = settings.FolderJumpHotkeyEnabled;
+        _folderHotkeyToggle.IsEnabled = folders;
         _newFolderWithSelectionToggle.IsChecked = settings.NewFolderWithSelectionEnabled;
         _startupToggle.IsChecked = _controller.Startup.Enabled; _failureToggle.IsChecked = settings.ShowFailureNotifications;
         _systemScreenshotShortcutToggle.IsChecked = settings.TakeOverSystemScreenshotShortcut;
@@ -400,6 +403,7 @@ public sealed class MainWindow : Window
         On(_systemScreenshotShortcutToggle, _controller.SetSystemScreenshotShortcutTakeoverAsync);
         On(_folderToggle, enabled => _controller.SetModulesAsync(null, enabled));
         On(_folderBarToggle, _controller.SetFolderJumpBarAsync);
+        On(_folderHotkeyToggle, _controller.SetFolderJumpHotkeyAsync);
         On(_newFolderWithSelectionToggle, _controller.SetNewFolderWithSelectionAsync);
         On(_startupToggle, _controller.SetStartupAsync);
         On(_failureToggle, _controller.SetFailureNotificationsAsync);
@@ -490,7 +494,8 @@ public sealed class MainWindow : Window
         {
             PageHeader("文件夹跳转", _folderToggle),
             Spaced(_folderHero, 12), Ui.GroupHeader("文件对话框"),
-            Ui.Rows(new SettingsLine("显示跳转栏", "在打开或保存对话框旁显示文件夹、搜索、收藏和最近跳转", _folderBarToggle))
+            Ui.Rows(new SettingsLine("显示跳转栏", "在打开或保存对话框旁显示文件夹、搜索、收藏和最近跳转", _folderBarToggle),
+                new SettingsLine("启用跳转快捷键", "直接跳到首个推荐目录。关闭后仍可点击跳转栏", _folderHotkeyToggle))
         };
         if (_controller.SupportsNewFolderWithSelection)
         {
