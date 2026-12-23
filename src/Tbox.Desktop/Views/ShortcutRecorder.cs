@@ -148,16 +148,22 @@ internal sealed class ShortcutRow : SettingsLine
         Recorder.Refresh();
         var enabled = _action switch
         {
-            HotkeyAction.Folder => _controller.Settings.FolderJumpEnabled, HotkeyAction.QuickLook => _controller.Settings.QuickLook.Enabled,
+            HotkeyAction.Folder => _controller.Settings.FolderJumpEnabled && _controller.Settings.FolderJumpHotkeyEnabled,
+            HotkeyAction.QuickLook => _controller.Settings.QuickLook.Enabled,
             HotkeyAction.WindowTopmost => _controller.Settings.WindowTopmostEnabled,
             HotkeyAction.OpenMain => true,
             _ => _controller.Settings.ScreenPasteEnabled
         };
         if (InBanner(_action)) IsEnabled = enabled;
+        if (_action == HotkeyAction.Folder && !enabled) _error = null;
         _reset.IsVisible = !_controller.IsDefaultShortcut(_action) && !Recorder.IsRecording;
         if (Recorder.IsRecording) { SetDescription("按 Esc 取消"); return; }
         if (_error is not null) { SetDescription(_error, error: true); return; }
-        if (enabled && _controller.HasHotkeyConflictFor(_action)) { SetDescription("被其他应用占用，请换一个组合", error: true); return; }
+        if (enabled && _controller.HasHotkeyConflictFor(_action))
+        {
+            SetDescription(_action == HotkeyAction.Folder ? "快捷键已被占用，请换一个组合" : "被其他应用占用，请换一个组合", error: true);
+            return;
+        }
         if (enabled && _controller.UsesSystemScreenshotShortcut(_action, _controller.ShortcutFor(_action)) &&
             !_controller.Platform.IsSystemScreenshotShortcutTakeoverActive)
         {

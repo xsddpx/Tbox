@@ -387,16 +387,27 @@ public sealed class SettingsTests
         using var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         typeof(ClassicDesktopStyleApplicationLifetime).GetInterfaces().Single(i => i.Name == "ISetupApplicationLifetime")
             .GetMethod("BeforeAppInit")!.Invoke(lifetime, null);
-        using var controller = new DesktopController(new FakePlatform { FolderJumpResult = new(false, reason) }, lifetime);
+        var platform = new FakePlatform { FolderJumpResult = new(false, reason) };
+        var directory = Directory.CreateTempSubdirectory("tbox-jump-");
+        using var controller = new DesktopController(platform, lifetime, Path.Combine(directory.FullName, "settings.json"));
         controller.Main = new MainWindow(controller);
         try
         {
-            await controller.JumpFolderAsync();
+            await controller.SetFolderJumpHotkeyAsync(true);
+            var callback = platform.HotkeyHandler!;
+            callback(HotkeyAction.Folder);
+            Dispatcher.UIThread.RunJobs();
             var notice = Assert.Single(lifetime.Windows.OfType<FailureNotificationWindow>());
             Assert.Contains(notice.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == reason);
             Assert.False(controller.Main.IsVisible);
+
+            FailureNotificationWindow.Dismiss();
+            await controller.SetFolderJumpHotkeyAsync(false);
+            callback(HotkeyAction.Folder);
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(FailureNotificationWindow.IsShowing);
         }
-        finally { FailureNotificationWindow.Dismiss(); controller.Main.Close(); }
+        finally { FailureNotificationWindow.Dismiss(); controller.Main.Close(); directory.Delete(recursive: true); }
     }
 
     private sealed class FakeStartup : IStartupRegistration

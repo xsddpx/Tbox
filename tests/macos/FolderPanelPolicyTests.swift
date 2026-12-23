@@ -55,6 +55,14 @@ import Foundation
             "An unrelated title does not authorize navigation")
         precondition(finderFolderFromItems([], title: "目标 同名") == nil,
             "A title alone cannot identify a directory")
+        precondition(finderFolderFromItems([path + "/一.txt"], title: "目标 同名", columnSelection: path) == path,
+            "The selected folder in the preceding column agrees with the active column")
+        precondition(finderFolderFromItems([], title: "目标 同名", columnSelection: path) == path,
+            "The preceding column supplies the exact path of an empty folder")
+        precondition(finderFolderFromItems([path + "/一.txt"], title: "目标 同名", columnSelection: "/two/目标 同名") == nil,
+            "A stale column with the same display name must not override the active folder")
+        precondition(finderFolderFromItems([], title: "其他目录", columnSelection: path) == nil,
+            "A parent selection alone cannot override a mismatched title")
         print("PASS: native folder panel, window preparation, AX threading, and path regressions")
     }
 

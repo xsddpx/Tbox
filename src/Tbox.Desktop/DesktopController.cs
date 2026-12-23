@@ -76,12 +76,14 @@ public sealed class DesktopController : IDisposable
     public bool KeepAwakeHasLid => _keepAwake.HasLid;
     public bool KeepAwakeLidNeedsAuthorization => _keepAwake.LidNeedsAuthorization;
     public SystemSleepStatus SystemSleep => _keepAwake.SystemSleep;
-    public bool HasHotkeyConflict => _hotkeys.Conflicts.Count != 0;
+    public bool HasHotkeyConflict => _hotkeys.Conflicts.Count != 0 || FolderShortcutReassigned(_settings);
     // Capture, pin and toggle belong to the capture page; folder jump to its own page.
     public bool HasConflictIn(bool capture) => capture
         ? _hotkeys.Conflicts.Any(action => action is HotkeyAction.Capture or HotkeyAction.Pin or HotkeyAction.Toggle)
         : HasHotkeyConflictFor(HotkeyAction.Folder);
-    public bool HasHotkeyConflictFor(HotkeyAction action) => _hotkeys.Conflicts.Contains(action);
+    public bool HasHotkeyConflictFor(HotkeyAction action) => _hotkeys.Conflicts.Contains(action) ||
+        action == HotkeyAction.Folder && FolderShortcutReassigned(_settings);
+    internal bool FolderHotkeyRegistered => _hotkeys.IsRegistered(HotkeyAction.Folder);
     internal bool SupportsQuickLook => _quickLook is not null;
     internal bool SupportsNewFolderWithSelection => Platform.SupportsNewFolderWithSelection;
     internal QuickLookWindow? QuickLookWindow => _quickLookWindow;
@@ -129,7 +131,7 @@ public sealed class DesktopController : IDisposable
             if (_settings.FolderJumpEnabled) _folders.Start();
             _folderBar.Sync();
             ApplyQuickLook();
-            if (HasHotkeyConflict) Main.SetStatus("部分快捷键被其他应用占用，可在主窗口修改或直接启动工具。");
+            if (HasHotkeyConflict) Main.SetStatus("部分快捷键已被占用，可在主窗口修改或直接启动工具。");
             Main.Refresh();
             await RefreshStartupAsync();
             // Also undoes a lid change left by an abnormal exit when keep awake is now off.
@@ -196,14 +198,25 @@ public sealed class DesktopController : IDisposable
 
     private bool IsShortcutEnabled(AppSettings settings, HotkeyAction action) => action switch
     {
-        HotkeyAction.Folder => settings.FolderJumpEnabled,
+        HotkeyAction.Folder => settings.FolderJumpEnabled && settings.FolderJumpHotkeyEnabled && !FolderShortcutReassigned(settings),
         HotkeyAction.QuickLook => settings.QuickLook.Enabled,
         HotkeyAction.WindowTopmost => WindowTopmost is not null && settings.WindowTopmostEnabled,
         HotkeyAction.OpenMain => true,
         _ => settings.ScreenPasteEnabled
     };
 
-    // Every shortcut whose module is on, at its saved or default combination.
+    // Another action may have claimed the combination while folder jump was opted out.
+    // Keep that assignment, including shortcuts handled outside the global registry (Quick Look).
+    private static bool FolderShortcutReassigned(AppSettings settings)
+    {
+        if (!settings.FolderJumpEnabled || !settings.FolderJumpHotkeyEnabled || settings.Hotkeys is not { } bindings)
+            return false;
+        var folder = ShortcutPolicy.Effective(bindings, HotkeyAction.Folder, OperatingSystem.IsMacOS());
+        return ShortcutPolicy.Actions.Append(HotkeyAction.QuickLook).Any(action =>
+            action != HotkeyAction.Folder && bindings.Get(action) == folder);
+    }
+
+    // Every enabled shortcut, at its saved or default combination.
     private void ApplyHotkeys(AppSettings settings)
     {
         if (_recordingShortcut) return;
@@ -293,14 +306,16 @@ public sealed class DesktopController : IDisposable
         try
         {
             foreach (var other in ShortcutPolicy.Actions.Append(HotkeyAction.QuickLook))
-                if (other != action && ShortcutFor(other) == target)
+                if (other != action && (other != HotkeyAction.Folder || _settings.FolderJumpHotkeyEnabled) &&
+                    ShortcutFor(other) == target)
                     return $"已被“{ShortcutPolicy.Name(other)}”使用。";
 
             var previous = _settings;
             var enabled = IsShortcutEnabled(previous, action);
             var current = ShortcutFor(action);
             // 速览 is read by its keyboard hook, so no other application can hold its shortcut.
-            if (action != HotkeyAction.QuickLook && !UsesSystemScreenshotShortcut(action, target) &&
+            if (action != HotkeyAction.QuickLook && (action != HotkeyAction.Folder || previous.FolderJumpHotkeyEnabled) &&
+                !UsesSystemScreenshotShortcut(action, target) &&
                 !_hotkeys.TryChange(action, target, enabled && !_recordingShortcut && !UsesSystemScreenshotShortcut(action, current) ? current : null))
                 return $"{target.Display(mac)} 已被其他应用占用，请换一个组合。";
             if (!enabled && action != HotkeyAction.QuickLook) _hotkeys.Release(action);
@@ -320,7 +335,7 @@ public sealed class DesktopController : IDisposable
     public void RequestFolderPermission() { _folders.RequestPermission(); Main.Refresh(); }
     public async Task JumpFolderAsync()
     {
-        if (!_settings.FolderJumpEnabled) return;
+        if (!_settings.FolderJumpEnabled || !_settings.FolderJumpHotkeyEnabled || !FolderHotkeyRegistered) return;
         var shortcut = ShortcutFor(HotkeyAction.Folder);
         if (await _folderBar.TryJumpAsync(shortcut)) return;
         var result = await _folders.JumpAsync(shortcut, _stop.Token);
@@ -342,6 +357,21 @@ public sealed class DesktopController : IDisposable
         {
             AppLog.Write("Folder jump history could not be saved: " + error.GetType().Name);
         }
+    }
+
+    internal async Task SetFolderJumpHotkeyAsync(bool enabled)
+    {
+        await _moduleChanges.WaitAsync(_stop.Token);
+        try
+        {
+            if (_settings.FolderJumpHotkeyEnabled == enabled) return;
+            var updated = _settings with { FolderJumpHotkeyEnabled = enabled };
+            await _settingsStore.SaveAsync(updated, _stop.Token);
+            _settings = updated;
+            ApplyHotkeys(updated);
+            ShortcutsChanged?.Invoke();
+        }
+        finally { _moduleChanges.Release(); Main.Refresh(); }
     }
 
     public async Task SetFolderJumpBarAsync(bool enabled)

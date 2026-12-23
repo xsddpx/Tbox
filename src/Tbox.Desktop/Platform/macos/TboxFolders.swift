@@ -39,12 +39,56 @@ private enum FinderDirectory: Equatable {
     case unavailable
 }
 
-func finderFolderFromItems(_ itemPaths: [String], title: String) -> String? {
+func finderFolderFromItems(_ itemPaths: [String], title: String, columnSelection: String? = nil) -> String? {
     let parents = Set(itemPaths.map { URL(fileURLWithPath: $0).deletingLastPathComponent().standardizedFileURL })
-    guard parents.count == 1, let parent = parents.first else { return nil }
+    let selected = columnSelection.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }
+    guard let parent = selected ?? parents.first, parents.allSatisfy({ $0.path == parent.path }) else { return nil }
+    if title == parent.lastPathComponent { return parent.path }
     let localizedName = (try? parent.resourceValues(forKeys: [.localizedNameKey]))?.localizedName
-    guard title == parent.lastPathComponent || title == localizedName else { return nil }
-    return parent.path
+    return title == localizedName ? parent.path : nil
+}
+
+private func finderColumnFolder(_ browser: AXUIElement, title: String) -> String? {
+    guard var columns = folderAttribute(browser, kAXColumnsAttribute) as? [AXUIElement],
+          let last = columns.popLast() else { return nil }
+    func contents(_ column: AXUIElement) -> [AXUIElement] {
+        folderAttribute(column, kAXContentsAttribute) as? [AXUIElement] ?? []
+    }
+    func list(_ elements: [AXUIElement]) -> AXUIElement? {
+        elements.first { folderAttribute($0, kAXRoleAttribute) as? String == kAXListRole }
+    }
+    func rowPath(_ row: AXUIElement) -> String? {
+        children(row).lazy.compactMap { filePath(folderAttribute($0, kAXURLAttribute)) }.first
+    }
+
+    // Only the final list is the active directory. A selected file can add a
+    // Quick Look preview to its right. Do not walk back through ancestor lists.
+    var pane = contents(last)
+    if pane.contains(where: { folderAttribute($0, kAXIdentifierAttribute) as? String == "previewPaneQLPreview" }),
+       let previous = columns.popLast() { pane = contents(previous) }
+    guard let current = list(pane) else { return nil }
+
+    // The selection in the preceding column identifies even an empty directory.
+    // Cross-check it against the current rows during same-name tab transitions.
+    var selection: String?
+    if let previous = columns.last {
+        guard let parent = list(contents(previous)),
+              let rows = folderAttribute(parent, kAXSelectedChildrenAttribute) as? [AXUIElement],
+              rows.count == 1, let path = rowPath(rows[0]) else { return nil }
+        selection = path
+    }
+    var count = 0
+    guard AXUIElementGetAttributeValueCount(current, kAXChildrenAttribute as CFString, &count) == .success else { return nil }
+    var paths: [String] = []
+    if count > 0 {
+        // Request a small slice instead of transferring the whole directory.
+        var values: CFArray?
+        guard AXUIElementCopyAttributeValues(current, kAXChildrenAttribute as CFString, 0, min(count, 4), &values) == .success,
+              let rows = values as? [AXUIElement] else { return nil }
+        paths = rows.compactMap(rowPath)
+        if paths.isEmpty { return nil }
+    }
+    return finderFolderFromItems(paths, title: title, columnSelection: selection)
 }
 
 private func readFinderDirectory(_ window: AXUIElement, title: String) -> (directory: FinderDirectory, fastDocument: Bool) {
@@ -64,8 +108,12 @@ private func readFinderDirectory(_ window: AXUIElement, title: String) -> (direc
     })
     guard let content = layout.first(where: {
         let id = folderAttribute($0, kAXIdentifierAttribute) as? String
-        return id == "IconView" || id == "ListView"
+        return id == "IconView" || id == "ListView" || id == "ColumnView"
     }) else { return (.unavailable, false) }
+    if folderAttribute(content, kAXIdentifierAttribute) as? String == "ColumnView" {
+        guard folderAttribute(content, kAXRoleAttribute) as? String == kAXBrowserRole else { return (.unavailable, false) }
+        return (finderColumnFolder(content, title: title).map(FinderDirectory.path) ?? .unavailable, false)
+    }
     let itemPaths = boundedAXTree(content, maximum: 48, width: 8).compactMap { filePath(folderAttribute($0, "AXURL")) }
     return (finderFolderFromItems(itemPaths, title: title).map(FinderDirectory.path) ?? .unavailable, false)
 }
