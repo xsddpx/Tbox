@@ -15,6 +15,9 @@ from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 
 ARCHIVE_NAME = 'Tbox_third-party-sources.tar.gz'
+PREVIOUS_SOURCES = ('https://github.com/xsddpx/Tbox/releases/download/'
+                    'support-41d80e8838c8ca80fe16d5d7f0a69483f2d1535730418de62e3e5c5c66b71f7c/' + ARCHIVE_NAME)
+PREVIOUS_SHA256 = '54f6efe3b6e6bbb248d0a4b63efbef3dcc6420cceb57f46b9f7fb2ed2d0d8d8b'
 
 
 def sha256(path):
@@ -95,6 +98,36 @@ def github_api_asset(url, output):
         return False
     asset = next((a for a in assets if a.get('name') == name and isinstance(a.get('id'), int)), None)
     return asset is not None and download(f'https://api.github.com/repos/{owner}/{repo}/releases/assets/{asset["id"]}', output, 'application/octet-stream')
+
+
+def restore_published_inputs(manifest, cache):
+    # A cold Actions runner can reuse our reviewed sources even during an upstream outage.
+    # Never extract paths from the tar or reuse build scripts, licenses or a previous manifest.
+    pending = {'tbox-third-party-source/' + item['path']: item
+               for item in manifest['archives'] + manifest['git'] if not matching(cache / item['path'], item)}
+    if not pending:
+        return
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as temporary:
+        bundle = Path(temporary) / ARCHIVE_NAME
+        for attempt in (download, github_api_asset):
+            if attempt(PREVIOUS_SOURCES, bundle) and sha256(bundle) == PREVIOUS_SHA256:
+                break
+        else:
+            return  # The original per-input downloads and checks remain mandatory on a miss.
+        with tarfile.open(bundle, mode='r|gz') as archive:
+            for entry in archive:
+                item = pending.get(entry.name)
+                if not item or not entry.isfile():
+                    continue
+                candidate = Path(temporary) / 'input'
+                with archive.extractfile(entry) as source, candidate.open('wb') as output:
+                    shutil.copyfileobj(source, output)
+                if matching(candidate, item):
+                    target = cache / item['path']
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    candidate.replace(target)
+                    del pending[entry.name]
 
 
 def fetch_archive(item, cache):
@@ -191,6 +224,7 @@ def main():
     manifest = load_manifest(manifest_path)
     validate_versions(root, manifest)
     if not args.offline:
+        restore_published_inputs(manifest, args.cache)
         def fetch(item):
             return fetch_git(item, args.cache) if 'commit' in item else fetch_archive(item, args.cache)
         with ThreadPoolExecutor(max_workers=4) as workers:
