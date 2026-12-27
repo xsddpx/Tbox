@@ -1,5 +1,4 @@
 using Tbox.Desktop.Platform.MacOS.Ssh;
-using Tbox.Desktop.Platform.Windows.Ssh;
 using Tbox.Desktop.Ssh;
 
 namespace Tbox.Desktop.Platform;

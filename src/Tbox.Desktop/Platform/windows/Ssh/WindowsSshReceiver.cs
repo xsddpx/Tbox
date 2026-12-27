@@ -6,7 +6,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 
-namespace Tbox.Desktop.Platform.Windows.Ssh;
+namespace Tbox.Desktop.Platform;
 
 [SupportedOSPlatform("windows")]
 internal static class WindowsSshReceiver
