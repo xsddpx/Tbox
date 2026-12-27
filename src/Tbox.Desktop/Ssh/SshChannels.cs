@@ -15,13 +15,16 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<Guid, (SshDevice Device, TcpListener Listener)> _listeners = [];
-    private readonly Dictionary<Guid, (Guid Device, CancellationTokenSource Stop)> _open = [];
+    private readonly Dictionary<Guid, (Guid Device, CancellationTokenSource Stop, TcpListener? Listener)> _open = [];
     private SshAccessPolicy? _policy;
     public bool Receiving => _policy != null;
+    public string? AliasWarning { get; private set; }
     public bool IsActive(Guid device) => _open.Values.Any(pair => pair.Device == device);
     public bool HasAlias(Guid device) => _listeners.ContainsKey(device);
     private long _revision;
     private bool _online;
+    private bool _disablePending;
+    private bool _wroteAliases;
 
     public void Offline()
     {
@@ -34,12 +37,21 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
         foreach (var pair in _open.Values.Where(p => p.Device == device).ToArray()) pair.Stop.Cancel();
     }
 
-    public void StopReceiver()
+    private void DisableReceiver()
     {
         _policy?.DisableReceiver();
         CancelRevoked();
         _policy = null;
         network.Incoming = null;
+    }
+
+    public async Task StopReceiverAsync()
+    {
+        // Block incoming channels and cancel existing grants before waiting for the helper.
+        DisableReceiver();
+        _disablePending = true;
+        await network.ReceiveAsync(false);
+        _disablePending = false;
     }
 
     private void CancelRevoked()
@@ -67,11 +79,7 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
     {
         if (_stop.IsCancellationRequested || list.Revision < _revision) throw new InvalidDataException();
         _revision = list.Revision;
-        if (account == null && _policy != null)
-        {
-            StopReceiver();
-            await network.ReceiveAsync(false);
-        }
+        if (_disablePending || account == null && _policy != null) await StopReceiverAsync();
         if (account != null)
         {
             if (receiver == null) throw new PlatformNotSupportedException();
@@ -87,17 +95,46 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
             await network.ReceiveAsync(true);
         }
         _stop.Token.ThrowIfCancellationRequested();
+        // Alias storage is local to the initiating side. Its failure must not
+        // invalidate an independently authorized receiver or its active sessions.
+        try
+        {
+            UpdateAliases(list);
+            _wroteAliases = _listeners.Count > 0;
+            AliasWarning = null;
+        }
+        catch (Exception error) when (IsAliasError(error))
+        {
+            foreach (var id in _listeners.Keys.ToArray()) CloseAlias(id);
+            var reason = error is SshMessageException ? error.Message : "无法读写本机 SSH 配置，请检查文件和权限。";
+            AliasWarning = "已暂停从本机发起 SSH 连接。" + reason;
+        }
+        _online = true;
+    }
+
+    private static bool IsAliasError(Exception error) =>
+        error is SshMessageException or IOException or UnauthorizedAccessException or System.Text.DecoderFallbackException;
+
+    private void CloseAlias(Guid id)
+    {
+        if (!_listeners.Remove(id, out var alias)) return;
+        alias.Listener.Stop();
+        foreach (var pair in _open.Values.Where(p => p.Listener == alias.Listener).ToArray()) pair.Stop.Cancel();
+    }
+
+    private void UpdateAliases(SshDirectory list)
+    {
         var remote = list.Devices.Where(d => !d.IsLocal && d.HostKey != null && d.LoginName != null)
             .ToDictionary(d => d.DeviceId);
         foreach (var (id, old) in _listeners.ToArray())
         {
             if (!remote.TryGetValue(id, out var next) || next.HostKey != old.Device.HostKey ||
-                next.LoginName != old.Device.LoginName || next.NodeId != old.Device.NodeId || next.Alias != old.Device.Alias)
+                next.LoginName != old.Device.LoginName || next.NodeId != old.Device.NodeId)
             {
-                _listeners.Remove(id);
-                old.Listener.Stop();
+                CloseAlias(id);
                 Disconnect(id);
             }
+            else if (next.Alias != old.Device.Alias) CloseAlias(id);
         }
         foreach (var (id, device) in remote)
         {
@@ -108,7 +145,6 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
             _ = AcceptAsync(device, listener);
         }
         ssh.Update(_listeners.Values.Select(x => (x.Device, ((IPEndPoint)x.Listener.LocalEndpoint).Port)).ToList());
-        _online = true;
     }
 
     private async Task<SshDecision> CheckAsync(SshAccessPolicy policy, Guid check, string account)
@@ -125,8 +161,7 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
         {
             if (policy != _policy || policy.ReceiverDenied(check) != SshDecision.ReceiverDenied)
                 return SshDecision.UnknownCheck;
-            StopReceiver();
-            await network.ReceiveAsync(false);
+            await StopReceiverAsync();
             // Only a separate denial of device/list invalidates the whole membership.
             return SshDecision.ReceiverDenied;
         }
@@ -151,7 +186,7 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
         try
         {
             if (_policy != policy || !policy.CanForward(id)) return;
-            _open.Add(id, (grant.DeviceId, stop));
+            _open.Add(id, (grant.DeviceId, stop, null));
             // Grant identifies the only acceptable *public* key. OpenSSH still
             // requires proof of possession before creating a local session.
             await receiver(transport, account, grant.Peer.CredentialId, ssh.HostPath, stop.Token);
@@ -178,7 +213,7 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
         if (!_online || _open.Count >= 32) return;
         var id = Guid.NewGuid();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
-        _open.Add(id, (target.DeviceId, stop));
+        _open.Add(id, (target.DeviceId, stop, listener));
         try
         {
             var list = await api.PostAsync<SshDirectory>("device/list", new { }, enrollment.Token);
@@ -201,9 +236,9 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
     public void Dispose()
     {
         _stop.Cancel();
-        StopReceiver();
+        DisableReceiver();
         foreach (var value in _listeners.Values) value.Listener.Stop();
-        if (_listeners.Count > 0) try { ssh.Update([]); } catch (IOException) { }
+        if (_wroteAliases) try { ssh.Update([]); } catch (Exception error) when (IsAliasError(error)) { }
         _listeners.Clear();
     }
 }

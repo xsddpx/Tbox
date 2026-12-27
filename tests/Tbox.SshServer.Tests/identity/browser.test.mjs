@@ -44,11 +44,15 @@ for (const provider of ['github', 'google']) {
     assert.equal(await flow(await app.login(), provider, subject, email, true), '/accepted');
     const browser = app.client();
     const client = app.client();
+    const sessionCount = () => app.read('SELECT count(*) AS total FROM session').total;
+    const initial = sessionCount();
     const { query, state, verifier } = desktop(provider);
     assert.equal((await browser('/desktop/start?' + query)).status, 200);
     assert.equal((await browser('/desktop/authorize?' + query, {}, otherOrigin)).status, 403);
     const start = await browser('/desktop/authorize?' + query, {});
     const uri = await flow.finish(browser, start, provider, subject, email);
+    assert.equal(await browser.session(), null);
+    assert.equal(sessionCount(), initial);
     assert.equal(uri.origin + uri.pathname, 'http://127.0.0.1:43129/tbox-callback');
     assert.deepEqual([...uri.searchParams.keys()], ['code', 'state']);
     assert.ok(uri.searchParams.get('state') === state);
@@ -59,13 +63,31 @@ for (const provider of ['github', 'google']) {
     assert.deepEqual(Object.keys(response.data), ['ownerId']);
     assert.ok(response.data.ownerId === app.service.ownerId);
     assert.ok(response.headers.getSetCookie().some(line => line.includes('HttpOnly') && line.includes('Secure')));
-    const browserSession = await browser.session(), desktopSession = await client.session();
-    assert.ok(browserSession.sessionId !== desktopSession.sessionId && desktopSession.ownerId === browserSession.ownerId);
+    const desktopSession = await client.session();
+    assert.ok(desktopSession.ownerId === app.service.ownerId);
+    assert.equal(sessionCount(), initial + 1);
     assert.equal((await app.client()('/desktop/exchange', form)).status, 400);
-    await browser('/sign-out', {});
-    assert.ok((await client.session()).sessionId === desktopSession.sessionId);
+    await client('/sign-out', {});
+    assert.equal(sessionCount(), initial);
   });
 }
+
+test('多次桌面授权保留已有网页会话，不积累临时会话', async t => {
+  const app = await fixture(t);
+  const flow = await mockProviders(t, app);
+  const browser = await app.login();
+  const original = await browser.session();
+  const subject = app.config.github.subject, email = app.config.owner.email;
+  assert.equal(await flow(browser, 'github', subject, email, true), '/accepted');
+  for (let i = 0; i < 2; i++) {
+    const { query } = desktop('github');
+    const start = await browser('/desktop/authorize?' + query, {});
+    const callback = await flow.finish(browser, start, 'github', subject, email);
+    assert.ok(callback.searchParams.has('code'));
+    assert.ok((await browser.session()).sessionId === original.sessionId);
+    assert.equal(app.read('SELECT count(*) AS total FROM session').total, 1);
+  }
+});
 
 test('拒绝错误端口、额外回调、错误验证器、过期授权、未绑定主体及浏览器已有会话复用', async t => {
   const app = await fixture(t);

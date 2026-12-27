@@ -82,7 +82,7 @@ login.example.invalid {
 
 - 桌面端先在 `127.0.0.1` 监听随机非特权端口，生成 PKCE S256 验证器及至少 16 随机字节的 base64url 状态值。系统浏览器打开 `GET /desktop/start?provider=github&challenge=…&port=…&state=…`，也可选择 `google`。本人在页面点击继续后，服务才发起第三方登录。
 - 授权完成仅跳回 `http://127.0.0.1:<port>/tbox-callback?code=…&state=…`。桌面端须核对状态，60 秒内把 `code` 和 `verifier` 作为 JSON 发送至 `POST /desktop/exchange`。授权码最多使用一次，服务重启会使待完成的桌面授权失效。
-- 本地密码入口 `POST /api/auth/sign-in/username` 接收 JSON 的 `username` 和 `password`。两种桌面入口都返回 `ownerId` 和安全会话 Cookie。浏览器和桌面使用独立会话。通过 `POST /device/profile` 查询本人资料。服务内可调用 `getOwnerSession(headers)` 或 `getProfile(headers)`，未登录时返回 `null`。
+- 本地密码入口 `POST /api/auth/sign-in/username` 接收 JSON 的 `username` 和 `password`。两种桌面入口都返回 `ownerId` 和安全会话 Cookie。第三方桌面授权在回调时清除刚签发的临时网页会话，浏览器原有登录状态保持不变。通过 `POST /device/profile` 查询本人资料。服务内可调用 `getOwnerSession(headers)` 或 `getProfile(headers)`，未登录时返回 `null`。
 - 如需 Headscale 浏览器 OIDC，在服务停止时使用同一 Bash 函数运行 `read_tbox_password | node server.mjs register-headscale "$config"`。本人密码验证成功后，仅将 `issuer`、`clientId` 和一次性生成的 `clientSecret` 写入私有文件 `headscale-oidc.json`。将它们通过受保护的配置交给 Headscale，启用授权码流程、PKCE S256、机密客户端 Basic 认证及 `openid profile email` 范围。唯一回调固定为 `<controlUrl>/oidc/callback`，issuer 为 `<origin>/api/auth`。不要打印客户端文件或将其纳入版本控制。
 
 ## 轻量自建部署

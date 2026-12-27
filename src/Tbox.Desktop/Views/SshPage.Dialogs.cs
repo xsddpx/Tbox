@@ -103,7 +103,9 @@ internal sealed partial class SshPage
         receive.IsCheckedChanged += (_, _) => UpdateChoices();
         unattended.IsCheckedChanged += (_, _) => UpdateChoices();
         UpdateChoices();
-        var receiveHint = _state.SupportsReceive ? "仅允许我已绑定的电脑登录。" : "此电脑暂不支持接收远程登录。";
+        var receiveHint = _state.SupportsReceive
+            ? "仅允许我已绑定的电脑登录。关闭窗口后仍可接收，需保持系统登录、电脑唤醒且 Tbox 运行。"
+            : "此电脑暂不支持接收远程登录。";
         var unattendedHint = _state.SupportsUnattended ? "重启后无需登录桌面。需系统盘已解锁且已联网。" : "此电脑暂不支持无人值守。";
         Dialog("本机设置", Fields(Field("设备名称", name), Field("SSH 别名", alias),
             Row("允许连接本机", receive, receiveHint), accountField,

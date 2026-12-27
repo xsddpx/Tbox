@@ -110,6 +110,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
                     break;
                 case SshPageAction.Connect or SshPageAction.OpenCode when Target(request.DeviceId) is { } target:
                     await RefreshAsync();
+                    if (_channels?.AliasWarning is { } warning) return warning;
                     var remote = State.Devices.SingleOrDefault(d => d.Id == target.ToString());
                     if (remote is not { Online: true, Receive: true } || _channels?.HasAlias(target) != true)
                         return "该设备暂时不可连接。";
@@ -228,7 +229,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         }
         State = State with
         {
-            Online = true, Message = null, GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
+            Online = true, Message = _channels.AliasWarning, GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
             Local = new(local.Name, local.Alias, receive, receive ? local.LoginName! : ""),
             Devices = directory.Devices.Where(d => !d.IsLocal).Select(d => new SshRemoteDevice(d.DeviceId.ToString(),
                 d.Name, d.Alias, d.Platform, d.Online, d.LoginName, _channels.IsActive(d.DeviceId) ? "SSH" : null,
@@ -245,10 +246,12 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             throw new SshMessageException("请选择本机可授权的账户和有效别名。");
         if (!settings.Receive && m.LocalAccount != null)
         {
-            _channels?.StopReceiver();
+            var stop = _channels?.StopReceiverAsync() ?? Task.CompletedTask;
             _member = m = m with { LocalAccount = null };
             State = State with { Local = State.Local with { Receive = false, Account = "" } };
-            _store.Save(JsonSerializer.Serialize(m));
+            // Persist revocation even if the network helper is unavailable.
+            try { _store.Save(JsonSerializer.Serialize(m)); }
+            finally { await stop; }
         }
         string? account = settings.Receive && OperatingSystem.IsMacOS() ? MacSshReceiver.CurrentAccountId : null;
         var host = settings.Receive ? await _ssh!.GenerateAsync(true, _stop.Token) : null;

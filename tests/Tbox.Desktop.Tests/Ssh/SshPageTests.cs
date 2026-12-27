@@ -148,6 +148,29 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
+    public void AliasWarningKeepsTheReceiverOnlineButBlocksOutgoingActions()
+    {
+        const string warning = "已暂停从本机发起 SSH 连接。无法读写本机 SSH 配置，请检查文件和权限。";
+        var state = SignedIn();
+        var remote = state.Devices[0] with { Receive = false };
+        using var view = new Page(state with
+        {
+            Local = state.Local with { Receive = true, Account = "owner" },
+            Message = warning,
+            Devices = [remote]
+        });
+        Assert.True(view.HasText(warning));
+        Assert.True(view.HasText("允许连接 · owner"));
+        Assert.False(view.HasText("上次同步的设备"));
+        Assert.False(view.Find<Button>("连接 书房").IsEnabled);
+        Assert.False(view.MenuItem(remote, "用 VS Code 打开").IsEnabled);
+        Assert.False(view.MenuItem(remote, "复制 SSH 命令").IsEnabled);
+        view.Update(state);
+        Assert.False(view.HasText(warning));
+        Assert.True(view.Find<Button>("连接 书房").IsEnabled);
+    }
+
+    [AvaloniaFact]
     public void WindowsCanInitiateConnectionsWithoutOfferingUnsupportedReceiverOrUnattendedAccess()
     {
         using var view = new Page(SignedIn() with { SupportsReceive = false, Accounts = [] }, isWindows: true);
@@ -165,6 +188,7 @@ public sealed class SshPageTests
     {
         using var view = new Page(SignedIn());
         view.Click("本机设置");
+        Assert.True(view.HasText("仅允许我已绑定的电脑登录。关闭窗口后仍可接收，需保持系统登录、电脑唤醒且 Tbox 运行。"));
         var alias = view.Find<TextBox>("SSH 别名");
         foreach (var invalid in new[] { "OFFICE", "localhost", "123", "-option", "bad alias" })
         {
