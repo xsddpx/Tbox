@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Tbox.Desktop.Platform;
 
@@ -14,9 +15,39 @@ internal sealed class SshDeviceStore(string directory)
     private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private readonly DirectoryInfo _folder = new(Path.GetFullPath(directory));
     private string PathOnWindows => Path.Combine(_folder.FullName, "device.dpapi");
+    private string ReceiverOff => Path.Combine(_folder.FullName, "receiver-off");
+    private string LogoutPending => Path.Combine(_folder.FullName, "logout-pending");
     private static UnauthorizedAccessException Denied() => new("设备凭据目录或系统凭据存储不可用。");
 
     public void Prepare() => CheckStorage(true);
+
+    // A zero-byte marker can only remove permissions. Record the decision before
+    // asking the credential store to replace an older, possibly auto-enabled grant.
+    internal void MarkRevocation(bool leaving)
+    {
+        CheckStorage(true);
+        var path = leaving ? LogoutPending : ReceiverOff;
+        if (HasMarker(path)) return;
+        using var marker = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        marker.Flush(true);
+    }
+
+    private static bool HasMarker(string path)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                new FileInfo(path).Length != 0) throw Denied();
+            return true;
+        }
+        catch (FileNotFoundException) { return false; }
+    }
+
+    private void ClearMarkers()
+    {
+        if (HasMarker(ReceiverOff)) File.Delete(ReceiverOff);
+        if (HasMarker(LogoutPending)) File.Delete(LogoutPending);
+    }
 
     public void Save(string json)
     {
@@ -50,11 +81,25 @@ internal sealed class SshDeviceStore(string directory)
             }
         }
         finally { CryptographicOperations.ZeroMemory(data); }
+        ClearMarkers();
     }
 
     public string? Load()
     {
         if (!CheckStorage(false)) return null;
+        var json = ReadCredential();
+        if (json == null) return null;
+        var leaving = HasMarker(LogoutPending);
+        if (!leaving && !HasMarker(ReceiverOff)) return json;
+        var grant = JsonNode.Parse(json)?.AsObject() ?? throw Denied();
+        grant["LocalAccount"] = null;
+        grant["FirstSync"] = false;
+        if (leaving) grant["Leaving"] = true;
+        return grant.ToJsonString();
+    }
+
+    private string? ReadCredential()
+    {
         if (OperatingSystem.IsMacOS()) return MacItem();
         var data = Dpapi(File.ReadAllBytes(PathOnWindows), false);
         try { return Encoding.UTF8.GetString(data); }
@@ -66,6 +111,7 @@ internal sealed class SshDeviceStore(string directory)
         if (!CheckStorage(false)) return;
         if (OperatingSystem.IsMacOS()) MacItem(delete: true);
         else File.Delete(PathOnWindows);
+        ClearMarkers();
     }
 
     private static bool ContainsPassword(JsonElement element) => element.ValueKind switch

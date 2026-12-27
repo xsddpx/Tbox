@@ -3,6 +3,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Tbox.Desktop.Platform;
+using Tbox.Desktop.Ssh;
 using Xunit;
 
 namespace Tbox.Desktop.Tests;
@@ -48,6 +49,94 @@ public sealed class SshDeviceStoreTests : IDisposable
         }
         finally { store.Delete(); }
     }
+
+    [Fact]
+    public void InterruptedRevocationSuppressesThePreviousGrantWithoutStoringAnotherCredential()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
+        var store = new SshDeviceStore(Folder);
+        var previous = PendingGrant();
+        try
+        {
+            store.Save(JsonSerializer.Serialize(previous));
+            var existing = Directory.GetFiles(Folder);
+            foreach (var leaving in new[] { false, true })
+            {
+                // Simulate termination or a locked keychain after recording the decision
+                // but before replacing the credential containing FirstSync = true.
+                store.MarkRevocation(leaving);
+                store.MarkRevocation(leaving);
+                var restored = JsonSerializer.Deserialize<SshPageClient.Membership>(new SshDeviceStore(Folder).Load()!)!;
+                Assert.Null(restored.LocalAccount);
+                Assert.False(restored.FirstSync);
+                Assert.Equal(leaving, restored.Leaving);
+                Assert.Equal(previous.Device, restored.Device);
+                Assert.All(Directory.GetFiles(Folder).Except(existing), file => Assert.Equal(0, new FileInfo(file).Length));
+            }
+            var fresh = PendingGrant();
+            store.Save(JsonSerializer.Serialize(fresh));
+            Assert.Equal(fresh, JsonSerializer.Deserialize<SshPageClient.Membership>(new SshDeviceStore(Folder).Load()!));
+            Assert.Equal(existing, Directory.GetFiles(Folder));
+        }
+        finally { store.Delete(); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnwritableStorageStillPublishesRevocationAndWarnsAboutRestart(bool leaving)
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Folder, "blocked");
+        var revoked = PendingGrant().WithReceiver(null) with { Leaving = leaving };
+        var publishes = 0;
+        var error = await Assert.ThrowsAsync<SshMessageException>(() => SshPageClient.PersistRevocationAsync(
+            new SshDeviceStore(Folder), revoked, Task.CompletedTask, () =>
+            {
+                publishes++;
+                return Task.FromException(new HttpRequestException());
+            }));
+        Assert.Equal(1, publishes);
+        Assert.Contains("未能确认服务端撤销", error.Message);
+        Assert.Contains("重启后可能重新接收", error.Message);
+        Assert.Equal("blocked", File.ReadAllText(Folder));
+    }
+
+    [Fact]
+    public async Task ServerOnlyRevocationInvalidatesLogoutButCannotReplaceAnUnsavedOptOut()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
+        File.WriteAllText(Folder, "blocked");
+        var revoked = PendingGrant().WithReceiver(null);
+        Task Publish(bool leaving) => SshPageClient.PersistRevocationAsync(new SshDeviceStore(Folder),
+            revoked with { Leaving = leaving }, Task.CompletedTask, () => Task.CompletedTask);
+        var warning = await Assert.ThrowsAsync<SshMessageException>(() => Publish(false));
+        Assert.Contains("重启后可能重新接收", warning.Message);
+        await Publish(true);
+    }
+
+    [Fact]
+    public async Task FailedHelperStopCannotPreventCredentialReplacementOrServerNotification()
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
+        var store = new SshDeviceStore(Folder);
+        var previous = PendingGrant();
+        try
+        {
+            store.Save(JsonSerializer.Serialize(previous));
+            var revoked = previous.WithReceiver(null);
+            var publishes = 0;
+            await Assert.ThrowsAsync<IOException>(() => SshPageClient.PersistRevocationAsync(store, revoked,
+                Task.FromException(new IOException()), () => { publishes++; return Task.CompletedTask; }));
+            Assert.Equal(1, publishes);
+            Assert.Equal(revoked, JsonSerializer.Deserialize<SshPageClient.Membership>(new SshDeviceStore(Folder).Load()!));
+        }
+        finally { store.Delete(); }
+    }
+
+    private static SshPageClient.Membership PendingGrant() => new("https://test.invalid/", "https://net.invalid",
+        "tbox-local", new(Guid.NewGuid(), "owner", false, false), "Tbox",
+        new(Guid.NewGuid(), "1", Guid.NewGuid().ToString("N")), "501", FirstSync: true);
 
     [Fact]
     public void WindowsGrantsBelongOnlyToTheCurrentUserAfterCreationAndReplacement()

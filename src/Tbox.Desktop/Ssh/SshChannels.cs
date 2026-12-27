@@ -124,21 +124,22 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
 
     private void UpdateAliases(SshDirectory list)
     {
-        var remote = list.Devices.Where(d => !d.IsLocal && d.HostKey != null && d.LoginName != null)
-            .ToDictionary(d => d.DeviceId);
+        var remote = list.Devices.Where(d => !d.IsLocal).ToDictionary(d => d.DeviceId);
         foreach (var (id, old) in _listeners.ToArray())
         {
-            if (!remote.TryGetValue(id, out var next) || next.HostKey != old.Device.HostKey ||
-                next.LoginName != old.Device.LoginName || next.NodeId != old.Device.NodeId)
+            if (!remote.TryGetValue(id, out var next) || next.NodeId != old.Device.NodeId)
             {
                 CloseAlias(id);
                 Disconnect(id);
             }
-            else if (next.Alias != old.Device.Alias) CloseAlias(id);
+            // A peer disabling its receiver can still initiate connections to us.
+            // Its right to do so is checked separately against the source grants.
+            else if (next.HostKey != old.Device.HostKey || next.LoginName != old.Device.LoginName ||
+                next.Alias != old.Device.Alias) CloseAlias(id);
         }
         foreach (var (id, device) in remote)
         {
-            if (_listeners.ContainsKey(id)) continue;
+            if (device.HostKey == null || device.LoginName == null || _listeners.ContainsKey(id)) continue;
             var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start(8);
             _listeners.Add(id, (device, listener));

@@ -21,7 +21,7 @@ internal sealed record SshPageRequest(SshPageAction Action, string? DeviceId = n
 }
 
 internal sealed record SshLocalSettings(string Name = "", string Alias = "", bool Receive = false,
-    string Account = "", bool Unattended = false);
+    string Account = "");
 
 internal sealed record SshRemoteDevice(string Id, string Name, string Alias, string Platform, bool Online,
     string? Account = null, string? Session = null, string? Route = null, int? LatencyMs = null,
@@ -37,7 +37,6 @@ internal sealed record SshPageState
     public bool GitHubLinked { get; init; }
     public bool GoogleLinked { get; init; }
     public bool CanLinkAccounts { get; init; }
-    public bool SupportsUnattended { get; init; }
     public bool SupportsReceive { get; init; } = true;
     public string? Message { get; init; }
     public SshLocalSettings Local { get; init; } = new();

@@ -4,14 +4,97 @@ using Tbox.Desktop.Platform;
 using Tbox.Desktop.Ssh;
 using Tbox.Desktop.Views;
 using Xunit;
+using Membership = Tbox.Desktop.Ssh.SshPageClient.Membership;
 
 namespace Tbox.Desktop.Tests.Ssh;
 
 public class SshClientTests
 {
+    private static (Membership Member, SshDirectory Directory) NewDevice()
+    {
+        var profile = new SshProfile(Guid.NewGuid(), "owner", true, false);
+        var device = new SshEnrollment(Guid.NewGuid(), "42", Guid.NewGuid().ToString("N"));
+        var member = Membership.Enroll("https://test.invalid/", "https://net.invalid", "tbox-local",
+            profile, "GitHub", device);
+        var platform = OperatingSystem.IsWindows() ? "Windows" : "macOS";
+        var local = new SshDevice(device.DeviceId, device.NodeId, true, platform, "home", "Home", true,
+            "100.64.0.1", null, null, null);
+        return (member, new(7, [local], profile));
+    }
+
+    [Fact]
+    public void NewSignInDefaultsToTheCurrentAccountOnlyOnSupportedComputers()
+    {
+        var (member, directory) = NewDevice();
+        var restored = JsonSerializer.Deserialize<Membership>(JsonSerializer.Serialize(member))!;
+        if (SshReceiverAccount.Current() is not { } user)
+        {
+            Assert.Null(restored.LocalAccount);
+            Assert.Null(restored.InitialReceiver(directory));
+            return;
+        }
+        Assert.Equal(user.Id, restored.LocalAccount);
+        Assert.Equal(new SshLocalSettings("Home", "home", true, user.Login),
+            restored.InitialReceiver(directory));
+        Assert.Null(restored.InitialReceiver(directory with { Devices = [directory.Devices[0] with { Platform = "Other" }] }));
+        Assert.Null((restored with { Leaving = true }).InitialReceiver(directory));
+        Assert.Null((restored with { LocalAccount = "different" }).InitialReceiver(directory));
+        Assert.Null(restored.InitialReceiver(directory with { Devices = [directory.Devices[0] with { HostKey = "existing" }] }));
+        Assert.Throws<SshDeniedException>(() => restored.InitialReceiver(directory with
+            { Profile = directory.Profile with { OwnerId = Guid.NewGuid() } }));
+        Assert.Throws<SshDeniedException>(() => restored.InitialReceiver(directory with
+            { Devices = [directory.Devices[0] with { NodeId = "other" }] }));
+    }
+
+    [Fact]
+    public void ReopeningNeverPublishesANewGrantOrUndoesAnExplicitOptOut()
+    {
+        var (member, directory) = NewDevice();
+        var enabled = member.WithReceiver("501");
+        var disabled = enabled.WithReceiver(null);
+        var legacy = JsonSerializer.Serialize(new { member.Origin, member.Control, member.Hostname,
+            member.Profile, member.Provider, member.Device, LocalAccount = (string?)null, Leaving = false });
+        foreach (var (saved, expected) in new (string, string?)[]
+        {
+            (JsonSerializer.Serialize(enabled), "501"),
+            (JsonSerializer.Serialize(disabled), null),
+            (legacy, null)
+        })
+        {
+            var restored = JsonSerializer.Deserialize<Membership>(saved)!;
+            Assert.False(restored.FirstSync);
+            Assert.Null(restored.InitialReceiver(directory));
+            Assert.Equal(expected, restored.LocalAccount);
+        }
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => send(request);
+    }
+
+    [Theory]
+    [InlineData("administrator", false)]
+    [InlineData("Root", false)]
+    [InlineData("0", false)]
+    [InlineData("-name", false)]
+    [InlineData("two words", false)]
+    [InlineData("user.a_b", true)]
+    [InlineData("S-1-5-21-98765432-12345678-1001", true)]
+    public void ReceiverUsesTheSameAccountRestrictionsAsTheServer(string account, bool allowed)
+    {
+        Assert.Equal(allowed, SshReceiverAccount.ValidName(account));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, true)]
+    [InlineData(HttpStatusCode.Conflict, false)]
+    public async Task OnlyPermanentSettingsRejectionCancelsAutomaticOptIn(HttpStatusCode status, bool permanent)
+    {
+        using var api = new SshApi(new("https://test.invalid"), CancellationToken.None,
+            new Handler(_ => Task.FromResult(new HttpResponseMessage(status))));
+        var error = await Assert.ThrowsAsync<SshMessageException>(() => api.SendAsync("device/settings", new { }, "test"));
+        Assert.Equal(permanent, error.InvalidSettings);
     }
 
     [Theory]

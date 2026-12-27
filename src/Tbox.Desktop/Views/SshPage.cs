@@ -88,7 +88,10 @@ internal sealed partial class SshPage : UserControl
         chip.Background = Brush.Parse("#DFE6EF");
         var heading = Strong("连接我的电脑", 19);
         heading.Margin = new(0, 4, 0, 0);
-        var description = Ui.Description("登录后，在已授权的电脑之间使用 SSH。");
+        var description = Ui.Description(!_state.SupportsReceive
+            ? "当前系统账户仅能发起连接。请使用普通账户运行 Tbox。"
+            : "登录后，默认允许你已绑定的电脑通过 SSH 访问本机当前系统账户。可在「本机设置」中关闭。");
+        description.TextAlignment = TextAlignment.Center;
         description.Margin = new(0, -4, 0, 14);
         var panel = new StackPanel { Spacing = 10, Margin = new(0, 34, 0, 0), MaxWidth = 318,
             Children = { chip, heading, description } };
@@ -106,8 +109,7 @@ internal sealed partial class SshPage : UserControl
         var note = Ui.Description("仅限本人已关联的账号，无需注册。");
         note.TextAlignment = TextAlignment.Center;
         note.Margin = new(0, 8, 0, 0);
-        panel.Children.Add(note);
-        if (!_state.Configured) panel.Children.Add(Ui.Note(Unconfigured));
+        panel.Children.Add(_state.Configured ? note : Ui.Note(Unconfigured));
         return panel;
     }
 
@@ -118,9 +120,10 @@ internal sealed partial class SshPage : UserControl
         settings.Content = Ui.Row(Icon(IconKind.Sliders), Ui.Text("本机设置", 13));
         settings.Padding = new(11, 0);
         var status = Status(_isWindows ? "本机 · Windows" : "本机 · macOS", local.Receive, !_state.Online);
-        var detail = local.Receive
-            ? $"允许连接 · {local.Account}" + (local.Unattended ? " · 无人值守已开启" : "")
-            : _isWindows && !_state.SupportsReceive ? "Windows 目前只能发起连接，暂不支持接收。"
+        var detail = local.Receive && !_state.Online ? "等待核验接收权限 · " + local.Account
+            : local.Receive
+            ? $"允许连接 · {local.Account}"
+            : !_state.SupportsReceive ? "仅发起连接，请使用普通账户运行 Tbox"
             : "仅发起连接，未允许远程登录";
         var banner = new ToolBanner(_isWindows ? IconKind.Display : IconKind.Laptop, local.Name, detail, settings, status);
         banner.Title.MaxLines = 1;
@@ -260,8 +263,6 @@ internal sealed partial class SshPage : UserControl
         if (error == null) CloseDialog();
         Render();
         if (error != null) SetNotice(error, true);
-        else if (request.Action == SshPageAction.Login && _state is { SignedIn: true, SupportsReceive: true, Local.Receive: false })
-            ShowOnboarding();
     }
 
     private void SetNotice(string? message, bool error = false)

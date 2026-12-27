@@ -26,7 +26,10 @@ internal sealed record SshDirectory(long Revision, SshDevice[] Devices, SshProfi
 internal sealed record Removal(bool CleanupPending);
 internal sealed class SshEnrollmentPendingException : Exception;
 internal sealed class SshDeniedException : Exception;
-internal sealed class SshMessageException(string safeText) : Exception(safeText);
+internal sealed class SshMessageException(string safeText, bool invalidSettings = false) : Exception(safeText)
+{
+    public bool InvalidSettings { get; } = invalidSettings;
+}
 
 internal sealed class SshApi : IDisposable
 {
@@ -179,7 +182,7 @@ internal sealed class SshApi : IDisposable
             case HttpStatusCode.Conflict: throw new SshMessageException("设备信息已变化或别名已占用，请刷新后重试。");
             case HttpStatusCode.TooManyRequests: throw new SshMessageException("登录过于频繁，请稍后重试。");
             case HttpStatusCode.Unauthorized: throw new SshMessageException("账号或密码不正确，或登录已过期。");
-            case HttpStatusCode.BadRequest: throw new SshMessageException("登录或设备设置无效，请检查后重试。");
+            case HttpStatusCode.BadRequest: throw new SshMessageException("登录或设备设置无效，请检查后重试。", route == "device/settings");
             default: throw new HttpRequestException();
         }
     }

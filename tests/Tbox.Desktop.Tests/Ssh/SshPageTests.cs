@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
@@ -17,6 +18,34 @@ namespace Tbox.Desktop.Tests.Ssh;
 
 public sealed class SshPageTests
 {
+    [AvaloniaFact]
+    public void LoginAndDeviceFieldsCenterTheEmptyCaretAndTypedText()
+    {
+        static void CheckLine(TextBox input)
+        {
+            var presenter = Assert.Single(input.GetVisualDescendants().OfType<TextPresenter>());
+            var center = presenter.TranslatePoint(new Point(0, presenter.TextLayout.Height / 2), input)!.Value.Y;
+            Assert.InRange(center, input.Bounds.Height / 2 - 1, input.Bounds.Height / 2 + 1);
+        }
+
+        using var view = new Page(new() { Configured = true });
+        view.Click("使用 Tbox 账号登录");
+        view.Find<TextBox>("Tbox 账号").Focus();
+        view.CheckWidth("ssh-login-empty");
+        foreach (var name in new[] { "Tbox 账号", "密码" })
+        {
+            var input = view.Find<TextBox>(name);
+            CheckLine(input);
+            view.Type(input, "test");
+            CheckLine(input);
+        }
+        view.Click("取消");
+        using var settings = new Page(SignedIn());
+        settings.Click("本机设置");
+        CheckLine(settings.Find<TextBox>("设备名称"));
+        CheckLine(settings.Find<TextBox>("SSH 别名"));
+    }
+
     [AvaloniaFact]
     public void UnconfiguredServiceNeverAcceptsCredentialsOrDisplaysPrivateDevices()
     {
@@ -171,16 +200,73 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
-    public void WindowsCanInitiateConnectionsWithoutOfferingUnsupportedReceiverOrUnattendedAccess()
+    public void BothPlatformsExplainDefaultAccessBeforeLoginAndOpenDevicesWithoutAnExtraPrompt()
     {
-        using var view = new Page(SignedIn() with { SupportsReceive = false, Accounts = [] }, isWindows: true);
-        Assert.True(view.HasText("Windows 目前只能发起连接，暂不支持接收。"));
+        foreach (var windows in new[] { true, false })
+        foreach (var receive in new[] { true, false })
+        {
+            var state = SignedIn();
+            using var view = new Page(new() { Configured = true }, isWindows: windows)
+            {
+                LoginResult = state with { Local = state.Local with { Receive = receive, Account = receive ? "owner" : "" } }
+            };
+            Assert.True(view.HasText("登录后，默认允许你已绑定的电脑通过 SSH 访问本机当前系统账户。可在「本机设置」中关闭。"));
+            view.Click("使用 GitHub 登录");
+            Assert.True(view.HasText("其他电脑"));
+            Assert.True(view.HasText(receive ? "允许连接 · owner" : "仅发起连接，未允许远程登录"));
+            Assert.False(view.HasText("允许其他电脑连接本机？"));
+            Assert.Single(view.Requests);
+        }
+    }
+
+    [AvaloniaFact]
+    public void MacCanStopReceivingWithoutChangingOutgoingConnections()
+    {
+        var state = SignedIn();
+        using var view = new Page(state with { Local = state.Local with { Receive = true, Account = "owner" } });
+        view.Click("本机设置");
+        var toggle = view.Find<ToggleSwitch>("允许连接本机");
+        Assert.True(toggle.IsChecked);
+        Assert.Equal("owner", view.Find<ComboBox>("允许登录的系统账户").SelectedItem);
+        Assert.True(view.HasText("仅允许你已绑定的电脑在 Tbox 运行期间连接。关闭主窗口仍可接收，退出 Tbox 即停止。"));
+        Assert.Equal(1, view.VisibleSwitchCount);
+        view.CheckWidth("ssh-settings-enabled");
+        toggle.IsChecked = false;
+        view.Click("保存");
+        Assert.Empty(view.Requests);
+        view.Click("确认停止");
+        Assert.Equal(new SshPageRequest(SshPageAction.SaveSettings, Settings: state.Local), Assert.Single(view.Requests));
+        view.Update(state);
+        Assert.True(view.HasText("仅发起连接，未允许远程登录"));
+        Assert.True(view.Find<Button>("连接 书房").IsEnabled);
+    }
+
+    [AvaloniaFact]
+    public void ElevatedWindowsSessionCanInitiateConnectionsButCannotAcceptThem()
+    {
+        using var view = new Page(new() { Configured = true, SupportsReceive = false }, isWindows: true);
+        Assert.True(view.HasText("当前系统账户仅能发起连接。请使用普通账户运行 Tbox。"));
+        view.Update(SignedIn() with { SupportsReceive = false, Accounts = [] });
+        Assert.True(view.HasText("仅发起连接，请使用普通账户运行 Tbox"));
         Assert.True(view.Find<Button>("连接 书房").IsEnabled);
         view.Click("本机设置");
         Assert.False(view.Find<ToggleSwitch>("允许连接本机").IsEnabled);
-        Assert.True(view.HasText("此电脑暂不支持接收远程登录。"));
-        Assert.False(view.Find<ToggleSwitch>("无人值守").IsEnabled);
-        Assert.True(view.HasText("此电脑暂不支持无人值守。"));
+        Assert.True(view.HasText("请用普通权限运行 Tbox。系统账户短名仅支持字母、数字、下划线、点和连字符。"));
+        Assert.Equal(1, view.VisibleSwitchCount);
+    }
+
+    [AvaloniaFact]
+    public void PendingReceiverCanBeCancelledBeforeTheFirstRefresh()
+    {
+        var state = SignedIn();
+        using var view = new Page(state with { Online = false,
+            Local = state.Local with { Receive = true, Account = "owner" } }, isWindows: true);
+        Assert.True(view.HasText("等待核验接收权限 · owner"));
+        view.Click("本机设置");
+        view.Find<ToggleSwitch>("允许连接本机").IsChecked = false;
+        view.Click("保存");
+        view.Click("确认停止");
+        Assert.False(Assert.Single(view.Requests).Settings!.Receive);
     }
 
     [AvaloniaFact]
@@ -188,7 +274,6 @@ public sealed class SshPageTests
     {
         using var view = new Page(SignedIn());
         view.Click("本机设置");
-        Assert.True(view.HasText("仅允许我已绑定的电脑登录。关闭窗口后仍可接收，需保持系统登录、电脑唤醒且 Tbox 运行。"));
         var alias = view.Find<TextBox>("SSH 别名");
         foreach (var invalid in new[] { "OFFICE", "localhost", "123", "-option", "bad alias" })
         {
@@ -198,9 +283,8 @@ public sealed class SshPageTests
         }
         alias.Text = "My-Mac";
         view.Find<ToggleSwitch>("允许连接本机").IsChecked = true;
-        view.Find<ComboBox>("允许登录的系统账户").SelectedItem = "owner";
-        Assert.False(view.Find<ToggleSwitch>("无人值守").IsEnabled);
-        Assert.True(view.HasText("此电脑暂不支持无人值守。"));
+        Assert.Equal("owner", view.Find<ComboBox>("允许登录的系统账户").SelectedItem);
+        Assert.Equal(1, view.VisibleSwitchCount);
         view.CheckWidth("ssh-settings");
         view.Click("保存");
         Assert.Empty(view.Requests);
@@ -231,6 +315,7 @@ public sealed class SshPageTests
         private readonly Window _window;
         private readonly SshPage _page;
         public SshPageState State { get; private set; }
+        public SshPageState? LoginResult { get; init; }
         public string? Error { get; set; }
         public List<SshPageRequest> Requests { get; } = [];
         public event Action? Changed;
@@ -257,6 +342,7 @@ public sealed class SshPageTests
         public Task<string?> ExecuteAsync(SshPageRequest request)
         {
             Requests.Add(request);
+            if (request.Action == SshPageAction.Login && LoginResult is not null) State = LoginResult;
             Changed?.Invoke();
             return Task.FromResult(Error);
         }
@@ -268,6 +354,7 @@ public sealed class SshPageTests
             _window.GetVisualDescendants().OfType<T>().Where(item => item.IsEffectivelyVisible);
         public T Find<T>(string name) where T : Control =>
             Assert.Single(Visible<T>(), item => AutomationProperties.GetName(item) == name);
+        public int VisibleSwitchCount => Visible<ToggleSwitch>().Count();
         public bool HasText(string text) => Visible<TextBlock>().Any(label => label.Text == text);
 
         public MenuItem MenuItem(SshRemoteDevice device, string label)

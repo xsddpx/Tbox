@@ -312,6 +312,12 @@ public sealed class MainWindowTests
         {
             Click(main, label, sidebar: true);
             Assert.Equal(page, main.CurrentPage);
+            if (page == MainPage.Ssh)
+            {
+                Layout(main);
+                Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(),
+                    text => text.IsEffectivelyVisible && text.Text == "尚未配置 SSH 互连服务，暂时无法登录。");
+            }
         }
         // The theme switch is gone; Tbox UI 3.0 is light only.
         Assert.DoesNotContain(main.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible);

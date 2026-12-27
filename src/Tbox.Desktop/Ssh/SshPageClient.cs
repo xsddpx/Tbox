@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Text.Json;
 using Avalonia.Threading;
 using Tbox.Desktop.Platform;
-using Tbox.Desktop.Platform.MacOS.Ssh;
 using Tbox.Desktop.Views;
 
 namespace Tbox.Desktop.Ssh;
@@ -11,10 +10,39 @@ namespace Tbox.Desktop.Ssh;
 // redirect a password or a stored device credential to a different issuer.
 internal sealed class SshPageClient : ISshPageService, IDisposable
 {
-    private sealed record Membership(string Origin, string Control, string Hostname,
-        SshProfile Profile, string Provider, SshEnrollment Device, string? LocalAccount, bool Leaving = false)
+    internal sealed record Membership(string Origin, string Control, string Hostname,
+        SshProfile Profile, string Provider, SshEnrollment Device, string? LocalAccount, bool Leaving = false,
+        bool FirstSync = false)
     {
         public override string ToString() => nameof(Membership);
+
+        // Only a new sign-in opts in. Restoring a previous grant must never undo a local opt-out.
+        public static Membership Enroll(string origin, string control, string hostname, SshProfile profile,
+            string provider, SshEnrollment device)
+        {
+            var account = SshReceiverAccount.Current()?.Id;
+            return new(origin, control, hostname, profile, provider, device, account, FirstSync: account != null);
+        }
+
+        public SshDevice LocalDevice(SshDirectory directory)
+        {
+            if (directory.Profile.OwnerId != Profile.OwnerId) throw new SshDeniedException();
+            var local = directory.Devices.Single(d => d.IsLocal);
+            if (local.DeviceId != Device.DeviceId || local.NodeId != Device.NodeId) throw new SshDeniedException();
+            return local;
+        }
+
+        public SshLocalSettings? InitialReceiver(SshDirectory directory)
+        {
+            if (!FirstSync || Leaving || SshReceiverAccount.Current() is not { } user || LocalAccount != user.Id)
+                return null;
+            var local = LocalDevice(directory);
+            // An interrupted request may already have succeeded. Never replace an existing identity.
+            return local is { HostKey: null, LoginName: null } && local.Platform == user.Platform
+                ? new(local.Name, local.Alias, true, user.Login) : null;
+        }
+
+        public Membership WithReceiver(string? account) => this with { LocalAccount = account, FirstSync = false };
     }
 
     private readonly CancellationTokenSource _stop = new();
@@ -22,6 +50,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     private readonly Uri? _origin;
     private readonly string _root;
     private readonly SshDeviceStore _store;
+    private readonly SshReceiverAccount? _user = SshReceiverAccount.Current();
     private SshApi? _api;
     private Membership? _member;
     private SshNetwork? _network;
@@ -43,7 +72,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             endpoint.Scheme != "https" || endpoint.UserInfo.Length != 0 ||
             endpoint.GetLeftPart(UriPartial.Authority) != origin) return;
         _origin = endpoint;
-        State = new() { Configured = true };
+        State = new() { Configured = true, SupportsReceive = _user != null };
         Dispatcher.UIThread.Post(() => _ = MonitorAsync());
     }
 
@@ -147,13 +176,15 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     }
 
     private Guid? Target(string? id) => Guid.TryParse(id, out var value) && State.Devices.Any(d => d.Id == id) ? value : null;
-    private static SshPageState SignedIn(Membership m) => new()
+    private SshPageState SignedIn(Membership m) => new()
     {
         Configured = true, SignedIn = true, Username = m.Profile.Username, Provider = m.Provider,
         GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
-        CanLinkAccounts = true, SupportsReceive = OperatingSystem.IsMacOS(),
-        Accounts = OperatingSystem.IsMacOS() ? [MacSshReceiver.CurrentUserName] : [],
-        Local = new(Environment.MachineName, m.Hostname)
+        CanLinkAccounts = true, SupportsReceive = _user != null,
+        Accounts = _user != null ? [_user.Login] : [],
+        Local = !m.Leaving && _user != null && m.LocalAccount == _user.Id
+            ? new(Environment.MachineName, m.Hostname, true, _user.Login)
+            : new(Environment.MachineName, m.Hostname)
     };
 
     private void Prepare(string hostname)
@@ -192,7 +223,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         {
             if (device.NodeId != _network.NodeId || profile.OwnerId == Guid.Empty || device.DeviceId == Guid.Empty)
                 throw new InvalidDataException();
-            var membership = new Membership(_origin!.AbsoluteUri, ticket.Control, hostname, profile, request.Provider!, device, null);
+            var membership = Membership.Enroll(_origin!.AbsoluteUri, ticket.Control, hostname, profile, request.Provider!, device);
             _store.Save(JsonSerializer.Serialize(membership));
             _member = membership;
         });
@@ -211,25 +242,41 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             await _network!.StartAsync(Path.Combine(_root, m.Hostname), m.Hostname, m.Control, "");
         }
         if (_network.NodeId != m.Device.NodeId) throw new SshDeniedException();
-        _channels ??= new(_network, _api!, m.Device, m.Profile.OwnerId, _ssh!,
-            OperatingSystem.IsMacOS() ? MacSshReceiver.RunAsync : null);
+        _channels ??= new(_network, _api!, m.Device, m.Profile.OwnerId, _ssh!, _user?.Run);
         var directory = await _channels.ReadDirectoryAsync();
-        if (directory.Profile.OwnerId != m.Profile.OwnerId) throw new SshDeniedException();
-        var local = directory.Devices.Single(d => d.IsLocal);
-        if (local.DeviceId != m.Device.DeviceId || local.NodeId != m.Device.NodeId) throw new SshDeniedException();
-        var receive = OperatingSystem.IsMacOS() && local.HostKey != null && m.LocalAccount != null &&
-            m.LocalAccount == MacSshReceiver.CurrentAccountId && local.LoginName == MacSshReceiver.CurrentUserName &&
+        string? notice = null;
+        if (m.InitialReceiver(directory) is { } initial)
+        {
+            _revision = directory.Revision;
+            try
+            {
+                await SaveAsync(initial);
+                m = _member!;
+                directory = await _channels.ReadDirectoryAsync();
+            }
+            catch (SshMessageException error) when (error.InvalidSettings)
+            {
+                // A permanent refusal must not prevent using this computer as a client.
+                m = m.WithReceiver(null);
+                _store.Save(JsonSerializer.Serialize(m));
+                _member = m;
+                notice = "未能自动开启接收，请在本机设置中检查账户和别名。";
+            }
+        }
+        var local = m.LocalDevice(directory);
+        var receive = _user != null && local.Platform == _user.Platform && local.HostKey != null &&
+            m.LocalAccount == _user.Id && local.LoginName == _user.Login &&
             local.HostKey == await _ssh!.GenerateAsync(true, _stop.Token);
         _revision = directory.Revision;
         await _channels.UpdateAsync(directory, receive ? m.LocalAccount : null);
-        if (directory.Profile != m.Profile)
+        if (directory.Profile != m.Profile || m.FirstSync)
         {
-            _member = m = m with { Profile = directory.Profile };
+            _member = m = m with { Profile = directory.Profile, FirstSync = false };
             _store.Save(JsonSerializer.Serialize(m));
         }
         State = State with
         {
-            Online = true, Message = _channels.AliasWarning, GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
+            Online = true, Message = _channels.AliasWarning ?? notice, GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
             Local = new(local.Name, local.Alias, receive, receive ? local.LoginName! : ""),
             Devices = directory.Devices.Where(d => !d.IsLocal).Select(d => new SshRemoteDevice(d.DeviceId.ToString(),
                 d.Name, d.Alias, d.Platform, d.Online, d.LoginName, _channels.IsActive(d.DeviceId) ? "SSH" : null,
@@ -241,29 +288,31 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     private async Task SaveAsync(SshLocalSettings settings)
     {
         var m = _member!;
-        if (!SshOpenSsh.ValidAlias(settings.Alias) || settings.Unattended ||
-            settings.Receive && (!OperatingSystem.IsMacOS() || settings.Account != MacSshReceiver.CurrentUserName))
+        if (!SshOpenSsh.ValidAlias(settings.Alias) ||
+            settings.Receive && (_user == null || settings.Account != _user.Login))
             throw new SshMessageException("请选择本机可授权的账户和有效别名。");
         if (!settings.Receive && m.LocalAccount != null)
         {
             var stop = _channels?.StopReceiverAsync() ?? Task.CompletedTask;
-            _member = m = m with { LocalAccount = null };
+            _member = m = m.WithReceiver(null);
             State = State with { Local = State.Local with { Receive = false, Account = "" } };
-            // Persist revocation even if the network helper is unavailable.
-            try { _store.Save(JsonSerializer.Serialize(m)); }
-            finally { await stop; }
+            await PersistRevocationAsync(_store, m, stop, () => SendSettingsAsync(settings, m, null, null));
+            return;
         }
-        string? account = settings.Receive && OperatingSystem.IsMacOS() ? MacSshReceiver.CurrentAccountId : null;
+        var account = settings.Receive ? _user!.Id : null;
         var host = settings.Receive ? await _ssh!.GenerateAsync(true, _stop.Token) : null;
-        await _api!.SendAsync("device/settings", new
-        {
-            revision = _revision, settings.Name, settings.Alias, settings.Receive, settings.Unattended,
-            loginName = settings.Account, systemAccountId = account, hostKey = host
-        }, m.Device.Token);
-        var updated = m with { LocalAccount = account };
+        await SendSettingsAsync(settings, m, account, host);
+        var updated = m.WithReceiver(account);
         _store.Save(JsonSerializer.Serialize(updated));
         _member = updated;
     }
+
+    private Task SendSettingsAsync(SshLocalSettings settings, Membership m, string? account, string? host) =>
+        _api!.SendAsync("device/settings", new
+        {
+            revision = _revision, settings.Name, settings.Alias, settings.Receive, unattended = false,
+            loginName = settings.Account, systemAccountId = account, hostKey = host
+        }, m.Device.Token);
 
     private Task<Removal> RemoveAsync(Guid id) =>
         _api!.PostAsync<Removal>("device/remove", new { revision = _revision, deviceId = id }, _member!.Device.Token);
@@ -274,12 +323,42 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         _channels = null;
         _network?.Dispose();
         _network = null;
-        _member = _member! with { Leaving = true, LocalAccount = null };
+        _member = _member!.WithReceiver(null) with { Leaving = true };
         State = State with { Local = State.Local with { Receive = false, Account = "" }, Online = false,
             Message = "已关闭本机连接。正在等待服务确认移除，恢复后会自动重试。" };
-        _store.Save(JsonSerializer.Serialize(_member));
-        await _api!.SendAsync("device/logout", new { }, _member.Device.Token);
+        await PersistRevocationAsync(_store, _member, Task.CompletedTask,
+            () => _api!.SendAsync("device/logout", new { }, _member.Device.Token));
         Forget();
+    }
+
+    internal static async Task PersistRevocationAsync(SshDeviceStore store, Membership revoked, Task stop, Func<Task> publish)
+    {
+        if (revoked.LocalAccount != null || revoked.FirstSync) throw new InvalidOperationException();
+        var durable = false;
+        try
+        {
+            store.MarkRevocation(revoked.Leaving);
+            durable = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        try
+        {
+            store.Save(JsonSerializer.Serialize(revoked));
+            durable = true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+
+        // A failed local write or helper command must not prevent the remote revocation.
+        const string warning = "本次运行已停止接收，但无法保存关闭状态。重启后可能重新接收，请检查本机凭据权限并重试。";
+        var request = publish();
+        try { await Task.WhenAll(request, stop); }
+        catch (Exception error) when (!durable && error is not SshDeniedException)
+        {
+            throw new SshMessageException(request.IsCompletedSuccessfully ? warning : "未能确认服务端撤销。" + warning);
+        }
+        // Successful logout invalidates the entire token. Disabling just the receiver
+        // does not, so a stale, unsaved FirstSync flag is still a risk on restart.
+        if (!durable && !revoked.Leaving) throw new SshMessageException(warning);
     }
 
     private void ResetTransport()
@@ -296,7 +375,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     {
         ResetTransport();
         _member = null;
-        State = new() { Configured = _origin != null };
+        State = new() { Configured = _origin != null, SupportsReceive = _user != null };
         _store.Delete();
     }
 

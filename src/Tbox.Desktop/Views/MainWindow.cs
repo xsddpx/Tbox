@@ -93,7 +93,7 @@ public sealed class MainWindow : Window
     private readonly UpdateCard _update;
     private readonly ModelServicesPage _models;
     private readonly TranslationPage _translation;
-    private readonly Ssh.SshPageClient _ssh = new();
+    private readonly ISshPageService? _ssh;
     internal VideoConverterView Converter { get; }
     internal ImageResizerView ImageResizer { get; }
 
@@ -102,8 +102,11 @@ public sealed class MainWindow : Window
     internal ScrollViewer CurrentPageView => _pages[CurrentPage];
     internal IReadOnlyList<string> RecentPaths => _recentFiles.Select(file => file.Path).ToArray();
 
-    public MainWindow(DesktopController controller)
+    public MainWindow(DesktopController controller) : this(controller, null) { }
+
+    internal MainWindow(DesktopController controller, ISshPageService? ssh)
     {
+        _ssh = ssh;
         _controller = controller;
         Ui.Configure(this, "Tbox", DefaultWidth, DefaultHeight);
         MinWidth = MinimumWidth; MinHeight = MinimumHeight;
@@ -188,7 +191,7 @@ public sealed class MainWindow : Window
                 Hide();
             }
         };
-        Closed += (_, _) => { ImageResizer.CancelPendingWork(); _ssh.Dispose(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
+        Closed += (_, _) => { ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
         PropertyChanged += (_, args) => { if (args.Property == IsVisibleProperty && !IsVisible) { _models.Leave(); _translation.Leave(); Converter.Pause(); } };
         Activated += (_, _) =>
         {

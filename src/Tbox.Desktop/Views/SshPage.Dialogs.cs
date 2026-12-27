@@ -47,10 +47,6 @@ internal sealed partial class SshPage
         if (username.IsEnabled) username.Focus();
     }
 
-    private void ShowOnboarding() => Dialog("允许其他电脑连接本机？",
-        Ui.Description("你可以先只连接其他电脑。允许远程登录时，需选择本机的系统账户。"),
-        Ui.Button("仅发起连接", CloseDialog), Ui.Primary("设置本机", () => ShowSettings(_state.Local with { Receive = true })));
-
     private void ShowProfile()
     {
         Control Provider(string name, bool linked)
@@ -78,38 +74,25 @@ internal sealed partial class SshPage
         var name = Input("设备名称", draft.Name, 50);
         var alias = Input("SSH 别名", draft.Alias, 48);
         var receive = Switch("允许连接本机", draft.Receive);
-        var unattended = Switch("无人值守", draft.Unattended);
+        receive.IsEnabled = _state.SupportsReceive || _state.Local.Receive;
         var accounts = new ComboBox { ItemsSource = _state.Accounts, HorizontalAlignment = HorizontalAlignment.Stretch,
-            PlaceholderText = "请选择系统账户", SelectedItem = draft.Account, FontSize = 13 };
+            PlaceholderText = "请选择系统账户", FontSize = 13,
+            SelectedItem = _state.Accounts.Count == 1 ? _state.Accounts[0] : draft.Account };
         AutomationProperties.SetName(accounts, "允许登录的系统账户");
         var accountField = Field("允许登录的系统账户", accounts);
-        var note = Ui.Note("启用时需要系统授权。睡眠或关机时无法保证连接。");
+        accountField.IsVisible = receive.IsChecked == true;
+        receive.IsCheckedChanged += (_, _) => accountField.IsVisible = receive.IsChecked == true;
         var save = Ui.Primary("保存", () =>
         {
-            var value = new SshLocalSettings(name.Text?.Trim() ?? "", alias.Text?.Trim().ToLowerInvariant() ?? "",
-                receive.IsChecked == true, accounts.SelectedItem as string ?? "", unattended.IsChecked == true);
-            Save(value);
+            var enabled = receive.IsChecked == true;
+            Save(new SshLocalSettings(name.Text?.Trim() ?? "", alias.Text?.Trim().ToLowerInvariant() ?? "",
+                enabled, enabled ? accounts.SelectedItem as string ?? "" : ""));
         });
-        void UpdateChoices()
-        {
-            receive.IsEnabled = _state.SupportsReceive || _state.Local.Receive;
-            accountField.IsVisible = receive.IsChecked == true;
-            unattended.IsEnabled = accountField.IsVisible && (_state.SupportsUnattended || _state.Local.Unattended);
-            if (!accountField.IsVisible) unattended.IsChecked = false;
-            note.IsVisible = unattended.IsChecked == true;
-            save.Content = note.IsVisible && !_state.Local.Unattended ? "授权并保存" : "保存";
-            AutomationProperties.SetName(save, (string)save.Content);
-        }
-        receive.IsCheckedChanged += (_, _) => UpdateChoices();
-        unattended.IsCheckedChanged += (_, _) => UpdateChoices();
-        UpdateChoices();
         var receiveHint = _state.SupportsReceive
-            ? "仅允许我已绑定的电脑登录。关闭窗口后仍可接收，需保持系统登录、电脑唤醒且 Tbox 运行。"
-            : "此电脑暂不支持接收远程登录。";
-        var unattendedHint = _state.SupportsUnattended ? "重启后无需登录桌面。需系统盘已解锁且已联网。" : "此电脑暂不支持无人值守。";
+            ? "仅允许你已绑定的电脑在 Tbox 运行期间连接。关闭主窗口仍可接收，退出 Tbox 即停止。"
+            : "请用普通权限运行 Tbox。系统账户短名仅支持字母、数字、下划线、点和连字符。";
         Dialog("本机设置", Fields(Field("设备名称", name), Field("SSH 别名", alias),
-            Row("允许连接本机", receive, receiveHint), accountField,
-            Row("无人值守", unattended, unattendedHint), note), Cancel(), save);
+            Row("允许连接本机", receive, receiveHint), accountField), Cancel(), save);
     }
 
     private void Save(SshLocalSettings value)
@@ -124,13 +107,11 @@ internal sealed partial class SshPage
         if (value.Receive && !_state.Accounts.Contains(value.Account)) { SetNotice("请选择允许登录的系统账户。", true); return; }
         void Apply() => Run(new(SshPageAction.SaveSettings, Settings: value));
         var back = Ui.Button("返回", () => ShowSettings(value));
-        if (value.Receive && (!local.Receive || value.Account != local.Account || value.Unattended && !local.Unattended))
-        {
-            Dialog("确认本机授权", Ui.Description($"仅允许你的设备以「{value.Account}」身份登录此电脑。" +
-                (value.Unattended ? "无人值守需要启用后台服务。" : "")), back, Ui.Primary("确认允许", Apply));
-        }
+        if (value.Receive && (!local.Receive || value.Account != local.Account))
+            Dialog("确认本机授权", Ui.Description($"仅允许你的设备以「{value.Account}」身份登录此电脑。"),
+                back, Ui.Primary("确认允许", Apply));
         else if (!value.Receive && local.Receive)
-            Dialog("停止接收连接？", Ui.Description("本机将停止接受远程登录并关闭无人值守。仍可从本机连接其他电脑。"),
+            Dialog("停止接收连接？", Ui.Description("本机将停止接收远程登录。仍可从本机连接其他电脑。"),
                 back, Danger("确认停止", Apply, true));
         else Apply();
     }
@@ -181,7 +162,11 @@ internal sealed partial class SshPage
 
     private static TextBox Input(string label, string value, int maxLength = 0)
     {
-        var input = new TextBox { Text = value, MaxLength = maxLength, MinHeight = 36, FontSize = 13 };
+        var input = new TextBox
+        {
+            Text = value, MaxLength = maxLength, MinHeight = 36, FontSize = 13,
+            VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(10, 0)
+        };
         AutomationProperties.SetName(input, label);
         return input;
     }

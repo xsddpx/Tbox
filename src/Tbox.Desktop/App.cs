@@ -36,7 +36,10 @@ public sealed class App : Application
                 : throw new PlatformNotSupportedException("当前支持 macOS 和 Windows。Windows 请使用 Windows 目标构建。");
 #endif
             _controller = new DesktopController(platform, lifetime);
-            var main = new MainWindow(_controller);
+            // Only the normal app lifetime owns the device grant and network helper.
+            // Package smoke tests and isolated window previews must not open the user's keychain.
+            var ssh = lifetime.Args?.Contains("--smoke-test") == true ? null : new Ssh.SshPageClient();
+            var main = new MainWindow(_controller, ssh);
             // Not lifetime.MainWindow: Avalonia shows that window at startup, and Tbox starts in the tray.
             _controller.Main = main;
             var activation = this.TryGetFeature<IActivatableLifetime>();
@@ -57,6 +60,7 @@ public sealed class App : Application
             _controller.ShortcutsChanged += () => RetitleMenu(menu);
             lifetime.Exit += (_, _) =>
             {
+                ssh?.Dispose();
                 if (activation is not null) activation.Activated -= OnActivated;
                 _tray?.Dispose(); _statusItem?.Dispose(); _controller.Dispose();
             };

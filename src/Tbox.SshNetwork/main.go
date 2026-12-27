@@ -1,5 +1,5 @@
 // Tbox.SshNetwork is a child of the desktop app. Control messages only travel
-// over inherited pipes. SSH stays end-to-end encrypted between OpenSSH peers.
+// over inherited pipes. SSH stays end-to-end encrypted between the two peers.
 package main
 
 import (
@@ -223,6 +223,12 @@ func run() bool {
 }
 func main() {
 	log.SetOutput(io.Discard)
+	if len(os.Args) != 1 {
+		if len(os.Args) == 2 && os.Args[1] == "--receive" && runReceiver() {
+			return
+		}
+		os.Exit(1)
+	}
 	if !run() {
 		os.Exit(1)
 	}

@@ -152,6 +152,28 @@ public sealed class SshChannelTests
     }
 
     [Fact]
+    public async Task PeerDisablingItsOwnReceiverKeepsItsAuthorizedIncomingSessionsUntilRevoked()
+    {
+        using var host = new Host();
+        host.Devices = [host.Remote];
+        await host.RefreshAsync();
+        var active = host.Connect(host.A);
+        Assert.True(host.Channels.HasAlias(host.A.DeviceId));
+        host.Devices = [host.Remote with { HostKey = null, LoginName = null }];
+        host.Snapshot = host.Snapshot with { Revision = 2 };
+        await host.RefreshAsync();
+        Assert.False(host.Channels.HasAlias(host.A.DeviceId));
+        Assert.False(active.IsCompleted);
+        var second = host.Connect(host.A);
+        Assert.Equal(2, host.Started);
+        host.Devices = [];
+        host.Snapshot = host.Snapshot with { Revision = 3, Sources = [host.B] };
+        await host.RefreshAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => active.WaitAsync(TimeSpan.FromSeconds(1)));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
     public async Task LocalDisableRevokesBeforeTheNetworkHelperAcknowledgesIt()
     {
         using var host = new Host();
