@@ -31,18 +31,22 @@ internal sealed class SshDeviceStore(string directory)
             else if (OperatingSystem.IsWindows())
             {
                 var encrypted = Dpapi(data, true);
-                var temporary = PathOnWindows + "." + Guid.NewGuid().ToString("N");
+                var temporary = new FileInfo(PathOnWindows + "." + Guid.NewGuid().ToString("N"));
+                var security = new FileSecurity();
+                SetPrivateAcl(security);
+                var stream = temporary.Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096,
+                    FileOptions.None, security);
                 try
                 {
-                    using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    using (stream)
                     {
                         stream.Write(encrypted);
                         stream.Flush(true);
                     }
-                    RequirePrivateAcl(new FileInfo(temporary).GetAccessControl());
-                    File.Move(temporary, PathOnWindows, true);
+                    RequirePrivateAcl(temporary.GetAccessControl());
+                    File.Move(temporary.FullName, PathOnWindows, true);
                 }
-                finally { File.Delete(temporary); }
+                finally { temporary.Delete(); }
             }
         }
         finally { CryptographicOperations.ZeroMemory(data); }
@@ -88,11 +92,8 @@ internal sealed class SshDeviceStore(string directory)
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         if (!_folder.Exists)
         {
-            using var identity = WindowsIdentity.GetCurrent();
             var security = new DirectorySecurity();
-            security.SetAccessRuleProtection(true, false);
-            security.AddAccessRule(new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl,
-                InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            SetPrivateAcl(security);
             _folder.Create(security);
         }
         RequirePrivateAcl(_folder.GetAccessControl());
@@ -101,6 +102,20 @@ internal sealed class SshDeviceStore(string directory)
         if (!file.Exists) return create;
         RequirePrivateAcl(file.GetAccessControl());
         return true;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void SetPrivateAcl(FileSystemSecurity security)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var owner = identity.User ?? throw Denied();
+        // An elevated token can default to the Administrators group as the owner.
+        security.SetOwner(owner);
+        security.SetAccessRuleProtection(true, false);
+        var inheritance = security is DirectorySecurity
+            ? InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit : InheritanceFlags.None;
+        security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.FullControl,
+            inheritance, PropagationFlags.None, AccessControlType.Allow));
     }
 
     [SupportedOSPlatform("windows")]

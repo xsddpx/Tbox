@@ -9,9 +9,9 @@
     <Platform Condition="'$(TboxWindows)' == 'true' and ('$(Platform)' == '' or '$(Platform)' == 'AnyCPU')">x64</Platform>
     <PlatformTarget Condition="'$(TboxWindows)' == 'true'">$(Platform)</PlatformTarget>
     <TboxSshOrigin Condition="'$(TboxSshOrigin)' == ''">https://tbox.xsddpx.com</TboxSshOrigin>
-    <Version>1.1.205</Version>
-    <AssemblyVersion>1.1.205.0</AssemblyVersion>
-    <FileVersion>1.1.205.0</FileVersion>
+    <Version>1.1.206</Version>
+    <AssemblyVersion>1.1.206.0</AssemblyVersion>
+    <FileVersion>1.1.206.0</FileVersion>
     <TboxWindowsFfmpegRoot>$(MSBuildThisFileDirectory)../../TEMP/media-runtime/windows</TboxWindowsFfmpegRoot>
     <ApplicationIcon Condition="'$(TboxWindows)' == 'true'">Assets/Tbox.ico</ApplicationIcon>
     <ApplicationManifest Condition="'$(TboxWindows)' == 'true'">Platform/windows/app.manifest</ApplicationManifest>
@@ -47,6 +47,14 @@
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
     <Content Include="$(TboxWindowsFfmpegRoot)/**" Link="ThirdParty/FFmpeg/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(TboxWindows)' != 'true'">
+    <Content Include="../../TEMP/openssh/runtime/sshd;../../TEMP/openssh/runtime/sshd-auth;../../TEMP/openssh/runtime/sshd-session"
+             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+  <Target Name="PrepareMacSsh" BeforeTargets="PrepareForBuild"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$(TboxWindows)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Exec Command="bash &quot;$(MSBuildThisFileDirectory)../../scripts/prepare-macos-openssh.sh&quot;" />
+  </Target>
   <Target Name="RequireWindowsExporter" BeforeTargets="PrepareForBuild" Condition="'$(TboxWindows)' == 'true' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="!Exists('$(TboxWindowsFfmpegRoot)/bin/ffmpeg.exe')" Text="Prepare the verified Windows media runtime in TEMP/media-runtime/windows. See docs/automatic-releases.md." />
   </Target>

@@ -27,3 +27,5 @@ Windows 与 Mac 共用版的图像和视频导出使用 FFmpeg 8.1.2（当前构
 macOS 原生桥接代码为本仓库新写实现，调用系统提供的 AppKit、Vision、ScreenCaptureKit 和 Carbon；不复制其他截图应用的源码或图标。应用图标沿用 Tbox 自有资源。
 
 录屏依赖：LibVLCSharp / LibVLCSharp.Avalonia 3.10.2 为 LGPL-2.1-or-later（随附许可）；Windows ScreenRecorderLib 6.6.0 为 MIT（随附许可）。Windows 共用版导出程序从固定源码交叉构建，附 `BUILD-INFO.json`、LGPL 许可、libwebp 许可和专利授权；只运行独立进程，不链接到 Tbox。旧 WinUI 版本历史上使用的 BtbN 构建不再进入共用版安装包。Windows 回放使用 VideoLAN.LibVLC.Windows 3.0.24，Mac 媒体运行库来自 VideoLAN VLC 3.0.24 官方分发。LibVLC 核心为 LGPL；插件有各自许可，不能将整个运行库一概称为 LGPL。最终安装包必须携带组件许可、来源及与分发二进制相对应的源代码获取材料。媒体分发材料仍在准备，当前不是完成版安装包。
+
+Mac 的 SSH 接收端随包附带 [Portable OpenSSH 10.6p2](https://www.openssh.com/portable.html) 的 sshd、sshd-session 和 sshd-auth，静态链接 [OpenSSL 3.5.10](https://github.com/openssl/openssl/releases/tag/openssl-3.5.10) 的 libcrypto。两份源码均校验 SHA-256 后构建。许可随包保存为 OpenSSH-LICENSE.txt 和 OpenSSL-LICENSE.txt。

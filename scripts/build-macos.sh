@@ -71,6 +71,12 @@ mkdir -p "$APP/Contents/Resources/Licenses"
 cp src/Tbox.Desktop/ThirdParty/*.txt "$APP/Contents/Resources/Licenses/"
 cp src/Tbox.Desktop/ThirdParty/THIRD-PARTY-NOTICES.md "$APP/Contents/Resources/Licenses/"
 cp TEMP/media-runtime/Licenses/*.txt "$APP/Contents/Resources/Licenses/"
+cp TEMP/openssh/runtime/Open*-LICENSE.txt "$APP/Contents/Resources/Licenses/"
+for binary in sshd sshd-auth sshd-session; do
+  helper="$APP/Contents/MacOS/$binary"
+  [[ -x "$helper" && ! -L "$helper" ]] && cmp "$helper" "TEMP/openssh/runtime/$binary" || exit 1
+  codesign --force --sign "$SIGN_IDENTITY" --identifier "com.xsddpx.tbox.$binary" --options runtime --timestamp=none "$helper"
+done
 NETWORK="$APP/Contents/MacOS/Tbox.SshNetwork"
 python3 scripts/build-ssh-network.py "$NETWORK" "$APP/Contents/Resources/Licenses/Tbox.SshNetwork.txt"
 codesign --force --sign "$SIGN_IDENTITY" --identifier com.xsddpx.tbox.ssh-network --options runtime --timestamp=none "$NETWORK"

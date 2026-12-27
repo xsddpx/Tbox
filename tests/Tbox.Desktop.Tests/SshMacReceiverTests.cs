@@ -106,7 +106,14 @@ public sealed class SshMacReceiverTests
         using var incoming = await listener.AcceptTcpClientAsync(timeout.Token);
         listener.Stop();
         var run = fixture.Receive(incoming, grant.Token);
-        using var forwarded = await destination.AcceptTcpClientAsync(timeout.Token);
+        var forward = destination.AcceptTcpClientAsync(timeout.Token).AsTask();
+        var exited = client.WaitForExitAsync(timeout.Token);
+        if (await Task.WhenAny(forward, exited, run) != forward)
+        {
+            if (run.IsCompleted) await run;
+            Assert.Fail(await client.StandardError.ReadToEndAsync(timeout.Token));
+        }
+        using var forwarded = await forward;
         destination.Stop();
         var marker = "tbox-forward"u8.ToArray();
         await client.StandardInput.BaseStream.WriteAsync(marker, timeout.Token);

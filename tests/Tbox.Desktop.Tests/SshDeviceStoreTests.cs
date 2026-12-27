@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Tbox.Desktop.Platform;
@@ -45,6 +47,46 @@ public sealed class SshDeviceStoreTests : IDisposable
             Assert.Null(store.Load());
         }
         finally { store.Delete(); }
+    }
+
+    [Fact]
+    public void WindowsGrantsBelongOnlyToTheCurrentUserAfterCreationAndReplacement()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var identity = WindowsIdentity.GetCurrent();
+        var store = new SshDeviceStore(Folder);
+        foreach (var value in new[] { "{}", """{"updated":true}""" })
+        {
+            store.Save(value);
+            var file = Assert.Single(new DirectoryInfo(Folder).GetFiles());
+            foreach (var security in new FileSystemSecurity[] { new DirectoryInfo(Folder).GetAccessControl(), file.GetAccessControl() })
+            {
+                Assert.Equal(identity.User, security.GetOwner(typeof(SecurityIdentifier)));
+                Assert.True(security.AreAccessRulesProtected);
+                var rule = Assert.Single(security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
+                Assert.Equal(identity.User, rule.IdentityReference);
+                Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
+            }
+        }
+    }
+
+    [Fact]
+    public void WindowsDoesNotTakeOwnershipOfAnExistingGroupOwnedGrant()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return;
+        var store = new SshDeviceStore(Folder);
+        store.Save("{}");
+        var file = Assert.Single(new DirectoryInfo(Folder).GetFiles());
+        var group = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+        var security = file.GetAccessControl();
+        security.SetOwner(group);
+        file.SetAccessControl(security);
+        Assert.Throws<UnauthorizedAccessException>(() => store.Load());
+        Assert.Throws<UnauthorizedAccessException>(() => store.Save("{}"));
+        Assert.Throws<UnauthorizedAccessException>(store.Delete);
+        Assert.Equal(group, file.GetAccessControl().GetOwner(typeof(SecurityIdentifier)));
     }
 
     [Fact]

@@ -86,6 +86,10 @@ jobs:
         run: go test -mod=readonly ./...
       - name: Test shared core
         run: dotnet test tests/Tbox.Core.Tests/Tbox.Core.Tests.csproj -c Release
+      - name: Build pinned OpenSSH receiver
+        if: runner.os == 'macOS'
+        timeout-minutes: 12
+        run: bash scripts/prepare-macos-openssh.sh
       - name: Test shared desktop
         timeout-minutes: 5
         run: >-

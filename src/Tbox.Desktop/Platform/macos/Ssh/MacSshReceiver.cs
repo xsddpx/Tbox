@@ -56,15 +56,24 @@ internal static class MacSshReceiver
 
         var folder = Directory.CreateTempSubdirectory("tbox-sshd-");
         var keys = Path.Combine(folder.FullName, "keys");
+        var receiver = Path.Combine(AppContext.BaseDirectory, "sshd");
+        var session = Path.Combine(AppContext.BaseDirectory, "sshd-session");
+        var auth = Path.Combine(AppContext.BaseDirectory, "sshd-auth");
         var config = Path.Combine(folder.FullName, "config");
         try
         {
             if (folder.UnixFileMode != (PrivateFile | UnixFileMode.UserExecute) ||
-                keys.Any(c => char.IsControl(c) || c is '"' or '\\' or '%'))
+                (keys + session + auth).Any(c => char.IsControl(c) || c is '"' or '\\' or '%'))
                 throw new UnauthorizedAccessException("无法创建独立的 SSH 临时目录。");
+
+            if (new[] { receiver, session, auth }.Any(file =>
+                    new FileInfo(file) is not { Exists: true, LinkTarget: null }))
+                throw new IOException("安装包缺少 OpenSSH 接收组件。");
 
             await WritePrivateAsync(keys, $"restrict,pty,port-forwarding {key}\n", cancellationToken);
             await WritePrivateAsync(config, $"""
+                SshdSessionPath "{session}"
+                SshdAuthPath "{auth}"
                 AuthorizedKeysFile "{keys}"
                 AllowUsers {CurrentUserName}
                 AuthenticationMethods publickey
@@ -75,7 +84,6 @@ internal static class MacSshReceiver
                 KbdInteractiveAuthentication no
                 PermitEmptyPasswords no
                 PermitRootLogin no
-                UsePAM no
                 StrictModes yes
                 AllowAgentForwarding no
                 AllowStreamLocalForwarding no
@@ -93,7 +101,7 @@ internal static class MacSshReceiver
 
                 """, cancellationToken);
 
-            var start = new ProcessStartInfo("/usr/sbin/sshd")
+            var start = new ProcessStartInfo(receiver)
             {
                 UseShellExecute = false,
                 WorkingDirectory = "/",
