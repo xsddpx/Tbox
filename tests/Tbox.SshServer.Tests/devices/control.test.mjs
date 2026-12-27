@@ -57,6 +57,7 @@ test('fresh owner sessions can enroll one verified node each and revoke without 
   const laptop = await join('laptop');
   const list = await (await post('list', {}, mac)).json();
   assert.equal(list.devices.length, 2);
+  assert.deepEqual(list.profile, identity.getOwnerProfile());
   assert.ok(!JSON.stringify(list).includes(laptop.token));
   const settings = { revision: list.revision, alias: 'home', name: 'Home', receive: true,
     unattended: false, hostKey: key(), loginName: 'tester', systemAccountId: '501' };
@@ -77,4 +78,7 @@ test('fresh owner sessions can enroll one verified node each and revoke without 
   await control.cleanup();
   assert.deepEqual(registry.cleanupQueue(), []);
   assert.equal(nodes[0].id, mac.nodeId);
+  assert.equal((await post('logout', { deviceId: laptop.deviceId }, mac)).status, 200);
+  assert.equal((await post('list', {}, mac)).status, 403);
+  assert.equal(nodes.length, 0);
 });

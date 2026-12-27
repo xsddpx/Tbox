@@ -183,11 +183,15 @@ export async function openIdentity({ databasePath, origin, secret, owner, github
       return { ownerId, sessionId: result.session.id };
     }
 
-    async function getProfile(headers) {
-      if (!await getOwnerSession(headers)) return null;
+    // 仅供已校验设备凭据的服务端控制器使用，不注册公开路由。
+    function getOwnerProfile() {
       const { username } = db.prepare('SELECT username FROM user WHERE id = ?').get(ownerId);
       const ids = db.prepare('SELECT providerId FROM account WHERE userId = ?').all(ownerId).map(r => r.providerId);
       return { ownerId, username, githubLinked: ids.includes('github'), googleLinked: ids.includes('google') };
+    }
+
+    async function getProfile(headers) {
+      return await getOwnerSession(headers) ? getOwnerProfile() : null;
     }
 
     async function registerHeadscaleClient(headers) {
@@ -259,6 +263,10 @@ export async function openIdentity({ databasePath, origin, secret, owner, github
     }
     return Object.freeze({
       ownerId, issuer, handler: guard(handler), getOwnerSession: guard(getOwnerSession), getProfile: guard(getProfile),
+      getOwnerProfile() {
+        if (closing) throw Error('身份服务已关闭');
+        return getOwnerProfile();
+      },
       registerHeadscaleClient: guard(registerHeadscaleClient),
       close() {
         return closing ??= Promise.allSettled(pending).then(() => db.close());

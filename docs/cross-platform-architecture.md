@@ -69,9 +69,20 @@ CI 的 `-VerifyOnly` 不签名、不导入证书、不安装、不发布完成�
 
 官方机制：[MakeAppx 打包和解包](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool)、[包身份下运行验证进程](https://learn.microsoft.com/en-us/powershell/module/appx/invoke-commandindesktoppackage?view=windowsserver2025-ps)。
 
+## SSH 互连
+
+登录和设备授权使用[独立的自建服务](../src/Tbox.SshServer/README.md)。构建参数 `TboxSshOrigin` 指定唯一 HTTPS 登录源。默认使用项目的正式登录域名，显式传入空值时登录和组网停用，不接受外部链接指定服务地址。安装包附带独立的 `Tbox.SshNetwork` 用户态组网进程，服务地址和一次性入网凭据经父进程管道传递。只访问本人组网设备的固定 TCP 2222。Headscale 内置 DERP 使用独立区域，关闭公共中继表、自动更新、外部策略和日志上报，公网反代禁止访问管理接口。
+
+- 每个新登录会话最多申请一次两分钟有效的非复用预授权。服务端以 Headscale 返回的用户和预授权记录确定节点，将其与本机产生的独立 SSH 公钥绑定。撤销立即作废设备令牌，组网节点删除失败时继续重试。普通用户设置不保存密码和设备凭据。
+- 发起端给已授权目标建立仅回环可用的本地入口，使用专用密钥和固定的目标主机身份。SSH 配置只加入受管的 Include 段，发现同名主机、已有外部 Include 或主机密钥改变时拒绝覆盖。关闭应用时移除受管配置。终端与编辑器使用同一别名。
+- Mac 接收端根据受信网络节点和在线授权快照选定唯一允许的设备公钥，逐连接运行当前用户的系统 OpenSSH。主机密钥、配置与系统远程登录独立，不开放系统监听或修改已有的 authorized_keys。服务失联时拒绝新连接，保留已有通道。在线时每六秒检查撤销并按设备关闭。
+- 已用 Linux ARM64 无外部网卡虚拟机验证 Headscale 0.29.9 与两个 Tbox 组网进程双向登记、自建中继收发、来源身份核验和移除。另一次使用官方客户端及临时登录模块的容量试验中，一核、192 MiB 下，调优后三轮 1 MiB 强制中继传输峰值为 179.90–181.77 MiB。该组仅余约 10 MiB，未验证线上与 NAV 共存的长期负载。
+
+- 已通过公网 HTTPS、登录、登记、权限保存、真实 OpenSSH 命令和两端撤销。两个隔离的 Mac 客户端各自生成凭据，普通路径和强制自建中继路径各执行两次，测试后在线节点、有效设备和待清理节点均为零。服务组峰值约 172.2 MiB，192 MiB 上限内没有内存耗尽事件。本次验证未覆盖两地实机、登录前接收或 VS Code 工程操作。
+
 ## 本地开发与打包
 
-在仓库根目录运行命令。使用 `global.json` 固定的 .NET 10 SDK 和 Python 3。交付安装包自带 .NET 10 运行时。
+在仓库根目录运行命令。使用 `global.json` 固定的 .NET 10 SDK、Python 3 和 `src/Tbox.SshNetwork/go.mod` 指定的 Go 工具链。交付安装包自带 .NET 10 运行时。
 
 ```sh
 dotnet test tests/Tbox.Core.Tests/Tbox.Core.Tests.csproj -c Release

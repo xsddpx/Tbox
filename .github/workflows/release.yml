@@ -84,6 +84,10 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
           persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/Tbox.SshNetwork/go.mod
+          cache-dependency-path: src/Tbox.SshNetwork/go.sum
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
@@ -137,6 +141,10 @@ jobs:
           ref: ${{ github.sha }}
           lfs: true
           persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/Tbox.SshNetwork/go.mod
+          cache-dependency-path: src/Tbox.SshNetwork/go.sum
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json

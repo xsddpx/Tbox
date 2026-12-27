@@ -308,7 +308,7 @@ public sealed class MainWindowTests
         ExpandGroup(main, "截图设置");
         foreach (var tool in new[] { "截图", "贴出剪贴板", "长截图", "录屏", "识别文字", "更改保存位置" })
             Assert.True(Find(main, tool).IsEffectivelyEnabled, tool);
-        foreach (var (label, page) in new[] { ("文件夹跳转", MainPage.Folders), ("翻译", MainPage.Translation), ("保持唤醒", MainPage.KeepAwake), ("设置", MainPage.Settings), ("截图", MainPage.Capture) })
+        foreach (var (label, page) in new[] { ("文件夹跳转", MainPage.Folders), ("翻译", MainPage.Translation), ("保持唤醒", MainPage.KeepAwake), ("SSH 互连", MainPage.Ssh), ("设置", MainPage.Settings), ("截图", MainPage.Capture) })
         {
             Click(main, label, sidebar: true);
             Assert.Equal(page, main.CurrentPage);

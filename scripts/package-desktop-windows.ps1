@@ -54,6 +54,7 @@ try {
         Invoke-Checked dotnet @('run', '--project', 'tests/Tbox.ClipboardSmoke/Tbox.ClipboardSmoke.csproj', '-c', 'Release')
         Invoke-Checked dotnet @('publish', $project, '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
             '-p:TboxWindows=true', '-p:PublishSingleFile=false', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $layout)
+        Invoke-Checked python @('scripts/build-ssh-network.py', (Join-Path $layout 'Tbox.SshNetwork.exe'), (Join-Path $layout 'ThirdParty\Tbox.SshNetwork.txt'))
         Assert-DesktopPayload $layout $version
         Invoke-Checked python @('scripts/verify-windows-media.py', (Join-Path $layout 'ThirdParty\FFmpeg'))
         New-Item -ItemType Directory -Path (Join-Path $layout 'Assets') -Force | Out-Null

@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { enrollmentLifetime } from './headscale.mjs';
 import { AccessDenied, validateAlias } from './registry.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -29,6 +30,28 @@ export function openControl({ identity, registry, network, origin }) {
       for (const id of registry.cleanupQueue()) {
         try { await network.remove(id); registry.cleaned(id); } catch { /* retry */ }
       }
+      const tickets = registry.expiredTickets();
+      if (!tickets.length) return;
+      let orphans;
+      try { orphans = await network.orphans(tickets); } catch { return; }
+      for (const ticket of tickets) {
+        const id = orphans.get(ticket.keyId);
+        // Allow time for a registration in flight at expiration to appear.
+        if (!id && Date.now() < ticket.expires + enrollmentLifetime) continue;
+        if (id) {
+          try { if (!await network.confirmOrphan(id, ticket)) continue; }
+          catch { continue; }
+        }
+        // No await between the final local registration check and issuing DELETE.
+        const lease = registry.claimExpired(ticket, id ?? null);
+        if (!lease) continue;
+        try {
+          if (id) await network.remove(id);
+          registry.settleExpired(ticket, lease, true);
+        } catch {
+          registry.settleExpired(ticket, lease, false);
+        }
+      }
     })().finally(() => { sweeping = null; });
   }
   async function handle(request) {
@@ -48,16 +71,21 @@ export function openControl({ identity, registry, network, origin }) {
       const session = await identity.getOwnerSession(request.headers);
       if (!session || session.ownerId !== identity.ownerId) return json({}, 401);
       if (route === '/device/start') {
-        const expires = Date.now() + 120_000;
+        const expires = Date.now() + enrollmentLifetime;
         registry.reserve(session.sessionId, expires);
-        const ticket = await network.issue(expires);
-        registry.assign(session.sessionId, ticket.id);
-        return json({ control: network.controlUrl, authKey: ticket.key });
+        try {
+          const ticket = await network.issue(expires);
+          registry.assign(session.sessionId, ticket.id, expires);
+          return json({ control: network.controlUrl, authKey: ticket.key });
+        } catch (error) {
+          registry.cancelReservation(session.sessionId, expires);
+          throw error;
+        }
       }
       // No node ID, owner, or device ID supplied by the requester is trusted.
       const keyId = registry.pending(session.sessionId);
       const nodes = (await network.nodes()).filter(n => n.keyId === keyId);
-      if (nodes.length !== 1 || !nodes[0].online || !nodes[0].address) return json({}, 409);
+      if (nodes.length !== 1 || !nodes[0].online || !nodes[0].address) return json({ pending: true }, 409);
       if (!['macOS', 'Windows'].includes(body.platform)) invalid();
       validateAlias(body.alias);
       const token = randomBytes(32).toString('base64url');
@@ -80,7 +108,7 @@ export function openControl({ identity, registry, network, origin }) {
         const n = nodes.get(d.nodeId);
         return { ...d, address: n?.address, online: Boolean(n?.online && n?.address), lastSeen: n?.lastSeen };
       });
-      return json({ revision: directory.revision, devices });
+      return json({ revision: directory.revision, devices, profile: identity.getOwnerProfile() });
     }
     if (route === '/device/settings') {
       if (typeof body.receive !== 'boolean' || body.unattended !== false) invalid();
@@ -90,6 +118,13 @@ export function openControl({ identity, registry, network, origin }) {
         name: name(body.name), alias: body.alias, loginName: body.receive ? account(body.loginName) : null,
       });
       return json({ revision });
+    }
+    if (route === '/device/logout') {
+      const current = registry.directory(peer);
+      const local = current.devices.find(d => d.isLocal);
+      const revision = registry.revoke(peer, local.deviceId, current.revision);
+      await cleanup();
+      return json({ revision, cleanupPending: registry.cleanupQueue().length > 0 });
     }
     if (route === '/device/remove') {
       const revision = registry.revoke(peer, body.deviceId, body.revision);

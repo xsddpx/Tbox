@@ -6,7 +6,7 @@
     "node": ">=24.22.0 <25"
   },
   "scripts": {
-    "test": "node --test ../../../tests/Tbox.SshServer.Tests/identity/*.test.mjs"
+    "test": "node --test ../../../tests/Tbox.SshServer.Tests/identity/*.test.mjs ../../../tests/Tbox.SshServer.Tests/http/*.test.mjs"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.32",

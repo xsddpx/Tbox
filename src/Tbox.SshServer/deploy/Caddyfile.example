@@ -1,0 +1,16 @@
+login.example.invalid {
+	redir / /login 302
+	reverse_proxy 127.0.0.1:9371
+}
+
+network.example.invalid {
+	@network path /ts2021 /key /derp /derp/probe /derp/latency-check /generate_204
+	handle @network {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 404
+	}
+}

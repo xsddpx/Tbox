@@ -1,0 +1,29 @@
+[Unit]
+Description=tbox-ssh
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/opt/tbox-ssh/node --max-old-space-size=40 --max-semi-space-size=1 --optimize-for-size server.mjs /etc/tbox-ssh/config.json
+User=tbox-ssh
+Group=tbox-ssh
+Slice=tbox.slice
+WorkingDirectory=/opt/tbox-ssh
+StateDirectory=tbox-ssh
+StateDirectoryMode=0700
+UMask=0077
+Environment=GOMAXPROCS=1 GOMEMLIMIT=28MiB NODE_ENV=production UV_THREADPOOL_SIZE=1 MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=7s
+[Install]
+WantedBy=multi-user.target

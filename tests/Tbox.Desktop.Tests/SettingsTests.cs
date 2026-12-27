@@ -69,7 +69,14 @@ public sealed class SettingsTests
             {
                 window.Navigate(page); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
                 Assert.Empty(window.GetVisualDescendants().OfType<SplitView>());
-                if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer))
+                if (page == MainPage.Ssh)
+                {
+                    var actions = window.CurrentPageView.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.IsEffectivelyVisible).Select(b => AutomationProperties.GetName(b) ?? "").ToArray();
+                    Assert.Equal(["使用 Tbox 账号登录", "使用 GitHub 登录", "使用 Google 登录"], actions);
+                    Assert.Empty(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
+                }
+                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer))
                 {
                     var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                     Assert.True(banner.IsEffectivelyVisible);

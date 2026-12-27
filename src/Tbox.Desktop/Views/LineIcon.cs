@@ -11,7 +11,7 @@ internal enum IconKind
     Rectangle, Ellipse, Line, Polyline, Arrow, Number, Pen, Highlighter, Mosaic, Text, Eraser,
     Undo, Redo, Save, Close, Check, FullScreen, Play, Pause, Stop, Minus, Plus, More, Update, Help, Keyboard, Theme, Startup, Bell, Info, Warn, Sliders, Image, Speaker, Mute,
     QuickLook, OpenFile, Unpin, File,
-    Awake, Display, Laptop, Film, Import, ImageResize
+    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash
 }
 
 // 24-unit line icons drawn with one stroke weight. Filled glyphs (record dot, play, stop) set Fill.
@@ -27,6 +27,10 @@ internal sealed class LineIcon : Control
         _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause;
         _geometry = Geometry.Parse(kind switch
         {
+            IconKind.User => "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M5 20V18Q5 13 12 13Q19 13 19 18V20",
+            IconKind.Trash => "M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17",
+            IconKind.Code => "M8 6L2 12L8 18M16 6L22 12L16 18M14 3L10 21",
+            IconKind.Ssh => "M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4M7 9L10 12L7 15M13 15H17",
             IconKind.Back => "M19 12 H5 M11 6 L5 12 L11 18",
             IconKind.Settings => "M4 7 L20 7 M4 17 L20 17 M8 4 L8 10 M16 14 L16 20",
             IconKind.Model => "M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22",

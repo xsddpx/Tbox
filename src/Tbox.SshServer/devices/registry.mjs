@@ -52,6 +52,12 @@ export function openRegistry({ databasePath, ownerId }) {
         preauth_id TEXT UNIQUE,
         expires INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS expired_enrollment (
+        preauth_id TEXT PRIMARY KEY,
+        expires INTEGER NOT NULL,
+        node_id TEXT UNIQUE,
+        lease_until INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS device (
         id TEXT PRIMARY KEY,
         node_id TEXT NOT NULL UNIQUE,
@@ -95,17 +101,64 @@ export function openRegistry({ databasePath, ownerId }) {
     return row;
   }
 
+  // expires=0 marks a completed enrollment, including in existing databases.
+  // Keep those sessions consumed. Archive only abandoned, issued tickets so a
+  // retry can use the same session even while Headscale is unavailable.
+  function retireExpired(now) {
+    db.prepare(`INSERT INTO expired_enrollment(preauth_id, expires)
+      SELECT preauth_id, expires FROM enrollment WHERE expires>0 AND expires<=? AND preauth_id IS NOT NULL`).run(now);
+    db.prepare('DELETE FROM enrollment WHERE expires>0 AND expires<=?').run(now);
+  }
+
   return {
     reserve(sessionId, expires) {
-      const result = db.prepare('INSERT OR IGNORE INTO enrollment(session_id,expires) VALUES (?,?)')
-        .run(sessionId, expires);
-      if (result.changes !== 1) throw new AccessDenied();
+      transaction(() => {
+        retireExpired(Date.now());
+        const result = db.prepare('INSERT OR IGNORE INTO enrollment(session_id,expires) VALUES (?,?)')
+          .run(sessionId, expires);
+        if (result.changes !== 1) throw new AccessDenied();
+      });
     },
-    assign(sessionId, keyId) {
+    cancelReservation(sessionId, expires) {
+      db.prepare('DELETE FROM enrollment WHERE session_id=? AND expires=? AND preauth_id IS NULL')
+        .run(sessionId, expires);
+    },
+    assign(sessionId, keyId, expires) {
       if (!validIdentifier(keyId)) throw new AccessDenied();
-      const result = db.prepare('UPDATE enrollment SET preauth_id=? WHERE session_id=? AND preauth_id IS NULL')
-        .run(keyId, sessionId);
+      const result = db.prepare(`UPDATE enrollment SET preauth_id=?
+        WHERE session_id=? AND expires=? AND expires>? AND preauth_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM expired_enrollment WHERE preauth_id=?)`)
+        .run(keyId, sessionId, expires, Date.now(), keyId);
       if (!result.changes) throw new AccessDenied();
+    },
+    expiredTickets() {
+      return transaction(() => {
+        const now = Date.now();
+        retireExpired(now);
+        return db.prepare(`SELECT preauth_id AS keyId, expires FROM expired_enrollment
+          WHERE lease_until<=? AND expires<=?`).all(now, now);
+      });
+    },
+    // Serialize deletion with enrollment across connections without holding a
+    // SQLite write transaction open over HTTP. A crash releases the lease on
+    // the next sweep. The Headscale deletion times out after five seconds.
+    claimExpired({ keyId, expires }, nodeId) {
+      return transaction(() => {
+        const now = Date.now();
+        if (nodeId && db.prepare('SELECT 1 FROM device WHERE node_id=?').get(nodeId)) {
+          db.prepare('DELETE FROM expired_enrollment WHERE preauth_id=? AND expires=? AND lease_until<=?')
+            .run(keyId, expires, now);
+          return;
+        }
+        return db.prepare(`UPDATE OR IGNORE expired_enrollment SET node_id=?, lease_until=?
+          WHERE preauth_id=? AND expires=? AND expires<=? AND lease_until<=? RETURNING lease_until`)
+          .get(nodeId, now + 30_000, keyId, expires, now, now)?.lease_until;
+      });
+    },
+    settleExpired({ keyId, expires }, lease, done) {
+      const action = done ? 'DELETE FROM expired_enrollment' :
+        'UPDATE expired_enrollment SET node_id=NULL, lease_until=0';
+      db.prepare(action + ' WHERE preauth_id=? AND expires=? AND lease_until=?').run(keyId, expires, lease);
     },
     pending(sessionId) {
       const row = db.prepare('SELECT preauth_id FROM enrollment WHERE session_id=? AND expires>?')
@@ -125,6 +178,8 @@ export function openRegistry({ databasePath, ownerId }) {
       validateAlias(alias);
       const { networkNodeId, credentialId } = verifiedPeer;
       return transaction(() => {
+        if (db.prepare('SELECT 1 FROM expired_enrollment WHERE node_id=? AND lease_until>?')
+          .get(networkNodeId, Date.now())) throw new AccessDenied();
         if (registration) {
           const { sessionId, keyId } = registration;
           const consumed = db.prepare(`UPDATE enrollment SET expires=0

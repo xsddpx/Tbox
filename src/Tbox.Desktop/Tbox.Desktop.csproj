@@ -8,9 +8,10 @@
     <SupportedOSPlatformVersion Condition="'$(TboxWindows)' == 'true'">10.0.22000.0</SupportedOSPlatformVersion>
     <Platform Condition="'$(TboxWindows)' == 'true' and ('$(Platform)' == '' or '$(Platform)' == 'AnyCPU')">x64</Platform>
     <PlatformTarget Condition="'$(TboxWindows)' == 'true'">$(Platform)</PlatformTarget>
-    <Version>1.1.202</Version>
-    <AssemblyVersion>1.1.202.0</AssemblyVersion>
-    <FileVersion>1.1.202.0</FileVersion>
+    <TboxSshOrigin Condition="'$(TboxSshOrigin)' == ''">https://tbox.xsddpx.com</TboxSshOrigin>
+    <Version>1.1.205</Version>
+    <AssemblyVersion>1.1.205.0</AssemblyVersion>
+    <FileVersion>1.1.205.0</FileVersion>
     <TboxWindowsFfmpegRoot>$(MSBuildThisFileDirectory)../../TEMP/media-runtime/windows</TboxWindowsFfmpegRoot>
     <ApplicationIcon Condition="'$(TboxWindows)' == 'true'">Assets/Tbox.ico</ApplicationIcon>
     <ApplicationManifest Condition="'$(TboxWindows)' == 'true'">Platform/windows/app.manifest</ApplicationManifest>
@@ -34,6 +35,7 @@
     <AvaloniaResource Include="Assets/StoreLogo.png" />
     <AvaloniaResource Include="Platform/macos/menu-bar-icon.png" Link="Assets/MenuBarIcon.png" />
     <Content Include="ThirdParty/**" CopyToOutputDirectory="PreserveNewest" />
+    <AssemblyMetadata Include="TboxSshOrigin" Value="$(TboxSshOrigin)" Condition="'$(TboxSshOrigin)' != ''" />
     <InternalsVisibleTo Include="Tbox.Desktop.Tests" />
     <InternalsVisibleTo Include="Tbox.FolderSmoke" />
     <InternalsVisibleTo Include="Tbox.MediaSmoke" />

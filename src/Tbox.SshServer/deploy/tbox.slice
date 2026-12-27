@@ -1,0 +1,9 @@
+[Unit]
+Description=Tbox SSH aggregate resource budget
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=172M
+MemoryMax=192M
+MemorySwapMax=48M
+CPUQuota=75%
+TasksMax=96

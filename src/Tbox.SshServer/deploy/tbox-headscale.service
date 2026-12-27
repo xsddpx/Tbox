@@ -1,0 +1,29 @@
+[Unit]
+Description=tbox-headscale
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=simple
+ExecStart=/opt/tbox-ssh/headscale -c /etc/tbox-headscale/config.yaml serve
+User=tbox-headscale
+Group=tbox-headscale
+Slice=tbox.slice
+WorkingDirectory=/opt/tbox-ssh
+StateDirectory=tbox-headscale
+StateDirectoryMode=0700
+UMask=0077
+Environment=GOMAXPROCS=1 GOMEMLIMIT=28MiB NODE_ENV=production UV_THREADPOOL_SIZE=1 MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=131072
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+Restart=on-failure
+RestartSec=7s
+[Install]
+WantedBy=multi-user.target
