@@ -145,9 +145,8 @@ jobs:
         with:
           go-version-file: src/Tbox.SshNetwork/go.mod
           cache-dependency-path: src/Tbox.SshNetwork/go.sum
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
+      - name: Verify and install the macOS ARM64 SDK
+        run: bash scripts/ci-setup-macos-dotnet.sh
       - name: Check Apple Silicon runner and media tools
         run: |
           test "$(uname -m)" = arm64
