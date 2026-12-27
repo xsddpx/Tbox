@@ -263,6 +263,12 @@ export async function openIdentity({ databasePath, origin, secret, owner, github
     }
     return Object.freeze({
       ownerId, issuer, handler: guard(handler), getOwnerSession: guard(getOwnerSession), getProfile: guard(getProfile),
+      isLinkedSubject(subject) {
+        const match = /^(github|google):([^:]{1,255})$/.exec(subject);
+        return !!match && subjects.get(match[1]) === match[2] &&
+          !!db.prepare('SELECT 1 FROM account WHERE userId=? AND providerId=? AND accountId=?')
+            .get(ownerId, match[1], match[2]);
+      },
       getOwnerProfile() {
         if (closing) throw Error('身份服务已关闭');
         return getOwnerProfile();

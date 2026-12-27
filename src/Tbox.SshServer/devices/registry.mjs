@@ -2,6 +2,7 @@
 // ownerId, networkNodeId and credentialId. Never construct a peer from HTTP JSON.
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { openManagement } from './management.mjs';
 
 export class AccessDenied extends Error {
   constructor() {
@@ -110,7 +111,17 @@ export function openRegistry({ databasePath, ownerId }) {
     db.prepare('DELETE FROM enrollment WHERE expires>0 AND expires<=?').run(now);
   }
 
+  function revoke(deviceId, expectedRevision) {
+    if (expectedRevision !== current()) throw new Error('Refresh device list first');
+    const result = db.prepare(`UPDATE device SET revoked=1, unattended=0, cleanup_pending=1, token_hash=NULL,
+      system_account_id=NULL, host_key_id=NULL WHERE id=? AND revoked=0`).run(deviceId);
+    if (!result.changes) throw new AccessDenied();
+    db.prepare('DELETE FROM nav_pause WHERE device_id=?').run(deviceId);
+    return bump();
+  }
+
   return {
+    management: openManagement({ db, transaction, current, bump, active, revoke, validateAlias }),
     reserve(sessionId, expires) {
       transaction(() => {
         retireExpired(Date.now());
@@ -223,6 +234,7 @@ export function openRegistry({ databasePath, ownerId }) {
           db.prepare('UPDATE device SET name=?, alias=?, login_name=? WHERE id=?')
             .run(profile.name, profile.alias, settings ? profile.loginName : null, device.id);
         }
+        if (!settings) db.prepare('DELETE FROM nav_pause WHERE device_id=?').run(device.id);
         db.prepare('UPDATE device SET system_account_id=?,host_key_id=?,unattended=? WHERE id=?')
           .run(settings?.systemAccountId ?? null, settings?.hostKeyId ?? null,
             settings?.unattended ? 1 : 0, device.id);
@@ -233,7 +245,8 @@ export function openRegistry({ databasePath, ownerId }) {
     list(peer) {
       return transaction(() => {
         const caller = active(peer);
-        const rows = db.prepare(`SELECT id, alias, host_key_id, unattended FROM device
+        const rows = db.prepare(`SELECT id, alias,
+          CASE WHEN id NOT IN (SELECT device_id FROM nav_pause) THEN host_key_id END AS host_key_id, unattended FROM device
           WHERE revoked=0 ORDER BY alias`).all();
         return {
           revision: current(),
@@ -250,7 +263,8 @@ export function openRegistry({ databasePath, ownerId }) {
       return transaction(() => {
         const caller = active(peer);
         const devices = db.prepare(`SELECT id AS deviceId, node_id AS nodeId, name, alias, platform,
-          host_key_id AS hostKey, login_name AS loginName, unattended FROM device WHERE revoked=0 ORDER BY alias`).all();
+          CASE WHEN id NOT IN (SELECT device_id FROM nav_pause) THEN host_key_id END AS hostKey,
+          login_name AS loginName, unattended FROM device WHERE revoked=0 ORDER BY alias`).all();
         return { revision: current(), devices: devices.map(row => ({
           ...row, unattended: Boolean(row.unattended), isLocal: row.deviceId === caller.id,
         })) };
@@ -266,11 +280,7 @@ export function openRegistry({ databasePath, ownerId }) {
     revoke(peer, deviceId, expectedRevision) {
       return transaction(() => {
         active(peer);
-        if (expectedRevision !== current()) throw new Error('Refresh device list first');
-        const result = db.prepare(`UPDATE device SET revoked=1, unattended=0, cleanup_pending=1, token_hash=NULL,
-          system_account_id=NULL, host_key_id=NULL WHERE id=? AND revoked=0`).run(deviceId);
-        if (!result.changes) throw new AccessDenied();
-        return bump();
+        return revoke(deviceId, expectedRevision);
       });
     },
 
@@ -279,6 +289,7 @@ export function openRegistry({ databasePath, ownerId }) {
     snapshot(peer, systemAccountId) {
       return transaction(() => {
         const target = active(peer);
+        if (db.prepare('SELECT 1 FROM nav_pause WHERE device_id=?').get(target.id)) throw new AccessDenied();
         if (!validIdentifier(systemAccountId) || systemAccountId !== target.system_account_id) {
           throw new AccessDenied();
         }

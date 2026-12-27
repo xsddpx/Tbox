@@ -84,6 +84,7 @@ for (const provider of ['github', 'google']) {
     const flow = await mockProviders(t, app);
     const c = app.client();
     const external = app.config[provider].subject;
+    assert.equal(app.service.isLinkedSubject(provider + ':' + external), false);
     const stranger = provider === 'github' ? githubId() : randomUUID();
     const email = randomUUID() + '@example.invalid';
     for (const address of [app.config.owner.email, email]) {
@@ -97,6 +98,8 @@ for (const provider of ['github', 'google']) {
     assert.equal(app.read('SELECT count(*) n FROM account').n, 1);
     const client = await app.service.registerHeadscaleClient(owner.headers());
     assert.equal(await flow(owner, provider, external, email, true), '/accepted');
+    assert.equal(app.service.isLinkedSubject(provider + ':' + external), true);
+    assert.equal(app.service.isLinkedSubject(provider + ':' + stranger), false);
     await app.reopen();
     assert.equal(await flow(c, provider, external, email), '/accepted');
     assert.ok((await c.session()).ownerId === app.service.ownerId);

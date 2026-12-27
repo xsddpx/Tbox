@@ -10,6 +10,7 @@ namespace Tbox.Desktop.Ssh;
 
 internal interface ISshTransport
 {
+    (string Path, int Latency)? Route(string id) => null;
     Func<string, Stream, Task>? Incoming { get; set; }
     Task ReceiveAsync(bool enabled);
     Task<NetworkStream> DialAsync(SshDevice target, CancellationToken ct);

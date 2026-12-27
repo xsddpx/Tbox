@@ -223,6 +223,9 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
                 peer.NodeId != target.NodeId || peer.Alias != target.Alias || peer.LoginName != target.LoginName ||
                 !_listeners.TryGetValue(peer.DeviceId, out var active) || active.Listener != listener) return;
             using var remote = await network.DialAsync(peer, stop.Token);
+            if (list.ChannelHistory)
+                _ = SshChannelHistory.TrackAsync(api, enrollment.Token, id, peer.DeviceId,
+                    () => network.Route(peer.NodeId), stop.Token, () => stop.Cancel());
             var up = client.CopyToAsync(remote, stop.Token);
             var down = remote.CopyToAsync(client, stop.Token);
             await Task.WhenAny(up, down);
@@ -231,7 +234,11 @@ internal sealed class SshChannels(ISshTransport network, SshApi api, SshEnrollme
         }
         catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or TimeoutException or
             SshDeniedException or HttpRequestException or SshMessageException or ObjectDisposedException or System.Text.Json.JsonException) { }
-        finally { _open.Remove(id); }
+        finally
+        {
+            stop.Cancel();
+            _open.Remove(id);
+        }
     }
 
     public void Dispose()

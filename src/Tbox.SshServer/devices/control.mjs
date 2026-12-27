@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { enrollmentLifetime } from './headscale.mjs';
 import { AccessDenied, validateAlias } from './registry.mjs';
+import { authorizedNav } from './management.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const invalid = () => { throw new TypeError('Invalid request'); };
@@ -21,12 +22,14 @@ function json(data, status = 200) {
   return Response.json(data, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-export function openControl({ identity, registry, network, origin }) {
+export function openControl({ identity, registry, network, origin, navTokenHash }) {
+  const historyEnabled = typeof navTokenHash === 'string' && /^[0-9a-f]{64}$/.test(navTokenHash);
   // Revocation is durable before requesting the separate Headscale deletion.
   // A failed deletion is retried, even after a server restart.
   let sweeping;
   function cleanup() {
     return sweeping ??= (async () => {
+      registry.management.cleanup(Date.now());
       for (const id of registry.cleanupQueue()) {
         try { await network.remove(id); registry.cleaned(id); } catch { /* retry */ }
       }
@@ -63,6 +66,28 @@ export function openControl({ identity, registry, network, origin }) {
     const body = await request.json().catch(() => null);
     if (!body || Array.isArray(body) || typeof body !== 'object') invalid();
     const route = url.pathname;
+    if (route === '/device/nav') {
+      if (!historyEnabled || !authorizedNav(request, navTokenHash, body.subject, identity)) return json({}, 403);
+      const management = registry.management;
+      if (body.action === 'list') {
+        let nodes;
+        try { nodes = new Map((await network.nodes()).map(n => [n.id, n])); } catch { /* keep revocation available */ }
+        const { revision, devices } = management.devices();
+        return json({ revision, devices: devices.map(({ nodeId, ...device }) => {
+          const node = nodes?.get(nodeId);
+          return { ...device, online: nodes ? Boolean(node?.online && node.address) : null,
+            lastSeen: node?.lastSeen ?? null };
+        }), cleanupPending: registry.cleanupQueue().length > 0 });
+      }
+      if (body.action === 'history') return json({ records: management.history() });
+      if (body.action === 'disconnect') {
+        management.disconnect(body.channelId);
+        return json({ requested: true });
+      }
+      const revision = management.change(body);
+      if (body.action === 'remove') void cleanup().catch(() => {});
+      return json({ revision, cleanupPending: registry.cleanupQueue().length > 0 });
+    }
     if (route === '/device/profile') {
       const profile = await identity.getProfile(request.headers);
       return profile ? json(profile) : json({}, 401);
@@ -100,6 +125,7 @@ export function openControl({ identity, registry, network, origin }) {
     const match = /^Bearer ([\w-]{43})$/.exec(request.headers.get('authorization'));
     if (!match) return json({}, 401);
     const peer = registry.authenticate(digest(match[1]));
+    if (route === '/device/channel' && historyEnabled) return json(registry.management.report(peer, body));
     if (route === '/device/snapshot') return json(registry.snapshot(peer, body.systemAccountId));
     if (route === '/device/list') {
       const nodes = new Map((await network.nodes()).map(n => [n.id, n]));
@@ -108,7 +134,7 @@ export function openControl({ identity, registry, network, origin }) {
         const n = nodes.get(d.nodeId);
         return { ...d, address: n?.address, online: Boolean(n?.online && n?.address), lastSeen: n?.lastSeen };
       });
-      return json({ revision: directory.revision, devices, profile: identity.getOwnerProfile() });
+      return json({ revision: directory.revision, devices, profile: identity.getOwnerProfile(), channelHistory: historyEnabled });
     }
     if (route === '/device/settings') {
       if (typeof body.receive !== 'boolean' || body.unattended !== false) invalid();

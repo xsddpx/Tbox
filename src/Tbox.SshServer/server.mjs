@@ -180,7 +180,8 @@ export async function startServer(configPath) {
     registry = openRegistry({
       databasePath: await privateDatabase(dataDirectory, 'devices.sqlite'), ownerId: identity.ownerId,
     });
-    const control = openControl({ origin, identity, registry, network: openHeadscale(config.headscale) });
+    const control = openControl({ origin, identity, registry, network: openHeadscale(config.headscale),
+      navTokenHash: config.navTokenHash });
     server = createServer({ requestTimeout: 20_000, headersTimeout: 10_000, keepAliveTimeout: 5_000 },
       httpHandler(origin, identity, control));
     server.listen(port, loopback);

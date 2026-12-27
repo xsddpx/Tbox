@@ -22,7 +22,7 @@ internal sealed record SshEnrollment(Guid DeviceId, string NodeId, string Token)
 }
 internal sealed record SshDevice(Guid DeviceId, string NodeId, bool IsLocal, string Platform, string Alias,
     string Name, bool Online, string? Address, string? LoginName, string? HostKey, string? LastSeen);
-internal sealed record SshDirectory(long Revision, SshDevice[] Devices, SshProfile Profile);
+internal sealed record SshDirectory(long Revision, SshDevice[] Devices, SshProfile Profile, bool ChannelHistory = false);
 internal sealed record Removal(bool CleanupPending);
 internal sealed class SshEnrollmentPendingException : Exception;
 internal sealed class SshDeniedException : Exception;
