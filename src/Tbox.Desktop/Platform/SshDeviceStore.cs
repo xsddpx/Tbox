@@ -151,6 +151,16 @@ internal sealed class SshDeviceStore(string directory)
     }
 
     [SupportedOSPlatform("windows")]
+    internal static void ProtectNewKey(FileInfo file)
+    {
+        if (!file.Exists || file.LinkTarget != null || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Denied();
+        var security = new FileSecurity();
+        SetPrivateAcl(security);
+        file.SetAccessControl(security);
+        RequirePrivateAcl(file.GetAccessControl());
+    }
+
+    [SupportedOSPlatform("windows")]
     private static void SetPrivateAcl(FileSystemSecurity security)
     {
         using var identity = WindowsIdentity.GetCurrent();

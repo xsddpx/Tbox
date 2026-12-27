@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text.Json;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Tbox.Desktop.Platform;
 using Tbox.Desktop.Ssh;
 using Tbox.Desktop.Views;
@@ -10,60 +12,101 @@ namespace Tbox.Desktop.Tests.Ssh;
 
 public class SshClientTests
 {
-    private static (Membership Member, SshDirectory Directory) NewDevice()
+    private static readonly SshReceiverAccount User = new("S-1-5-21-98765432-12345678-1001", "tester", "Windows",
+        (_, _, _, _, _) => Task.CompletedTask);
+
+    private static (Membership Member, SshDirectory Directory) NewDevice(SshReceiverAccount? candidate)
     {
         var profile = new SshProfile(Guid.NewGuid(), "owner", true, false);
         var device = new SshEnrollment(Guid.NewGuid(), "42", Guid.NewGuid().ToString("N"));
         var member = Membership.Enroll("https://test.invalid/", "https://net.invalid", "tbox-local",
-            profile, "GitHub", device);
-        var platform = OperatingSystem.IsWindows() ? "Windows" : "macOS";
+            profile, "GitHub", device, candidate);
+        var platform = candidate?.Platform ?? "Windows";
         var local = new SshDevice(device.DeviceId, device.NodeId, true, platform, "home", "Home", true,
             "100.64.0.1", null, null, null);
         return (member, new(7, [local], profile));
     }
 
-    [Fact]
-    public void NewSignInDefaultsToTheCurrentAccountOnlyOnSupportedComputers()
+    [Theory]
+    [InlineData("Windows")]
+    [InlineData("macOS")]
+    public void NewSignInPublishesOnlyForTheVerifiedCurrentAccount(string platform)
     {
-        var (member, directory) = NewDevice();
+        var user = platform == "Windows" ? User : User with { Id = "501", Platform = platform };
+        var (member, directory) = NewDevice(user);
         var restored = JsonSerializer.Deserialize<Membership>(JsonSerializer.Serialize(member))!;
-        if (SshReceiverAccount.Current() is not { } user)
-        {
-            Assert.Null(restored.LocalAccount);
-            Assert.Null(restored.InitialReceiver(directory));
-            return;
-        }
+        Assert.True(restored.FirstSync);
         Assert.Equal(user.Id, restored.LocalAccount);
         Assert.Equal(new SshLocalSettings("Home", "home", true, user.Login),
-            restored.InitialReceiver(directory));
-        Assert.Null(restored.InitialReceiver(directory with { Devices = [directory.Devices[0] with { Platform = "Other" }] }));
-        Assert.Null((restored with { Leaving = true }).InitialReceiver(directory));
-        Assert.Null((restored with { LocalAccount = "different" }).InitialReceiver(directory));
-        Assert.Null(restored.InitialReceiver(directory with { Devices = [directory.Devices[0] with { HostKey = "existing" }] }));
+            restored.InitialReceiver(directory, user));
+        Assert.Null((restored with { Leaving = true }).InitialReceiver(directory, user));
+        Assert.Null(restored.InitialReceiver(directory, user with { Id = "different" }));
+        Assert.False(restored.AfterRefresh(directory, user with { Id = "different" }).FirstSync);
+        var local = directory.Devices[0];
+        foreach (var existing in new[] { local with { Platform = "Other" }, local with { HostKey = "existing" },
+            local with { LoginName = "existing" } })
+        {
+            var updated = directory with { Devices = [existing] };
+            Assert.Null(restored.InitialReceiver(updated, user));
+            Assert.False(restored.AfterRefresh(updated, user).FirstSync);
+        }
         Assert.Throws<SshDeniedException>(() => restored.InitialReceiver(directory with
-            { Profile = directory.Profile with { OwnerId = Guid.NewGuid() } }));
+            { Profile = directory.Profile with { OwnerId = Guid.NewGuid() } }, user));
         Assert.Throws<SshDeniedException>(() => restored.InitialReceiver(directory with
-            { Devices = [directory.Devices[0] with { NodeId = "other" }] }));
+            { Devices = [local with { NodeId = "other" }] }, user));
+        Assert.Throws<SshDeniedException>(() => restored.InitialReceiver(directory with
+            { Devices = [local with { DeviceId = Guid.NewGuid() }] }, user));
+    }
+
+    [Fact]
+    public void UnknownLocalIdentityAtSignInNeverGrantsAccessToAnotherUserOnRestart()
+    {
+        var (member, directory) = NewDevice(null);
+        Assert.False(member.FirstSync);
+        Assert.Null(member.LocalAccount);
+        Assert.Null(member.AfterRefresh(directory, User).InitialReceiver(directory, User));
+    }
+
+    [Fact]
+    public void FailedProbeAtSignInPreservesPendingConsentAndAllowsExplicitOptOut()
+    {
+        var (member, directory) = NewDevice(User);
+        var updated = directory with { Profile = directory.Profile with { GoogleLinked = true } };
+        Assert.Null(member.InitialReceiver(updated, null));
+        Assert.True(member.AfterRefresh(updated, null).FirstSync);
+        Assert.False(member.WithReceiver(null).AfterRefresh(updated, null).FirstSync);
+        var saved = JsonSerializer.Serialize(member.AfterRefresh(updated, User));
+        var restored = JsonSerializer.Deserialize<Membership>(saved)!;
+        Assert.Equal(updated.Profile, restored.Profile);
+        Assert.True(restored.FirstSync);
+        Assert.True(restored.Matches(User));
+        Assert.Null(restored.InitialReceiver(updated, null));
+        Assert.NotNull(restored.InitialReceiver(updated, User));
+        var disabled = restored.WithReceiver(null).AfterRefresh(updated, User);
+        Assert.False(disabled.FirstSync);
+        Assert.False(disabled.Matches(User));
+        Assert.Null(disabled.InitialReceiver(updated, User));
     }
 
     [Fact]
     public void ReopeningNeverPublishesANewGrantOrUndoesAnExplicitOptOut()
     {
-        var (member, directory) = NewDevice();
-        var enabled = member.WithReceiver("501");
+        var (member, directory) = NewDevice(User);
+        var enabled = member.WithReceiver(User.Id);
         var disabled = enabled.WithReceiver(null);
         var legacy = JsonSerializer.Serialize(new { member.Origin, member.Control, member.Hostname,
             member.Profile, member.Provider, member.Device, LocalAccount = (string?)null, Leaving = false });
         foreach (var (saved, expected) in new (string, string?)[]
         {
-            (JsonSerializer.Serialize(enabled), "501"),
+            (JsonSerializer.Serialize(enabled), User.Id),
             (JsonSerializer.Serialize(disabled), null),
             (legacy, null)
         })
         {
-            var restored = JsonSerializer.Deserialize<Membership>(saved)!;
+            var restored = JsonSerializer.Deserialize<Membership>(saved)!.AfterRefresh(directory, User);
             Assert.False(restored.FirstSync);
-            Assert.Null(restored.InitialReceiver(directory));
+            Assert.Null(restored.InitialReceiver(directory, User));
+            Assert.Equal(expected != null, restored.Matches(User));
             Assert.Equal(expected, restored.LocalAccount);
         }
     }
@@ -84,6 +127,40 @@ public class SshClientTests
     public void ReceiverUsesTheSameAccountRestrictionsAsTheServer(string account, bool allowed)
     {
         Assert.Equal(allowed, SshReceiverAccount.ValidName(account));
+    }
+
+    [Fact]
+    public void WindowsLoginPreservesSafeNamesAndMapsOnlySupportedUsers()
+    {
+        foreach (var name in new[] { "", " \t", "aDmInIsTrAtOr", "ROOT", "0" })
+            Assert.Null(SshReceiverAccount.WindowsLogin(name));
+        foreach (var name in new[] { "Owner_1.test-user", "_local", "tbox-user", new string('u', 64) })
+            Assert.Equal(name, SshReceiverAccount.WindowsLogin(name));
+        foreach (var name in new[] { "用户", "Someone Else", "my@example.com", new string('u', 65) })
+            Assert.Equal("tbox-user", SshReceiverAccount.WindowsLogin(name));
+    }
+
+    [Fact]
+    public void SharedWindowsProtocolNameCannotGrantAccessToAnotherSid()
+    {
+        var owner = User with { Login = SshReceiverAccount.WindowsLogin("用户")! };
+        var another = User with { Id = "S-1-5-21-98765432-12345678-1002",
+            Login = SshReceiverAccount.WindowsLogin("Someone Else")! };
+        var (member, directory) = NewDevice(owner);
+        Assert.Equal(owner.Login, another.Login);
+        Assert.Equal(owner.Id, member.LocalAccount);
+        Assert.Equal("tbox-user", member.InitialReceiver(directory, owner)?.Account);
+        Assert.Null(member.InitialReceiver(directory, another));
+        Assert.False(member.WithReceiver(owner.Id).Matches(another));
+    }
+
+    [Fact]
+    public async Task ReceiverProbeHonorsCancellationBeforeStartingTheHelper()
+    {
+        using var stop = new CancellationTokenSource();
+        stop.Cancel();
+        var error = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SshReceiverAccount.ResolveAsync(stop.Token));
+        Assert.Equal(stop.Token, error.CancellationToken);
     }
 
     [Theory]
@@ -116,6 +193,57 @@ public class SshClientTests
         var error = await desktop.ExecuteAsync(new(SshPageAction.Login, Provider: "GitHub"));
         Assert.NotNull(error);
         Assert.False(desktop.State.SignedIn);
+        Assert.False(Directory.Exists(path));
+    }
+
+    [AvaloniaFact]
+    public async Task ImmediateLoginWaitsForOneStartupProbeBeforeRunning()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var probe = new TaskCompletionSource<SshReceiverAccount?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        using var desktop = new SshPageClient("https://test.invalid", path, token =>
+        {
+            calls++;
+            return probe.Task.WaitAsync(token);
+        });
+        var login = desktop.ExecuteAsync(new(SshPageAction.Login, Provider: "unsupported"));
+        Assert.False(login.IsCompleted);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(1, calls);
+        Assert.Null(desktop.State.Message);
+        Assert.False(login.IsCompleted);
+        probe.SetResult(null);
+        Assert.Equal("请选择登录方式。", await login.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(desktop.State.SupportsReceive);
+        Assert.False(desktop.State.SignedIn);
+        await desktop.ExecuteAsync(new(SshPageAction.Refresh));
+        Assert.Equal(1, calls);
+        Assert.False(Directory.Exists(path));
+    }
+
+    [AvaloniaFact]
+    public async Task ClosingDuringStartupCancelsPendingLogin()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var probe = new TaskCompletionSource<SshReceiverAccount?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var probeToken = CancellationToken.None;
+        var desktop = new SshPageClient("https://test.invalid", path, token =>
+        {
+            probeToken = token;
+            return probe.Task.WaitAsync(token);
+        });
+        var updates = 0;
+        desktop.Changed += () => updates++;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(probeToken.CanBeCanceled);
+        var login = desktop.ExecuteAsync(new(SshPageAction.Login, Provider: "unsupported"));
+        Assert.False(login.IsCompleted);
+        desktop.Dispose();
+        Assert.True(probeToken.IsCancellationRequested);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => login.WaitAsync(TimeSpan.FromSeconds(3)));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, updates);
         Assert.False(Directory.Exists(path));
     }
 

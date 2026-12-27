@@ -89,8 +89,8 @@ internal sealed partial class SshPage : UserControl
         var heading = Strong("连接我的电脑", 19);
         heading.Margin = new(0, 4, 0, 0);
         var description = Ui.Description(!_state.SupportsReceive
-            ? "当前系统账户仅能发起连接。请使用普通账户运行 Tbox。"
-            : "登录后，默认允许你已绑定的电脑通过 SSH 访问本机当前系统账户。可在「本机设置」中关闭。");
+            ? "本机暂时无法接收。重新打开 Tbox 并通过核验后，你已绑定的电脑即可连接。"
+            : "登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。");
         description.TextAlignment = TextAlignment.Center;
         description.Margin = new(0, -4, 0, 14);
         var panel = new StackPanel { Spacing = 10, Margin = new(0, 34, 0, 0), MaxWidth = 318,
@@ -119,11 +119,12 @@ internal sealed partial class SshPage : UserControl
         var settings = Ui.Button("本机设置", () => ShowSettings(local));
         settings.Content = Ui.Row(Icon(IconKind.Sliders), Ui.Text("本机设置", 13));
         settings.Padding = new(11, 0);
-        var status = Status(_isWindows ? "本机 · Windows" : "本机 · macOS", local.Receive, !_state.Online);
-        var detail = local.Receive && !_state.Online ? "等待核验接收权限 · " + local.Account
-            : local.Receive
-            ? $"允许连接 · {local.Account}"
-            : !_state.SupportsReceive ? "仅发起连接，请使用普通账户运行 Tbox"
+        var status = Status(_isWindows ? "本机 · Windows" : "本机 · macOS", local.Receive && _state.SupportsReceive, !_state.Online);
+        var account = _isWindows && local.Account == "tbox-user" ? "当前用户" : local.Account;
+        var detail = !_state.SupportsReceive
+            ? local.Receive ? "暂时无法接收，已保留接收设置" : "暂时只能连接其他电脑"
+            : local.Receive && !_state.Online ? "等待核验接收权限 · " + account
+            : local.Receive ? $"允许连接 · {account}"
             : "仅发起连接，未允许远程登录";
         var banner = new ToolBanner(_isWindows ? IconKind.Display : IconKind.Laptop, local.Name, detail, settings, status);
         banner.Title.MaxLines = 1;

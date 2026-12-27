@@ -224,7 +224,8 @@ func run() bool {
 func main() {
 	log.SetOutput(io.Discard)
 	if len(os.Args) != 1 {
-		if len(os.Args) == 2 && os.Args[1] == "--receive" && runReceiver() {
+		child := len(os.Args) == 3 && os.Args[2] == "--limited-child"
+		if (len(os.Args) == 2 || child) && runReceiver(os.Args[1], child) {
 			return
 		}
 		os.Exit(1)

@@ -16,13 +16,11 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     {
         public override string ToString() => nameof(Membership);
 
-        // Only a new sign-in opts in. Restoring a previous grant must never undo a local opt-out.
+        // Older grants cannot distinguish an unsupported receiver from an explicit opt-out.
+        // A fresh sign-in opts in for the current account. Publishing still requires a successful probe.
         public static Membership Enroll(string origin, string control, string hostname, SshProfile profile,
-            string provider, SshEnrollment device)
-        {
-            var account = SshReceiverAccount.Current()?.Id;
-            return new(origin, control, hostname, profile, provider, device, account, FirstSync: account != null);
-        }
+            string provider, SshEnrollment device, SshReceiverAccount? candidate) =>
+            new(origin, control, hostname, profile, provider, device, candidate?.Id, FirstSync: candidate != null);
 
         public SshDevice LocalDevice(SshDirectory directory)
         {
@@ -32,25 +30,40 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             return local;
         }
 
-        public SshLocalSettings? InitialReceiver(SshDirectory directory)
+        public bool Matches(SshReceiverAccount? user) => !Leaving && user != null && LocalAccount == user.Id;
+
+        private SshDevice? Pending(SshDirectory directory, SshReceiverAccount? user)
         {
-            if (!FirstSync || Leaving || SshReceiverAccount.Current() is not { } user || LocalAccount != user.Id)
-                return null;
+            if (!FirstSync || user == null || !Matches(user)) return null;
             var local = LocalDevice(directory);
             // An interrupted request may already have succeeded. Never replace an existing identity.
-            return local is { HostKey: null, LoginName: null } && local.Platform == user.Platform
-                ? new(local.Name, local.Alias, true, user.Login) : null;
+            return local.Platform == user.Platform && local is { HostKey: null, LoginName: null } ? local : null;
+        }
+
+        public SshLocalSettings? InitialReceiver(SshDirectory directory, SshReceiverAccount? verified) =>
+            verified != null && Pending(directory, verified) is { } local
+                ? new(local.Name, local.Alias, true, verified.Login) : null;
+
+        // Keep pending consent across a failed probe, but only for its original local account.
+        public Membership AfterRefresh(SshDirectory directory, SshReceiverAccount? candidate)
+        {
+            var retry = candidate == null
+                ? FirstSync && !Leaving && LocalAccount != null && LocalDevice(directory) is { HostKey: null, LoginName: null }
+                : Pending(directory, candidate) != null;
+            return this with { Profile = directory.Profile, FirstSync = retry };
         }
 
         public Membership WithReceiver(string? account) => this with { LocalAccount = account, FirstSync = false };
     }
 
     private readonly CancellationTokenSource _stop = new();
-    private readonly SemaphoreSlim _gate = new(1, 1);
+    // Startup owns the gate until both the receiver probe and grant restore finish.
+    private readonly SemaphoreSlim _gate = new(0, 1);
     private readonly Uri? _origin;
     private readonly string _root;
     private readonly SshDeviceStore _store;
-    private readonly SshReceiverAccount? _user = SshReceiverAccount.Current();
+    private readonly SshReceiverAccount? _candidate = SshReceiverAccount.Current();
+    private SshReceiverAccount? _user;
     private SshApi? _api;
     private Membership? _member;
     private SshNetwork? _network;
@@ -64,7 +77,8 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         .FirstOrDefault(x => x.Key == "TboxSshOrigin")?.Value,
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tbox", "ssh")) { }
 
-    internal SshPageClient(string? origin, string directory)
+    internal SshPageClient(string? origin, string directory,
+        Func<CancellationToken, Task<SshReceiverAccount?>>? resolve = null)
     {
         _root = directory;
         _store = new(directory);
@@ -72,17 +86,22 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             endpoint.Scheme != "https" || endpoint.UserInfo.Length != 0 ||
             endpoint.GetLeftPart(UriPartial.Authority) != origin) return;
         _origin = endpoint;
-        State = new() { Configured = true, SupportsReceive = _user != null };
-        Dispatcher.UIThread.Post(() => _ = MonitorAsync());
+        State = new() { Configured = true, SupportsReceive = _candidate != null };
+        Dispatcher.UIThread.Post(() => _ = MonitorAsync(resolve ?? SshReceiverAccount.ResolveAsync));
     }
 
-    private async Task MonitorAsync()
+    private async Task MonitorAsync(Func<CancellationToken, Task<SshReceiverAccount?>> resolve)
     {
         try
         {
-            await _gate.WaitAsync(_stop.Token);
             try
             {
+                _stop.Token.ThrowIfCancellationRequested();
+                var verified = await resolve(_stop.Token);
+                _stop.Token.ThrowIfCancellationRequested();
+                if (verified != null && _candidate != null && verified.Id == _candidate.Id &&
+                    verified.Login == _candidate.Login && verified.Platform == _candidate.Platform) _user = verified;
+                State = State with { SupportsReceive = _user != null };
                 if (_member == null && _store.Load() is { } json &&
                     JsonSerializer.Deserialize<Membership>(json) is { } saved && saved.Origin == _origin!.AbsoluteUri)
                 {
@@ -91,8 +110,13 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
                     State = SignedIn(saved);
                 }
             }
-            catch (Exception) { State = State with { Message = "无法恢复本机授权，请重新登录。" }; }
-            finally { _gate.Release(); Changed?.Invoke(); }
+            catch (OperationCanceledException) when (_stop.IsCancellationRequested) { return; }
+            catch (Exception) { State = State with { SupportsReceive = _user != null, Message = "无法恢复本机授权，请重新登录。" }; }
+            finally
+            {
+                // On shutdown, let the cancellation token wake queued logins without granting the gate.
+                if (!_stop.IsCancellationRequested) { _gate.Release(); Changed?.Invoke(); }
+            }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(6));
             do
             {
@@ -181,9 +205,9 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         Configured = true, SignedIn = true, Username = m.Profile.Username, Provider = m.Provider,
         GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
         CanLinkAccounts = true, SupportsReceive = _user != null,
-        Accounts = _user != null ? [_user.Login] : [],
-        Local = !m.Leaving && _user != null && m.LocalAccount == _user.Id
-            ? new(Environment.MachineName, m.Hostname, true, _user.Login)
+        Accounts = _candidate != null && (_user != null || m.Matches(_candidate)) ? [_candidate.Login] : [],
+        Local = _candidate != null && m.Matches(_candidate)
+            ? new(Environment.MachineName, m.Hostname, true, _candidate.Login)
             : new(Environment.MachineName, m.Hostname)
     };
 
@@ -223,7 +247,8 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         {
             if (device.NodeId != _network.NodeId || profile.OwnerId == Guid.Empty || device.DeviceId == Guid.Empty)
                 throw new InvalidDataException();
-            var membership = Membership.Enroll(_origin!.AbsoluteUri, ticket.Control, hostname, profile, request.Provider!, device);
+            var membership = Membership.Enroll(_origin!.AbsoluteUri, ticket.Control, hostname, profile, request.Provider!,
+                device, _candidate);
             _store.Save(JsonSerializer.Serialize(membership));
             _member = membership;
         });
@@ -245,7 +270,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         _channels ??= new(_network, _api!, m.Device, m.Profile.OwnerId, _ssh!, _user?.Run);
         var directory = await _channels.ReadDirectoryAsync();
         string? notice = null;
-        if (m.InitialReceiver(directory) is { } initial)
+        if (m.InitialReceiver(directory, _user) is { } initial)
         {
             _revision = directory.Revision;
             try
@@ -269,15 +294,18 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             local.HostKey == await _ssh!.GenerateAsync(true, _stop.Token);
         _revision = directory.Revision;
         await _channels.UpdateAsync(directory, receive ? m.LocalAccount : null);
-        if (directory.Profile != m.Profile || m.FirstSync)
+        var synced = m.AfterRefresh(directory, _candidate);
+        if (synced != m)
         {
-            _member = m = m with { Profile = directory.Profile, FirstSync = false };
-            _store.Save(JsonSerializer.Serialize(m));
+            _store.Save(JsonSerializer.Serialize(synced));
+            _member = m = synced;
         }
+        var retained = _user == null && _candidate != null && m.Matches(_candidate) && local.Platform == _candidate.Platform;
+        if (retained) notice = "本机暂时无法接收，已保留接收设置。重新打开 Tbox 后将再次核验。";
         State = State with
         {
             Online = true, Message = _channels.AliasWarning ?? notice, GitHubLinked = m.Profile.GitHubLinked, GoogleLinked = m.Profile.GoogleLinked,
-            Local = new(local.Name, local.Alias, receive, receive ? local.LoginName! : ""),
+            Local = new(local.Name, local.Alias, receive || retained, receive || retained ? _candidate!.Login : ""),
             Devices = directory.Devices.Where(d => !d.IsLocal).Select(d => new SshRemoteDevice(d.DeviceId.ToString(),
                 d.Name, d.Alias, d.Platform, d.Online, d.LoginName, _channels.IsActive(d.DeviceId) ? "SSH" : null,
                 Route: _network.Route(d.NodeId)?.Path, LatencyMs: _network.Route(d.NodeId)?.Latency,
@@ -288,6 +316,8 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
     private async Task SaveAsync(SshLocalSettings settings)
     {
         var m = _member!;
+        if (settings.Receive && _user == null && m.Matches(_candidate))
+            throw new SshMessageException("接收权限暂时无法核验。请重新打开 Tbox 后修改设置，或先关闭接收。");
         if (!SshOpenSsh.ValidAlias(settings.Alias) ||
             settings.Receive && (_user == null || settings.Account != _user.Login))
             throw new SshMessageException("请选择本机可授权的账户和有效别名。");

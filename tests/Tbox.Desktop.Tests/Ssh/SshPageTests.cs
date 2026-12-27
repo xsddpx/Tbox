@@ -210,7 +210,7 @@ public sealed class SshPageTests
             {
                 LoginResult = state with { Local = state.Local with { Receive = receive, Account = receive ? "owner" : "" } }
             };
-            Assert.True(view.HasText("登录后，默认允许你已绑定的电脑通过 SSH 访问本机当前系统账户。可在「本机设置」中关闭。"));
+            Assert.True(view.HasText("登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。"));
             view.Click("使用 GitHub 登录");
             Assert.True(view.HasText("其他电脑"));
             Assert.True(view.HasText(receive ? "允许连接 · owner" : "仅发起连接，未允许远程登录"));
@@ -227,8 +227,8 @@ public sealed class SshPageTests
         view.Click("本机设置");
         var toggle = view.Find<ToggleSwitch>("允许连接本机");
         Assert.True(toggle.IsChecked);
-        Assert.Equal("owner", view.Find<ComboBox>("允许登录的系统账户").SelectedItem);
-        Assert.True(view.HasText("仅允许你已绑定的电脑在 Tbox 运行期间连接。关闭主窗口仍可接收，退出 Tbox 即停止。"));
+        Assert.False(view.HasText("允许登录的系统账户"));
+        Assert.True(view.HasText("仅限你已绑定的电脑。退出 Tbox 即停止接收。"));
         Assert.Equal(1, view.VisibleSwitchCount);
         view.CheckWidth("ssh-settings-enabled");
         toggle.IsChecked = false;
@@ -242,17 +242,59 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
-    public void ElevatedWindowsSessionCanInitiateConnectionsButCannotAcceptThem()
+    public void FailedReceiverCheckKeepsOutgoingConnectionsAvailable()
     {
         using var view = new Page(new() { Configured = true, SupportsReceive = false }, isWindows: true);
-        Assert.True(view.HasText("当前系统账户仅能发起连接。请使用普通账户运行 Tbox。"));
+        Assert.True(view.HasText("本机暂时无法接收。重新打开 Tbox 并通过核验后，你已绑定的电脑即可连接。"));
         view.Update(SignedIn() with { SupportsReceive = false, Accounts = [] });
-        Assert.True(view.HasText("仅发起连接，请使用普通账户运行 Tbox"));
+        Assert.True(view.HasText("暂时只能连接其他电脑"));
         Assert.True(view.Find<Button>("连接 书房").IsEnabled);
         view.Click("本机设置");
         Assert.False(view.Find<ToggleSwitch>("允许连接本机").IsEnabled);
-        Assert.True(view.HasText("请用普通权限运行 Tbox。系统账户短名仅支持字母、数字、下划线、点和连字符。"));
+        Assert.True(view.HasText("暂时无法接收连接，请重新打开 Tbox。"));
         Assert.Equal(1, view.VisibleSwitchCount);
+    }
+
+    [AvaloniaFact]
+    public void FailedWindowsProbeRetainsTheSwitchAndStillAllowsStopping()
+    {
+        var state = SignedIn() with { SupportsReceive = false, Accounts = ["tbox-user"],
+            Local = new("PC", "desk", true, "tbox-user") };
+        using var view = new Page(state, isWindows: true);
+        Assert.True(view.HasText("暂时无法接收，已保留接收设置"));
+        Assert.False(view.HasText("允许连接 · 当前用户"));
+        Assert.True(view.Find<Button>("连接 书房").IsEnabled);
+        view.Click("本机设置");
+        var toggle = view.Find<ToggleSwitch>("允许连接本机");
+        Assert.True(toggle.IsChecked);
+        Assert.True(toggle.IsEffectivelyEnabled);
+        toggle.IsChecked = false;
+        view.Click("保存");
+        Assert.Empty(view.Requests);
+        view.Click("确认停止");
+        Assert.Equal(new SshPageRequest(SshPageAction.SaveSettings, Settings: new("PC", "desk")),
+            Assert.Single(view.Requests));
+        view.Update(state with { Local = new("PC", "desk") });
+        view.Click("本机设置");
+        Assert.False(view.Find<ToggleSwitch>("允许连接本机").IsEnabled);
+    }
+
+    [AvaloniaFact]
+    public void WindowsSettingsSaveMappedLoginOnceWithoutASecondConfirmation()
+    {
+        var state = SignedIn() with { Accounts = ["tbox-user"], Local = new("PC", "desk") };
+        using var view = new Page(state, isWindows: true);
+        view.Click("本机设置");
+        var toggle = view.Find<ToggleSwitch>("允许连接本机");
+        Assert.True(toggle.IsEffectivelyEnabled);
+        Assert.False(toggle.IsChecked);
+        toggle.IsChecked = true;
+        view.Click("保存");
+        var enabled = new SshLocalSettings("PC", "desk", true, "tbox-user");
+        Assert.Equal(new SshPageRequest(SshPageAction.SaveSettings, Settings: enabled), Assert.Single(view.Requests));
+        view.Update(state with { Local = enabled });
+        Assert.True(view.HasText("允许连接 · 当前用户"));
+        Assert.False(view.HasText("允许连接 · tbox-user"));
     }
 
     [AvaloniaFact]
@@ -270,7 +312,7 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
-    public void SettingsRejectDuplicateAliasesAndOnlySendConfirmedGrants()
+    public void SettingsRejectDuplicateAliasesAndSaveTheOnlyAccountWithoutAnExtraPrompt()
     {
         using var view = new Page(SignedIn());
         view.Click("本机设置");
@@ -283,15 +325,11 @@ public sealed class SshPageTests
         }
         alias.Text = "My-Mac";
         view.Find<ToggleSwitch>("允许连接本机").IsChecked = true;
-        Assert.Equal("owner", view.Find<ComboBox>("允许登录的系统账户").SelectedItem);
+        Assert.False(view.HasText("允许登录的系统账户"));
         Assert.Equal(1, view.VisibleSwitchCount);
         view.CheckWidth("ssh-settings");
         view.Click("保存");
-        Assert.Empty(view.Requests);
-        view.Click("返回");
-        Assert.Equal("my-mac", view.Find<TextBox>("SSH 别名").Text);
-        view.Click("保存");
-        view.Click("确认允许");
+        Assert.False(view.HasText("确认本机授权"));
         var request = Assert.Single(view.Requests);
         Assert.Equal(new SshPageRequest(SshPageAction.SaveSettings,
             Settings: new("MacBook", "my-mac", true, "owner")), request);

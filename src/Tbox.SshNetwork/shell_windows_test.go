@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -26,6 +27,9 @@ func windowsTestAccount(t *testing.T) (string, string) {
 	name, _, _, err := user.User.Sid.LookupAccount("")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if login, err := receiverLogin(name); err == nil {
+		name = login
 	}
 	return user.User.Sid.String(), name
 }
@@ -62,6 +66,24 @@ func TestWindowsAccount(t *testing.T) {
 	for _, size := range [][2]int{{-1, 24}, {0, 24}, {80, 0}, {1 << 16, 1}, {4096, 4096}} {
 		if _, err := terminalCoord(size[0], size[1]); !errors.Is(err, os.ErrInvalid) {
 			t.Fatalf("invalid terminal size accepted: %v", size)
+		}
+	}
+}
+
+func TestWindowsReceiverLogin(t *testing.T) {
+	for _, name := range []string{"", " \t", "Administrator", "aDmInIsTrAtOr", "root", "ROOT", "0"} {
+		if _, err := receiverLogin(name); err == nil {
+			t.Fatalf("accepted a forbidden account %q", name)
+		}
+	}
+	for _, name := range []string{"Desktop01", "_test.user-1", strings.Repeat("u", 64)} {
+		if got, err := receiverLogin(name); err != nil || got != name {
+			t.Fatalf("valid SSH login changed: %q, %v", got, err)
+		}
+	}
+	for _, name := range []string{"用户", "Someone Else", "my@example.com", strings.Repeat("u", 65)} {
+		if got, err := receiverLogin(name); err != nil || got != "tbox-user" {
+			t.Fatalf("unexpected mapped login: %q, %v", got, err)
 		}
 	}
 }
@@ -212,6 +234,29 @@ func TestWindowsJobChild(t *testing.T) {
 	if os.Args[len(os.Args)-1] != "tbox-wait" {
 		return
 	}
-	fmt.Println(os.Getpid())
+	// Independently inspect the actual grandchild of cmd.exe. The parent
+	// validates the identity and login session before testing disconnection.
+	token := windows.GetCurrentProcessToken()
+	groups, err := token.GetTokenGroups()
+	if err != nil || token.IsElevated() {
+		t.Fatal("expected an ordinary process token")
+	}
+	for _, group := range groups.AllGroups() {
+		if group.Sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) &&
+			group.Attributes&(windows.SE_GROUP_ENABLED|windows.SE_GROUP_USE_FOR_DENY_ONLY) != windows.SE_GROUP_USE_FOR_DENY_ONLY {
+			t.Fatal("child can enable Administrators")
+		}
+	}
+	var info struct {
+		label windows.Tokenmandatorylabel
+		data  [68]byte // SECURITY_MAX_SID_SIZE
+	}
+	var size uint32
+	if err := windows.GetTokenInformation(token, windows.TokenIntegrityLevel, (*byte)(unsafe.Pointer(&info)),
+		uint32(unsafe.Sizeof(info)), &size); err != nil || !info.label.Label.Sid.IsWellKnown(windows.WinMediumLabelSid) {
+		t.Fatal("child does not run with medium integrity")
+	}
+	sid, _ := windowsTestAccount(t)
+	fmt.Println(os.Getpid(), sid, windowsTestSession(t))
 	time.Sleep(20 * time.Second)
 }

@@ -27,13 +27,34 @@ internal sealed class SshOpenSsh(string home, string keyDirectory)
         var path = host ? HostPath : IdentityPath;
         if (!File.Exists(path))
         {
-            using var process = Process.Start(new ProcessStartInfo(Binary("ssh-keygen"))
+            // Elevated Windows processes can create keys owned by Administrators.
+            // Set the owner only on a fresh Tbox key, never on existing SSH files.
+            var temporary = path + "." + Guid.NewGuid().ToString("N");
+            try
             {
-                UseShellExecute = false, CreateNoWindow = true,
-                ArgumentList = { "-q", "-t", "ed25519", "-N", "", "-C", "Tbox", "-f", path }
-            }) ?? throw new IOException();
-            await process.WaitForExitAsync(token);
-            if (process.ExitCode != 0) throw new IOException();
+                using var process = Process.Start(new ProcessStartInfo(Binary("ssh-keygen"))
+                {
+                    UseShellExecute = false, CreateNoWindow = true,
+                    ArgumentList = { "-q", "-t", "ed25519", "-N", "", "-C", "Tbox", "-f", temporary }
+                }) ?? throw new IOException();
+                try { await process.WaitForExitAsync(token); }
+                catch (OperationCanceledException)
+                {
+                    if (!process.HasExited) process.Kill();
+                    await process.WaitForExitAsync();
+                    throw;
+                }
+                if (process.ExitCode != 0) throw new IOException();
+                if (OperatingSystem.IsWindows()) SshDeviceStore.ProtectNewKey(new(temporary));
+                File.Move(temporary + ".pub", path + ".pub");
+                try { File.Move(temporary, path); }
+                catch { File.Delete(path + ".pub"); throw; }
+            }
+            finally
+            {
+                File.Delete(temporary);
+                File.Delete(temporary + ".pub");
+            }
         }
         var parts = (await File.ReadAllTextAsync(path + ".pub", token)).Split(' ');
         if (parts.Length < 2 || parts[0] != "ssh-ed25519") throw new InvalidDataException();

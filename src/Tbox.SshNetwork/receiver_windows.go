@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,8 +15,31 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func runReceiver() bool {
-	return windowsReceiver(os.Stdin, os.Stdout)
+func runReceiver(mode string, child bool) bool {
+	if mode != "--receive" && mode != "--check-receive" {
+		return false
+	}
+	token := windows.GetCurrentProcessToken()
+	owner, err := inspectDesktopToken(token)
+	if err != nil {
+		return false
+	}
+	// An elevated parent must not consume any stdin, even the first byte.
+	// The fixed child marker prevents recursion; it never relaxes any checks.
+	if verifyOrdinaryToken(token, owner) != nil {
+		return !child && launchLimitedReceiver(mode, owner)
+	}
+	if mode == "--receive" {
+		return windowsReceiver(os.Stdin, os.Stdout)
+	}
+	var probe struct{ Account, Login string }
+	line, err := bufio.NewReaderSize(os.Stdin, maxReceiverHeader).ReadSlice('\n')
+	if err != nil || json.Unmarshal(line, &probe) != nil ||
+		ValidateWindowsAccount(probe.Account, probe.Login) != nil {
+		return false
+	}
+	_, err = io.WriteString(os.Stdout, "OK\n")
+	return err == nil
 }
 
 func windowsReceiver(in io.Reader, out io.Writer) bool {
@@ -131,7 +155,12 @@ func (cfg receiverConfig) runWindowsShell(ctx context.Context, ch ssh.Channel, c
 	defer cmd.Close()
 	go func(stdin io.WriteCloser) {
 		io.Copy(stdin, ch)
-		stdin.Close()
+		// A half-closed SSH input is not a disconnected session. Closing
+		// ConPTY's input kills the console, even for a running command.
+		// The job owns the PTY until process exit or channel cancellation.
+		if !size.valid() {
+			stdin.Close()
+		}
 	}(cmd.Stdin)
 	if size.valid() {
 		go func() {

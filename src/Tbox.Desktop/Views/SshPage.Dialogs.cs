@@ -75,24 +75,18 @@ internal sealed partial class SshPage
         var alias = Input("SSH 别名", draft.Alias, 48);
         var receive = Switch("允许连接本机", draft.Receive);
         receive.IsEnabled = _state.SupportsReceive || _state.Local.Receive;
-        var accounts = new ComboBox { ItemsSource = _state.Accounts, HorizontalAlignment = HorizontalAlignment.Stretch,
-            PlaceholderText = "请选择系统账户", FontSize = 13,
-            SelectedItem = _state.Accounts.Count == 1 ? _state.Accounts[0] : draft.Account };
-        AutomationProperties.SetName(accounts, "允许登录的系统账户");
-        var accountField = Field("允许登录的系统账户", accounts);
-        accountField.IsVisible = receive.IsChecked == true;
-        receive.IsCheckedChanged += (_, _) => accountField.IsVisible = receive.IsChecked == true;
+        var account = _state.Accounts.Count == 1 ? _state.Accounts[0] : "";
         var save = Ui.Primary("保存", () =>
         {
             var enabled = receive.IsChecked == true;
             Save(new SshLocalSettings(name.Text?.Trim() ?? "", alias.Text?.Trim().ToLowerInvariant() ?? "",
-                enabled, enabled ? accounts.SelectedItem as string ?? "" : ""));
+                enabled, enabled ? account : ""));
         });
         var receiveHint = _state.SupportsReceive
-            ? "仅允许你已绑定的电脑在 Tbox 运行期间连接。关闭主窗口仍可接收，退出 Tbox 即停止。"
-            : "请用普通权限运行 Tbox。系统账户短名仅支持字母、数字、下划线、点和连字符。";
+            ? "仅限你已绑定的电脑。退出 Tbox 即停止接收。"
+            : "暂时无法接收连接，请重新打开 Tbox。";
         Dialog("本机设置", Fields(Field("设备名称", name), Field("SSH 别名", alias),
-            Row("允许连接本机", receive, receiveHint), accountField), Cancel(), save);
+            Row("允许连接本机", receive, receiveHint)), Cancel(), save);
     }
 
     private void Save(SshLocalSettings value)
@@ -104,13 +98,11 @@ internal sealed partial class SshPage
             SetNotice("别名限字母、数字和连字符，不能重复、以连字符开头、全为数字或使用 localhost。", true);
             return;
         }
-        if (value.Receive && !_state.Accounts.Contains(value.Account)) { SetNotice("请选择允许登录的系统账户。", true); return; }
+        if (value.Receive && (_state.Accounts.Count != 1 || _state.Accounts[0] != value.Account ||
+            (!_state.SupportsReceive && !local.Receive))) { SetNotice("无法确认当前用户，请重新打开 Tbox。", true); return; }
         void Apply() => Run(new(SshPageAction.SaveSettings, Settings: value));
         var back = Ui.Button("返回", () => ShowSettings(value));
-        if (value.Receive && (!local.Receive || value.Account != local.Account))
-            Dialog("确认本机授权", Ui.Description($"仅允许你的设备以「{value.Account}」身份登录此电脑。"),
-                back, Ui.Primary("确认允许", Apply));
-        else if (!value.Receive && local.Receive)
+        if (!value.Receive && local.Receive)
             Dialog("停止接收连接？", Ui.Description("本机将停止接收远程登录。仍可从本机连接其他电脑。"),
                 back, Danger("确认停止", Apply, true));
         else Apply();

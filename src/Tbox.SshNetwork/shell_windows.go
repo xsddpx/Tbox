@@ -18,41 +18,9 @@ import (
 // CreateProcess uses. Never launch under a supplied or impersonated identity.
 func ValidateWindowsAccount(sid, username string) error {
 	token := windows.GetCurrentProcessToken()
-	user, err := token.GetTokenUser()
-	if err != nil {
-		return err
-	}
-	id := user.User.Sid
-	if sid == "" || username == "" || id.String() != sid || id.IsWellKnown(windows.WinLocalSystemSid) ||
-		id.IsWellKnown(windows.WinLocalServiceSid) || id.IsWellKnown(windows.WinNetworkServiceSid) ||
-		id.IsWellKnown(windows.WinAnonymousSid) {
-		return os.ErrPermission
-	}
-	// Token.IsElevated also returns false on a failed query. Fail closed instead.
-	for _, class := range []uint32{windows.TokenElevation, windows.TokenSessionId} {
-		var value, size uint32
-		if err := windows.GetTokenInformation(token, class, (*byte)(unsafe.Pointer(&value)), 4, &size); err != nil {
-			return err
-		}
-		if size != 4 || (class == windows.TokenElevation && value != 0) || (class == windows.TokenSessionId && value == 0) {
-			return os.ErrPermission
-		}
-	}
-	groups, err := token.GetTokenGroups()
-	if err != nil {
-		return err
-	}
-	for _, group := range groups.AllGroups() {
-		if group.Attributes&windows.SE_GROUP_ENABLED != 0 && (group.Sid.IsWellKnown(windows.WinBuiltinAdministratorsSid) ||
-			group.Sid.IsWellKnown(windows.WinBuiltinGuestsSid) || group.Sid.IsWellKnown(windows.WinServiceSid)) {
-			return os.ErrPermission
-		}
-	}
-	login, _, kind, err := id.LookupAccount("")
-	if err != nil {
-		return err
-	}
-	if kind != windows.SidTypeUser || !strings.EqualFold(login, username) {
+	owner, err := inspectDesktopToken(token)
+	if err != nil || owner.sid != sid || !strings.EqualFold(owner.login, username) ||
+		verifyOrdinaryToken(token, owner) != nil {
 		return os.ErrPermission
 	}
 	return nil

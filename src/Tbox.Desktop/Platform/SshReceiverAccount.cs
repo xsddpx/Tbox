@@ -12,6 +12,23 @@ internal sealed record SshReceiverAccount(string Id, string Login, string Platfo
         !text.Equals("root", StringComparison.OrdinalIgnoreCase) &&
         !text.Equals("administrator", StringComparison.OrdinalIgnoreCase);
 
+    // A Windows display name can contain spaces or non-ASCII characters.
+    // The protocol name is scoped to this one endpoint. The grant still binds the full SID.
+    internal static string? WindowsLogin(string name) =>
+        string.IsNullOrWhiteSpace(name) || name == "0" ||
+        name.Equals("root", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("administrator", StringComparison.OrdinalIgnoreCase)
+            ? null : ValidName(name) ? name : "tbox-user";
+
+    internal static async Task<SshReceiverAccount?> ResolveAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var user = Current();
+        if (user != null && OperatingSystem.IsWindows() &&
+            !await WindowsSshReceiver.CanReceiveAsync(user, token)) return null;
+        return user;
+    }
+
     internal static SshReceiverAccount? Current()
     {
         try

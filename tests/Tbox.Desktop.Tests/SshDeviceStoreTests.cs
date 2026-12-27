@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -138,24 +139,54 @@ public sealed class SshDeviceStoreTests : IDisposable
         "tbox-local", new(Guid.NewGuid(), "owner", false, false), "Tbox",
         new(Guid.NewGuid(), "1", Guid.NewGuid().ToString("N")), "501", FirstSync: true);
 
+    [SupportedOSPlatform("windows")]
+    private static void AssertPrivateAcl(FileSystemSecurity security)
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        Assert.Equal(identity.User, security.GetOwner(typeof(SecurityIdentifier)));
+        Assert.True(security.AreAccessRulesProtected);
+        var rule = Assert.Single(security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
+        Assert.Equal(identity.User, rule.IdentityReference);
+        Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
+        Assert.Equal(FileSystemRights.FullControl, rule.FileSystemRights);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FreshDeviceKeyBelongsToCurrentUserAndIsReusedOnRestart(bool host)
+    {
+        if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsWindows()) return;
+        new SshDeviceStore(Folder).Prepare();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ssh = new SshOpenSsh(Root, Folder);
+        var published = await ssh.GenerateAsync(host, timeout.Token);
+        Assert.StartsWith("ssh-ed25519 ", published);
+        var key = new FileInfo(host ? ssh.HostPath : ssh.IdentityPath);
+        var original = await File.ReadAllBytesAsync(key.FullName, timeout.Token);
+        Assert.NotEmpty(original);
+        if (OperatingSystem.IsWindows()) AssertPrivateAcl(key.GetAccessControl());
+        else Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, key.UnixFileMode);
+
+        var reopened = new SshOpenSsh(Root, Folder);
+        Assert.Equal(published, await reopened.GenerateAsync(host, timeout.Token));
+        var restored = await File.ReadAllBytesAsync(key.FullName, timeout.Token);
+        Assert.True(original.SequenceEqual(restored));
+        if (OperatingSystem.IsWindows()) AssertPrivateAcl(key.GetAccessControl());
+        Assert.Equal(2, Directory.GetFiles(Folder).Length);
+    }
+
     [Fact]
     public void WindowsGrantsBelongOnlyToTheCurrentUserAfterCreationAndReplacement()
     {
         if (!OperatingSystem.IsWindows()) return;
-        using var identity = WindowsIdentity.GetCurrent();
         var store = new SshDeviceStore(Folder);
         foreach (var value in new[] { "{}", """{"updated":true}""" })
         {
             store.Save(value);
             var file = Assert.Single(new DirectoryInfo(Folder).GetFiles());
-            foreach (var security in new FileSystemSecurity[] { new DirectoryInfo(Folder).GetAccessControl(), file.GetAccessControl() })
-            {
-                Assert.Equal(identity.User, security.GetOwner(typeof(SecurityIdentifier)));
-                Assert.True(security.AreAccessRulesProtected);
-                var rule = Assert.Single(security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>());
-                Assert.Equal(identity.User, rule.IdentityReference);
-                Assert.Equal(AccessControlType.Allow, rule.AccessControlType);
-            }
+            AssertPrivateAcl(new DirectoryInfo(Folder).GetAccessControl());
+            AssertPrivateAcl(file.GetAccessControl());
         }
     }
 
