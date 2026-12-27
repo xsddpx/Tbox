@@ -6,6 +6,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import shutil
 
 spec = importlib.util.spec_from_file_location('sources', Path(__file__).resolve().parents[2] / 'scripts/release/prepare-third-party-sources.py')
@@ -85,7 +86,26 @@ class ThirdPartySourceTests(unittest.TestCase):
                 with self.assertRaises(ValueError): sources.load_manifest(self.manifest_path)
                 self.manifest = before
 
+    def test_published_inputs_require_bundle_and_current_member_hashes(self):
+        record = self.build()
+        original = self.output / sources.ARCHIVE_NAME
+        def download(url, dest):
+            shutil.copyfile(original, dest)
+            return True
+        cache = self.root / 'restored'
+        self.manifest['git'][0]['sha256'] = 'a' * 64
+        with patch.object(sources, 'download', download), patch.object(sources, 'github_api_asset', download):
+            sources.restore_published_inputs(self.manifest, cache)
+            self.assertEqual(list(cache.iterdir()), [])
+            with patch.object(sources, 'PREVIOUS_SHA256', record['sha256']):
+                sources.restore_published_inputs(self.manifest, cache)
+        self.assertEqual([f.relative_to(cache).as_posix() for f in cache.rglob('*') if f.is_file()],
+                         ['upstream/example.tar.gz'])
+        self.assertTrue(sources.matching(cache / 'upstream/example.tar.gz', self.manifest['archives'][0]))
+
     def test_verified_cache_needs_no_network(self):
+        with patch.object(sources, 'download', side_effect=AssertionError):
+            sources.restore_published_inputs(self.manifest, self.cache)
         self.assertEqual(sources.fetch_archive(self.manifest['archives'][0], self.cache), self.cache / 'upstream/example.tar.gz')
         self.assertEqual(sources.fetch_git(self.manifest['git'][0], self.cache), self.cache / 'git/example.tar.gz')
 
