@@ -1,0 +1,8 @@
+node_modules/
+*.db*
+*.sqlite*
+.env*
+*.local.json
+bootstrap.json
+headscale-oidc.json
+config.json

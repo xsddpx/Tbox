@@ -1,0 +1,47 @@
+# Headscale 0.29.9。用实际组网子域名替换示例域名，HTTPS 在 Caddy 终止。
+# Caddy 仅向外提供协议端点，拒绝转发 /api/*、/swagger*、/metrics 和 /debug/*。
+# 本机服务通过 http://127.0.0.1:8080 访问管理 API。
+server_url: https://network.example.invalid
+listen_addr: 127.0.0.1:8080
+metrics_listen_addr: 127.0.0.1:9090
+grpc_listen_addr: 127.0.0.1:50443
+unix_socket: /var/lib/tbox-headscale/headscale.sock
+unix_socket_permission: "0600"
+noise:
+  private_key_path: /var/lib/tbox-headscale/noise.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: tbox
+    region_name: Tbox
+    verify_clients: true
+    # STUN 使用 UDP 3478。按实际网络策略放行。
+    stun_listen_addr: "0.0.0.0:3478"
+    private_key_path: /var/lib/tbox-headscale/derp.key
+    automatically_add_embedded_derp_region: true
+    # 若需指定 DERP 地址，请填写本机可从公网访问的实际 IPv4。
+    # ipv4: 192.0.2.1
+  urls: []
+  paths: []
+  auto_update_enabled: false
+disable_check_updates: true
+database:
+  type: sqlite
+  sqlite:
+    path: /var/lib/tbox-headscale/db.sqlite
+    write_ahead_log: true
+log:
+  level: warn
+  format: text
+dns:
+  magic_dns: false
+  override_local_dns: false
+logtail:
+  enabled: false
+taildrop:
+  enabled: false

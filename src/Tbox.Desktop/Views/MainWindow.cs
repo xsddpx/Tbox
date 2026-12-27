@@ -93,6 +93,7 @@ public sealed class MainWindow : Window
     private readonly UpdateCard _update;
     private readonly ModelServicesPage _models;
     private readonly TranslationPage _translation;
+    private readonly ISshPageService? _ssh;
     internal VideoConverterView Converter { get; }
     internal ImageResizerView ImageResizer { get; }
 
@@ -101,8 +102,11 @@ public sealed class MainWindow : Window
     internal ScrollViewer CurrentPageView => _pages[CurrentPage];
     internal IReadOnlyList<string> RecentPaths => _recentFiles.Select(file => file.Path).ToArray();
 
-    public MainWindow(DesktopController controller)
+    public MainWindow(DesktopController controller) : this(controller, null) { }
+
+    internal MainWindow(DesktopController controller, ISshPageService? ssh)
     {
+        _ssh = ssh;
         _controller = controller;
         Ui.Configure(this, "Tbox", DefaultWidth, DefaultHeight);
         MinWidth = MinimumWidth; MinHeight = MinimumHeight;
@@ -457,10 +461,11 @@ public sealed class MainWindow : Window
         if (_controller.SupportsQuickLook) items.Children.Add(Item(MainPage.QuickLook, IconKind.QuickLook, "速览"));
         if (_controller.WindowTopmost is not null) items.Children.Add(Item(MainPage.WindowTopmost, IconKind.Pin, "窗口置顶"));
         items.Children.Add(Item(MainPage.Translation, IconKind.Translate, "翻译")); items.Children.Add(Item(MainPage.KeepAwake, IconKind.Awake, "保持唤醒"));
+        items.Children.Add(Item(MainPage.Ssh, IconKind.Ssh, "SSH 互连"));
         var settings = Item(MainPage.Settings, IconKind.Sliders, "设置");
         DockPanel.SetDock(brand, Dock.Top); DockPanel.SetDock(settings, Dock.Bottom);
         // macOS draws the traffic lights over the top-left corner, so the brand moves below them.
-        return new DockPanel { Margin = new Thickness(12, OperatingSystem.IsMacOS() ? 40 : 14, 12, 14), Children = { brand, settings, items } };
+        return new DockPanel { Margin = new Thickness(12, OperatingSystem.IsMacOS() ? 40 : 14, 12, 14), Children = { brand, settings, new ScrollViewer { Content = items, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
     }
 
     private void BuildPages()
@@ -520,6 +525,7 @@ public sealed class MainWindow : Window
             Spaced(Ui.Note("开关状态会被记住，下次启动 Tbox 时自动恢复。退出 Tbox 后，电脑恢复系统原来的睡眠设置。"), 18));
 
         AddPage(MainPage.Translation, _translation);
+        AddPage(MainPage.Ssh, new SshPage(_ssh, OperatingSystem.IsWindows()));
 
         var feedback = new SurfaceButton("反馈问题", () => _controller.Run(async () =>
         {
