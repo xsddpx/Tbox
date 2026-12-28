@@ -177,6 +177,25 @@ public sealed class SshDeviceStoreTests : IDisposable
     }
 
     [Fact]
+    public void WindowsProtectsNewUserOwnedKeyWithoutTakeOwnershipPermission()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var identity = WindowsIdentity.GetCurrent();
+        var owner = identity.User!;
+        var key = new FileInfo(Path.Combine(Root, "new-key"));
+        // Match the permissions assigned by Windows ssh-keygen for a normal desktop user.
+        var security = new FileSecurity();
+        security.SetOwner(owner);
+        security.SetAccessRuleProtection(true, false);
+        security.AddAccessRule(new FileSystemAccessRule(owner, FileSystemRights.Modify, AccessControlType.Allow));
+        using (key.Create(FileMode.CreateNew, FileSystemRights.Write, FileShare.None, 4096, FileOptions.None, security)) { }
+
+        SshDeviceStore.ProtectNewKey(key);
+
+        AssertPrivateAcl(key.GetAccessControl());
+    }
+
+    [Fact]
     public void WindowsGrantsBelongOnlyToTheCurrentUserAfterCreationAndReplacement()
     {
         if (!OperatingSystem.IsWindows()) return;

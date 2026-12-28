@@ -154,19 +154,21 @@ internal sealed class SshDeviceStore(string directory)
     internal static void ProtectNewKey(FileInfo file)
     {
         if (!file.Exists || file.LinkTarget != null || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Denied();
+        var existingOwner = file.GetAccessControl(AccessControlSections.Owner).GetOwner(typeof(SecurityIdentifier));
         var security = new FileSecurity();
-        SetPrivateAcl(security);
+        SetPrivateAcl(security, existingOwner);
         file.SetAccessControl(security);
         RequirePrivateAcl(file.GetAccessControl());
     }
 
     [SupportedOSPlatform("windows")]
-    private static void SetPrivateAcl(FileSystemSecurity security)
+    private static void SetPrivateAcl(FileSystemSecurity security, IdentityReference? existingOwner = null)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var owner = identity.User ?? throw Denied();
-        // An elevated token can default to the Administrators group as the owner.
-        security.SetOwner(owner);
+        // ssh-keygen can grant Modify without WRITE_OWNER. Only request an owner write
+        // on creation or when an elevated process created the key under Administrators.
+        if (!owner.Equals(existingOwner)) security.SetOwner(owner);
         security.SetAccessRuleProtection(true, false);
         var inheritance = security is DirectorySecurity
             ? InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit : InheritanceFlags.None;
