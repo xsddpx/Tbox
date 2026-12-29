@@ -20,6 +20,118 @@ public sealed class ImageResizerTests
         "UklGRo4AAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAAcAAAUAAMgAAAJWUDhM" +
         "FAAAAC8HQAEQBxD9jwIGAILwv20iov8hQU5NRi4AAAAAAAAAAAAHAAAFAADIAAAAVlA4TBUAAAAvB0ABAAdQwOh//wMAQfjfNhHR/xAA");
 
+    [Theory]
+    [InlineData(1, "RGBW")]
+    [InlineData(2, "GRWB")]
+    [InlineData(3, "WBGR")]
+    [InlineData(4, "BWRG")]
+    [InlineData(5, "RBGW")]
+    [InlineData(6, "BRWG")]
+    [InlineData(7, "WGBR")]
+    [InlineData(8, "GWRB")]
+    public async Task EveryExifOrientationPlacesAllFourCornersInsideTheOutput(int orientation, string expected)
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-exif-");
+        try
+        {
+            using var pic = new SKBitmap(128, 64);
+            using var canvas = new SKCanvas(pic);
+            using var paint = new SKPaint();
+            SKColor[] colors = [SKColors.Red, SKColors.Lime, SKColors.Blue, SKColors.White];
+            for (var i = 0; i < 4; i++)
+            {
+                paint.Color = colors[i];
+                canvas.DrawRect(i % 2 * 64, i / 2 * 32, 64, 32, paint);
+            }
+            canvas.Flush();
+            using var jpeg = pic.Encode(SKEncodedImageFormat.Jpeg, 100);
+            var raw = jpeg.ToArray();
+            var exif = Convert.FromHexString($"FFE1002245786966000049492A000800000001001201030001000000{orientation:X2}00000000000000");
+            var source = Path.Combine(folder.FullName, "image.jpg");
+            File.WriteAllBytes(source, [.. raw[..2], .. exif, .. raw[2..]]);
+            foreach (var options in new[] { new ImageResizeOptions(OutputFormat: ImageOutputFormat.Png),
+                         new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal, Quality: 100) })
+            {
+                var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(source)!], options));
+                Assert.True(result.Succeeded, result.ErrorMessage);
+                using var output = SKBitmap.Decode(result.OutputPath);
+                Assert.Equal(orientation >= 5 ? (32, 64) : (64, 32), (output.Width, output.Height));
+                for (var i = 0; i < 4; i++)
+                {
+                    var color = output.GetPixel((2 * (i % 2) + 1) * output.Width / 4, (2 * (i / 2) + 1) * output.Height / 4);
+                    var wanted = colors["RGBW".IndexOf(expected[i])];
+                    Assert.Equal(255, color.Alpha);
+                    Assert.InRange(Math.Abs(color.Red - wanted.Red), 0, 10);
+                    Assert.InRange(Math.Abs(color.Green - wanted.Green), 0, 10);
+                    Assert.InRange(Math.Abs(color.Blue - wanted.Blue), 0, 10);
+                }
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(16383, 2)]
+    [InlineData(16384, 2)]
+    [InlineData(2, 16384)]
+    public async Task WebpDimensionsMatchPreviewAtTheEncoderLimit(int width, int height)
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-webp-limit-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "test.png");
+            CreateTestPng(source, 8, 4);
+            var options = new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: width, TargetHeight: height,
+                KeepAspectRatio: false, OutputFormat: ImageOutputFormat.Webp);
+            var preview = ImageResizePolicy.CalculateTargetSize(8, 4, options, source);
+            Assert.Equal(Math.Min(width, 16383), preview.Width);
+            Assert.Equal(Math.Min(height, 16383), preview.Height);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(source)!], options));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            using var output = SKBitmap.Decode(result.OutputPath);
+            Assert.Equal((preview.Width, preview.Height), (output.Width, output.Height));
+            var original = options with { OutputFormat = ImageOutputFormat.KeepOriginal };
+            var fromWebp = ImageResizer.TryReadItem(result.OutputPath!)!;
+            Assert.Equal(preview, ImageResizePolicy.CalculateTargetSize(fromWebp.Width, fromWebp.Height, original, fromWebp.SourcePath));
+            var again = Assert.Single(await ImageResizer.ResizeBatchAsync([fromWebp], original));
+            Assert.True(again.Succeeded, again.ErrorMessage);
+            Assert.Equal(preview, again.TargetSize);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task OriginalFormatBatchSkipsApngAndStillResizesStaticPngAndAnimatedWebp()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-apng-");
+        try
+        {
+            // Two synthetic 8x4 frames, red then blue, 100 ms each.
+            var animation = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAA" +
+                "IAAAABAAAAAAAAAAAAAEACgAAt7sThgAAABJJREFUeJxj+M/A8B8fZqC9AgBw9D/BfgAoPgAAABpmY1RMAAAAAQAAAA" +
+                "gAAAAEAAAAAAAAAAAAAQAKAAAsyPlSAAAAFWZkQVQAAAACeJxjYGD4/x8/prkCADE0P8HmhyUYAAAAAElFTkSuQmCC");
+            var path = Path.Combine(folder.FullName, "motion.png");
+            var still = Path.Combine(folder.FullName, "still.png");
+            var webp = Path.Combine(folder.FullName, "animated.webp");
+            File.WriteAllBytes(path, animation);
+            File.WriteAllBytes(webp, AnimatedWebp());
+            CreateTestPng(still, 8, 4);
+            var items = new[] { path, still, webp }.Select(file => ImageResizer.TryReadItem(file)!).ToArray();
+            var results = await ImageResizer.ResizeBatchAsync(items, new(Destination: ImageOutputDestination.OverwriteOriginal));
+            Assert.False(results[0].Succeeded);
+            Assert.Contains("动画 PNG", results[0].ErrorMessage);
+            Assert.Equal(animation, File.ReadAllBytes(path));
+            Assert.All(results.Skip(1), result => Assert.True(result.Succeeded, result.ErrorMessage));
+            using var png = SKBitmap.Decode(still);
+            Assert.Equal((4, 2), (png.Width, png.Height));
+            using var codec = SKCodec.Create(webp);
+            Assert.Equal(new[] { 200, 200 }, codec.FrameInfo.Select(frame => frame.Duration));
+            Assert.Empty(folder.GetFiles("*.tmp"));
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public async Task MixedBatchNeverFlattensAnimatedWebpAndWritesABitmapToBmp()
     {
@@ -382,6 +494,19 @@ public sealed class ImageResizerTests
 
             texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
             Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 600 × 300"));
+
+            var banner = Path.Combine(tempDir, "banner.png");
+            CreateTestPng(banner, 8192, 512);
+            await main.ImageResizer.AddPathsAsync([banner]);
+            var format = main.CurrentPageView.GetVisualDescendants().OfType<ComboBox>()
+                .Single(c => AutomationProperties.GetName(c) == "输出格式");
+            format.SelectedIndex = 3;
+            main.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+            texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Assert.Contains(texts, t => t is not null && t.Contains("8192 × 512 → 16383 × 1024"));
+            TaskToolbarTests.Preview(main, "webp-size-limit");
         }
         finally
         {

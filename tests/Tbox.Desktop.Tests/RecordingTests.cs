@@ -7,6 +7,24 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class RecordingTests
 {
+    [Fact]
+    public void ImportPreservesShortAndMixedWebpFrameDelays()
+    {
+        using var temp = new TemporaryDirectory();
+        var source = Path.Combine(temp.Path, "variable.webp");
+        using var pixels = new SkiaSharp.SKBitmap(12, 8);
+        using (var stream = File.Create(source))
+            new WebpAnimation(new byte[6], [10, 5, 40, 1]).Write(stream, new(12, 8), 100, index =>
+            {
+                pixels.Erase(new SkiaSharp.SKColor((byte)(40 * index), 10, 90));
+                return pixels;
+            });
+        var (_, duration, starts) = VideoConversionSource.DecodeAnimation(source, temp.Path, default);
+        Assert.Equal(56, duration.TotalMilliseconds);
+        Assert.Equal(new double[] { 0, 10, 15, 55 }, starts.Select(time => time.TotalMilliseconds));
+        Assert.DoesNotContain("duration 0.000", File.ReadAllText(Path.Combine(temp.Path, "frames.txt")));
+    }
+
     [Avalonia.Headless.XUnit.AvaloniaFact]
     public async Task SheetExportReusesWorkerBuffersAndKeepsSampleOrderOffTheUiThread()
     {

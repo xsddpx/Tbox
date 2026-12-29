@@ -4,7 +4,7 @@ namespace Tbox.Core;
 
 public sealed class JsonSettingsStore
 {
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, RespectNullableAnnotations = true };
     private readonly string _path;
     private readonly SemaphoreSlim _accessLock = new(1, 1);
 
@@ -19,6 +19,12 @@ public sealed class JsonSettingsStore
             await using var stream = File.OpenRead(_path);
             var settings = await JsonSerializer.DeserializeAsync<AppSettings>(stream, Options, cancellationToken)
                 ?? throw new JsonException("Settings must contain an object.");
+            // Nullable annotations do not cover collection items or omitted constructor arguments.
+            if (settings.FavoriteFolders?.Any(path => path is null) == true ||
+                settings.RecentFolderJumps?.Any(path => path is null) == true ||
+                settings.Hotkeys is { } shortcuts && Enum.GetValues<HotkeyAction>()
+                    .Any(action => shortcuts.Get(action) is { } shortcut && string.IsNullOrWhiteSpace(shortcut.Key)))
+                throw new JsonException("Settings contain an invalid folder or shortcut.");
             LoadWarning = null;
             return settings;
         }

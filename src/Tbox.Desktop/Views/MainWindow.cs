@@ -192,7 +192,12 @@ public sealed class MainWindow : Window
             }
         };
         Closed += (_, _) => { ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
-        PropertyChanged += (_, args) => { if (args.Property == IsVisibleProperty && !IsVisible) { _models.Leave(); _translation.Leave(); Converter.Pause(); } };
+        PropertyChanged += (_, args) =>
+        {
+            if (args.Property != IsVisibleProperty) return;
+            if (IsVisible) RefreshRecent();
+            else { StopRecentRefresh(); _models.Leave(); _translation.Leave(); Converter.Pause(); }
+        };
         Activated += (_, _) =>
         {
             Refresh();
@@ -224,10 +229,12 @@ public sealed class MainWindow : Window
         if (CurrentPage == MainPage.Settings && page != MainPage.Settings) _models.Leave();
         if (CurrentPage == MainPage.Translation && page != MainPage.Translation) _translation.Leave();
         if (CurrentPage == MainPage.VideoConverter && page != MainPage.VideoConverter) Converter.Pause();
+        if (page != MainPage.Capture) StopRecentRefresh();
         CurrentPage = page;
         _body.Content = _pages[page];
         foreach (var (key, item) in _nav) item.Selected = key == page;
         SetStatus("");
+        if (page == MainPage.Capture) RefreshRecent();
         if (page == MainPage.WindowTopmost) RefreshWindowTopmost();
         if (page == MainPage.KeepAwake) RefreshKeepAwake();
         if (page == MainPage.Settings) _controller.Run(_models.OpenAsync);
@@ -681,40 +688,99 @@ public sealed class MainWindow : Window
         foreach (var row in _shortcuts.Values) row.Refresh();
     }
 
-    private bool _recentLoaded;
+    private string? _recentDirectory;
+    private bool _recentPending;
+    private CancellationTokenSource? _recentStop;
+    internal Task RecentRefresh { get; private set; } = Task.CompletedTask;
+
+    private void StopRecentRefresh()
+    {
+        _recentPending = false;
+        _recentStop?.Cancel();
+    }
 
     private void RefreshRecent()
     {
-        if (!IsVisible) return;
-        RecentFile[] files;
-        try
+        if (!IsVisible || CurrentPage != MainPage.Capture || _controller.IsQuitting) return;
+        if (_recentDirectory != _controller.CacheDirectory)
         {
-            files = new CaptureCache(_controller.CacheDirectory).GetRecentFiles(RecentCount)
-                .Where(file => file.Exists)
-                .Select(file => new RecentFile(file.FullName, file.LastWriteTimeUtc, file.CreationTimeUtc, file.Length)).ToArray();
+            ReleaseThumbnails();
+            _recentDirectory = _controller.CacheDirectory;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { files = []; }
-        if (_recentLoaded && files.AsSpan().SequenceEqual(_recentFiles)) return;
-        _recentLoaded = true;
-        _recentFiles = files;
-        _recent.Children.Clear();
-        var previous = _thumbnails;
-        _thumbnails = [];
-        for (var index = 0; index < files.Length; index++)
+        _recentPending = true;
+        if (RecentRefresh.IsCompleted) RecentRefresh = RefreshRecentAsync();
+    }
+
+    // Coalesce activation, settings and save notifications into one worker plus one pending refresh.
+    // Only the UI thread owns existing bitmaps. The worker receives file identities, never controls.
+    private async Task RefreshRecentAsync()
+    {
+        await Task.Yield();
+        while (_recentPending && IsVisible && CurrentPage == MainPage.Capture && !_controller.IsQuitting)
         {
-            var file = files[index];
-            if (!previous.Remove(file, out var bitmap))
+            _recentPending = false;
+            var directory = _recentDirectory!;
+            var known = _thumbnails.Keys.ToHashSet();
+            var decoded = new Dictionary<RecentFile, Bitmap>();
+            using var stop = _recentStop = new CancellationTokenSource();
+            try
             {
-                try { using var stream = File.OpenRead(file.Path); bitmap = Bitmap.DecodeToWidth(stream, 240); }
-                // Avalonia.Skia 11.3 also throws NullReferenceException when it cannot identify the image format.
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException or NullReferenceException) { continue; }
+                var files = await Task.Run(() => ReadRecent(directory, known, decoded, stop.Token));
+                if (stop.IsCancellationRequested || directory != _controller.CacheDirectory || _controller.IsQuitting) continue;
+                if (files.AsSpan().SequenceEqual(_recentFiles)) continue;
+                _recentFiles = files;
+                _recent.Children.Clear();
+                var previous = _thumbnails;
+                _thumbnails = [];
+                foreach (var file in files)
+                {
+                    if (!previous.Remove(file, out var bitmap) && !decoded.Remove(file, out bitmap)) continue;
+                    _thumbnails.Add(file, bitmap);
+                    _recent.Children.Add(Ui.Column(RecentThumbnail(file, bitmap), _thumbnails.Count - 1));
+                }
+                foreach (var bitmap in previous.Values) bitmap.Dispose();
+                _recent.IsVisible = _recent.Children.Count > 0;
+                _recentEmpty.IsVisible = !_recent.IsVisible;
             }
-            _thumbnails.Add(file, bitmap);
-            _recent.Children.Add(Ui.Column(RecentThumbnail(file, bitmap), index));
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                AppLog.Write("Reading recent captures failed: " + error.GetType().Name);
+            }
+            finally
+            {
+                _recentStop = null;
+                foreach (var bitmap in decoded.Values) bitmap.Dispose();
+            }
         }
-        foreach (var bitmap in previous.Values) bitmap.Dispose();
-        _recent.IsVisible = _recent.Children.Count > 0;
-        _recentEmpty.IsVisible = !_recent.IsVisible;
+    }
+
+    private static RecentFile[] ReadRecent(string directory, HashSet<RecentFile> known,
+        Dictionary<RecentFile, Bitmap> decoded, CancellationToken token)
+    {
+        var ready = new List<RecentFile>(RecentCount);
+        foreach (var info in new CaptureCache(directory).GetRecentFiles(RecentCount))
+        {
+            token.ThrowIfCancellationRequested();
+            try
+            {
+                var file = new RecentFile(info.FullName, info.LastWriteTimeUtc, info.CreationTimeUtc, info.Length);
+                if (!known.Contains(file))
+                {
+                    using var stream = File.OpenRead(file.Path);
+                    decoded.Add(file, Bitmap.DecodeToWidth(stream, 240));
+                    info.Refresh();
+                    if (!info.Exists || info.LastWriteTimeUtc != file.ModifiedUtc ||
+                        info.CreationTimeUtc != file.CreatedUtc || info.Length != file.Length) continue;
+                }
+                ready.Add(file);
+            }
+            // Only successful decodes are reusable. Even an unchanged file may be readable on retry.
+            // Avalonia.Skia 11.3 throws NullReferenceException for some unrecognized formats.
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException
+                or InvalidOperationException or NullReferenceException or InvalidDataException) { }
+        }
+        return ready.ToArray();
     }
 
     private Control RecentThumbnail(RecentFile file, Bitmap bitmap)
@@ -763,6 +829,11 @@ public sealed class MainWindow : Window
 
     private void ReleaseThumbnails()
     {
+        StopRecentRefresh();
+        _recentFiles = [];
+        _recent.Children.Clear();
+        _recent.IsVisible = false;
+        _recentEmpty.IsVisible = true;
         foreach (var bitmap in _thumbnails.Values) bitmap.Dispose();
         _thumbnails.Clear();
     }

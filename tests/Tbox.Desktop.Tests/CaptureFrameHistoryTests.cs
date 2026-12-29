@@ -199,7 +199,57 @@ public sealed class CaptureFrameHistoryTests
     }
 
     [AvaloniaFact]
-    public async Task DamagedAndInterruptedRecordsAreRemovedWhenHistoryIsRead()
+    public async Task LockedMetadataKeepsTheImageAndCanBeReadAgainWithoutRestart()
+    {
+        using var folder = new TemporaryFolder();
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3));
+        var saved = CaptureFrameStore.Save(CaptureFrameStore.Root(folder.Path), Frame(display), DateTime.UtcNow);
+        var history = new CaptureFrameHistory();
+        var metadata = Path.Combine(saved.Directory, "frame.json");
+        var png = Path.Combine(saved.Directory, "display-1.png");
+        using (File.Open(metadata, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            await history.OpenAsync(folder.Path);
+            if (OperatingSystem.IsWindows()) Assert.True(history.NeedsIndexRetry);
+            Assert.Equal(display.Png, File.ReadAllBytes(png));
+        }
+        await history.OpenAsync(folder.Path);
+        Assert.False(history.NeedsIndexRetry);
+        var entry = Assert.Single(history.CompatibleWith([display]));
+        Assert.Equal(display.Png, CaptureFrameHistory.Load(entry).Displays[0].Png);
+    }
+
+    [AvaloniaFact]
+    public async Task BrokenNestedRecordsDoNotBlockIntactRecordsOrRequireRestartAfterRepair()
+    {
+        using var folder = new TemporaryFolder();
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3));
+        var root = CaptureFrameStore.Root(folder.Path);
+        CaptureFrameStore.Save(root, Frame(display), DateTime.UtcNow.AddSeconds(-1));
+        var saved = CaptureFrameStore.Save(root, Frame(display), DateTime.UtcNow);
+        var path = Path.Combine(saved.Directory, "frame.json");
+        var original = File.ReadAllBytes(path);
+        var history = new CaptureFrameHistory();
+        foreach (var property in new[] { "Displays", "Commands" })
+        {
+            var data = System.Text.Json.Nodes.JsonNode.Parse(original)!;
+            var owner = property == "Displays" ? data : data["Annotations"]!;
+            owner[property] = System.Text.Json.Nodes.JsonNode.Parse("[null]");
+            File.WriteAllText(path, data.ToJsonString());
+            await history.OpenAsync(folder.Path);
+            Assert.True(history.NeedsIndexRetry);
+            Assert.Single(history.CompatibleWith([display]));
+        }
+        File.WriteAllBytes(path, original);
+        await history.OpenAsync(folder.Path);
+        Assert.False(history.NeedsIndexRetry);
+        Assert.Equal(2, history.Count);
+        await history.OpenAsync(folder.Path);
+        Assert.Equal(2, history.Count);
+    }
+
+    [AvaloniaFact]
+    public async Task CompletedRecordsArePreservedAndOnlyAbandonedTemporaryWritesAreRemoved()
     {
         using var folder = new TemporaryFolder();
         var root = CaptureFrameStore.Root(folder.Path);
@@ -211,7 +261,8 @@ public sealed class CaptureFrameHistoryTests
         var history = new CaptureFrameHistory();
         await history.OpenAsync(folder.Path);
         Assert.Equal(0, history.Count);
-        Assert.False(Directory.Exists(damaged));
+        Assert.True(Directory.Exists(damaged));
+        Assert.True(history.NeedsIndexRetry);
         Assert.False(Directory.Exists(interrupted));
         Assert.True(Directory.Exists(saving));
     }

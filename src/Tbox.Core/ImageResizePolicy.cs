@@ -42,6 +42,7 @@ public static class ImageResizePolicy
     public const double MaxPercentage = 1000;
     public const int MinDimension = 1;
     public const int MaxDimension = 16384;
+    private const int MaxWebpDimension = 16383;
     public const int MinQuality = 10;
     public const int MaxQuality = 100;
     public const string DefaultSubfolderName = "resized";
@@ -58,12 +59,15 @@ public static class ImageResizePolicy
         return SupportedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase);
     }
 
-    public static ImagePixelSize CalculateTargetSize(int sourceWidth, int sourceHeight, ImageResizeOptions options)
+    public static ImagePixelSize CalculateTargetSize(int sourceWidth, int sourceHeight, ImageResizeOptions options,
+        string? sourcePath = null)
     {
         if (sourceWidth <= 0 || sourceHeight <= 0)
             throw new ArgumentOutOfRangeException(nameof(sourceWidth), "图片尺寸必须大于 0。");
 
-        int Limit(int source) => options.OnlyShrink ? Math.Min(source, MaxDimension) : MaxDimension;
+        var output = sourcePath is null ? options.OutputFormat : ResolveOutputFormat(sourcePath, options.OutputFormat);
+        var maximum = output == ImageOutputFormat.Webp ? MaxWebpDimension : MaxDimension;
+        int Limit(int source) => options.OnlyShrink ? Math.Min(source, maximum) : maximum;
         var width = options.TargetWidth is > 0 ? options.TargetWidth : null;
         var height = options.TargetHeight is > 0 ? options.TargetHeight : null;
         if (options.Mode == ImageResizeMode.Dimensions && !options.KeepAspectRatio)
@@ -73,7 +77,7 @@ public static class ImageResizePolicy
         var requested = options.Mode == ImageResizeMode.Percentage
             ? Math.Clamp(options.Percentage, MinPercentage, MaxPercentage) / 100.0
             : width is null && height is null ? 1d
-            : Math.Min((width ?? MaxDimension) / (double)sourceWidth, (height ?? MaxDimension) / (double)sourceHeight);
+            : Math.Min((width ?? maximum) / (double)sourceWidth, (height ?? maximum) / (double)sourceHeight);
         var scale = Math.Min(requested, Math.Min(Limit(sourceWidth) / (double)sourceWidth, Limit(sourceHeight) / (double)sourceHeight));
         return new(Math.Max(MinDimension, (int)Math.Round(sourceWidth * scale)),
             Math.Max(MinDimension, (int)Math.Round(sourceHeight * scale)));

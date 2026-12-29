@@ -3,13 +3,27 @@ namespace Tbox.Core;
 public sealed record NewFolderPlan(
     string ParentDirectory,
     string TargetFolderPath,
-    IReadOnlyList<string> SourcePaths);
+    IReadOnlyList<string> SourcePaths)
+{
+    internal string BaseName { get; init; } = NewFolderWithSelectionPolicy.DefaultFolderBaseName;
+}
 
 public sealed record NewFolderExecutionResult(
     string TargetFolderPath,
     int MovedCount,
     IReadOnlyList<string> FailedPaths,
-    string? ErrorMessage);
+    string? ErrorMessage)
+{
+    public bool Succeeded => MovedCount > 0 && FailedPaths.Count == 0;
+
+    public string FailureMessage()
+    {
+        var names = string.Join("、", FailedPaths.Take(3).Select(Path.GetFileName));
+        if (FailedPaths.Count > 3) names += " 等";
+        var moved = MovedCount > 0 ? $"已移入“{Path.GetFileName(TargetFolderPath)}” {MovedCount} 项。" : "";
+        return $"{moved}未能移动 {FailedPaths.Count} 项。\n{names}\n{ErrorMessage}";
+    }
+}
 
 public static class NewFolderWithSelectionPolicy
 {
@@ -60,14 +74,18 @@ public static class NewFolderWithSelectionPolicy
         if (normalized.Count == 0 || commonParent is null) return null;
 
         var target = FindAvailableFolderPath(commonParent, baseName, directoryExists, fileExists);
-        return target is null ? null : new NewFolderPlan(commonParent, target, normalized);
+        return target is null ? null : new NewFolderPlan(commonParent, target, normalized) { BaseName = baseName };
     }
 
     public static NewFolderExecutionResult Execute(NewFolderPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        Directory.CreateDirectory(plan.TargetFolderPath);
+        try { plan = plan with { TargetFolderPath = ReserveTarget(plan) }; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return new(plan.TargetFolderPath, 0, plan.SourcePaths, error.Message);
+        }
         var movedCount = 0;
         var failed = new List<string>();
         string? firstError = null;
@@ -125,6 +143,44 @@ public static class NewFolderWithSelectionPolicy
         }
 
         return new NewFolderExecutionResult(plan.TargetFolderPath, movedCount, failed, firstError);
+    }
+
+    private static string ReserveTarget(NewFolderPlan plan)
+    {
+        // A second Explorer invocation can claim the planned name before we move anything.
+        // A same-directory rename fails on collision instead of merging two selections.
+        if (!Directory.Exists(plan.ParentDirectory)) throw new DirectoryNotFoundException("原文件夹已不可用。");
+        var temporary = Path.Combine(plan.ParentDirectory, ".tbox-folder-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temporary);
+        var claimed = false;
+        try
+        {
+            var target = plan.TargetFolderPath;
+            for (var attempt = 0; attempt < 10000; attempt++)
+            {
+                try
+                {
+                    Directory.Move(temporary, target);
+                    claimed = true;
+                    return target;
+                }
+                catch (IOException) when (Directory.Exists(target) || File.Exists(target))
+                {
+                    var next = FindAvailableFolderPath(plan.ParentDirectory, plan.BaseName, Directory.Exists, File.Exists);
+                    if (next is null) break;
+                    target = next;
+                }
+            }
+            throw new IOException("找不到可用的新文件夹名称。");
+        }
+        finally
+        {
+            if (!claimed)
+            {
+                try { Directory.Delete(temporary, recursive: false); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 
     private static string? FindAvailableFolderPath(

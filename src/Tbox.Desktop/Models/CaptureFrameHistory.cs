@@ -54,6 +54,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
 
     public string? Root => _root;
     public int Count => _entries.Count;
+    public bool NeedsIndexRetry { get; private set; }
 
     public async Task AddAsync(CaptureFrame frame)
     {
@@ -94,25 +95,30 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
     public async Task OpenAsync(string cacheDirectory)
     {
         var root = Path.GetFullPath(cacheDirectory);
-        if (string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
-        if (_root is not null) _entries = [];
+        var sameFolder = string.Equals(root, _root, StringComparison.OrdinalIgnoreCase);
+        if (sameFolder && !NeedsIndexRetry) return;
+        if (!sameFolder && _root is not null) _entries = [];
         _root = root;
+        NeedsIndexRetry = false;
         var clears = _clears;
         await _diskLock.WaitAsync();
         try
         {
-            if (!string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
-            List<CaptureFrameEntry> saved;
-            try { saved = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root))); }
+            if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            (List<CaptureFrameEntry> Entries, bool Skipped) index;
+            try { index = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root))); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
+                if (clears == _clears && string.Equals(root, _root, StringComparison.OrdinalIgnoreCase))
+                    NeedsIndexRetry = true;
                 AppLog.Write("Reading capture history failed: " + error.Message);
                 return;
             }
             if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            NeedsIndexRetry = index.Skipped;
             // Captures completed while the folder was read are already in the list.
             var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            _entries = _entries.Concat(saved.Where(entry => !known.Contains(entry.Directory!)))
+            _entries = _entries.Concat(index.Entries.Where(entry => !known.Contains(entry.Directory!)))
                 .OrderByDescending(entry => entry.CapturedUtc).ToList();
             await PruneCoreAsync();
         }
@@ -121,7 +127,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
 
     public async Task<int> ClearAsync()
     {
-        _clears++; _entries = [];
+        _clears++; _entries = []; NeedsIndexRetry = false;
         var root = _root;
         if (root is null) return 0;
         await _diskLock.WaitAsync();
@@ -145,8 +151,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
     // Drops a record whose files were removed or damaged outside Tbox.
     public void Forget(CaptureFrameEntry entry)
     {
-        if (!_entries.Remove(entry) || entry.Directory is not { } directory) return;
-        _ = Task.Run(() => CaptureFrameStore.TryDelete(directory));
+        if (_entries.Remove(entry) && entry.Directory is not null) NeedsIndexRetry = true;
     }
 
     private void TrimMemory()

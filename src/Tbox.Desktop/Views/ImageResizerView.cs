@@ -523,7 +523,7 @@ internal sealed class ImageResizerView : UserControl
     private void UpdateRow(QueueRow row, ImageResizeOptions options)
     {
         var item = row.Item;
-        var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
+        var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options, item.SourcePath);
         row.Remove.IsEnabled = !_running;
         ApplyRowResult(item.SourcePath, row.Detail, $"{item.Width} × {item.Height} → {target.Width} × {target.Height}");
     }

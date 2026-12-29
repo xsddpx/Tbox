@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Tbox.Core;
 using Tbox.Desktop.Models;
 using Tbox.Desktop.Views;
 using Xunit;
@@ -22,7 +23,7 @@ public sealed class ImagePreviewTests
     {
         using var cache = new Cache();
         using var scope = new Scope(cache.Directory);
-        var paths = cache.Files(5);
+        var paths = await cache.FilesAsync(5);
         await scope.Controller.OpenCachedAsync(paths[4]); // Newest.
         var window = Assert.Single(scope.Lifetime.Windows.OfType<ImageResultWindow>());
         window.Show(); Layout(window);
@@ -74,7 +75,7 @@ public sealed class ImagePreviewTests
     {
         using var cache = new Cache();
         using var scope = new Scope(cache.Directory);
-        var paths = cache.Files(3);
+        var paths = await cache.FilesAsync(3);
         await scope.Controller.OpenCachedAsync(paths[2]);
         var window = Assert.Single(scope.Lifetime.Windows.OfType<ImageResultWindow>());
         window.Show(); Layout(window);
@@ -92,7 +93,7 @@ public sealed class ImagePreviewTests
 
         using var single = new Cache();
         using var solo = new Scope(single.Directory);
-        var only = single.Files(1);
+        var only = await single.FilesAsync(1);
         await solo.Controller.OpenCachedAsync(only[0]);
         var one = Assert.Single(solo.Lifetime.Windows.OfType<ImageResultWindow>());
         one.Show(); Layout(one);
@@ -108,7 +109,7 @@ public sealed class ImagePreviewTests
     {
         using var cache = new Cache();
         using var scope = new Scope(cache.Directory);
-        var paths = cache.Files(2);
+        var paths = await cache.FilesAsync(2);
         await scope.Controller.OpenCachedAsync(paths[1]);
         var window = Assert.Single(scope.Lifetime.Windows.OfType<ImageResultWindow>());
         window.Show(); Layout(window);
@@ -125,7 +126,7 @@ public sealed class ImagePreviewTests
     {
         using var cache = new Cache();
         using var scope = new Scope(cache.Directory);
-        var paths = cache.Files(2);
+        var paths = await cache.FilesAsync(2);
         await scope.Controller.OpenCachedAsync(paths[1]);
         var window = Assert.Single(scope.Lifetime.Windows.OfType<ImageResultWindow>());
         window.Show(); Layout(window);
@@ -188,15 +189,13 @@ public sealed class ImagePreviewTests
         public Cache() => System.IO.Directory.CreateDirectory(Directory);
 
         // Writes count captures, oldest first; the last one is the newest and therefore position 1.
-        public string[] Files(int count)
+        public async Task<string[]> FilesAsync(int count)
         {
             var paths = new List<string>();
             for (var index = 0; index < count; index++)
             {
-                var path = Path.Combine(Directory, $"2026-11-08_12-00-0{index}.png");
-                using (var picture = DesktopController.RenderText($"capture {index}")) File.WriteAllBytes(path, picture.Png);
-                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(index - 10));
-                paths.Add(path);
+                using var picture = DesktopController.RenderText($"capture {index}");
+                paths.Add(await new CaptureCache(Directory).SaveAsync(picture.Png));
             }
             return paths.ToArray();
         }
