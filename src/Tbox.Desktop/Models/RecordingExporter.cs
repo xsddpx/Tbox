@@ -23,7 +23,8 @@ public static class RecordingExporter
         switch (options.Format)
         {
             case RecordingExportFormat.Gif:
-                args.AddRange(["-an", "-filter_complex", $"[0:V:0]{fps},{scale},split[base][palette_source];[palette_source]palettegen=stats_mode=diff[palette];" +
+                // Include colors that appear only in the final sampled frame.
+                args.AddRange(["-an", "-filter_complex", $"[0:V:0]{fps},{scale},split[base][palette_source];[palette_source]palettegen=stats_mode=full[palette];" +
                     "[base][palette]paletteuse=dither=sierra2_4a[out]", "-loop", "0"]);
                 args.AddRange(["-map", "[out]"]);
                 break;

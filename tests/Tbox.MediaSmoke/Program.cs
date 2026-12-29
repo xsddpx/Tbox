@@ -108,6 +108,38 @@ foreach (var delay in new[] { 10, 40 })
     if (GifFrames(await File.ReadAllBytesAsync(result)) != (expectedMs / 100, expectedMs))
         throw new InvalidOperationException($"短帧动图转 GIF 后时长错误，预期 {expectedMs} 毫秒。");
 }
+// A palette based only on frame differences can omit colors introduced by the last sampled frame.
+foreach (var (delays, colors) in new[]
+{
+    (new[] { 100, 100 }, new[] { SkiaSharp.SKColors.Blue, SkiaSharp.SKColors.Yellow }),
+    (new[] { 10, 90, 5, 95 }, new[] { SkiaSharp.SKColors.Red, SkiaSharp.SKColors.Blue, SkiaSharp.SKColors.Lime, SkiaSharp.SKColors.Yellow })
+})
+{
+    using var workspace = new RecordingWorkspace(output);
+    var input = Path.Combine(output, $"last-color-{delays.Length}.webp");
+    var expected = new[] { SkiaSharp.SKColors.Blue, SkiaSharp.SKColors.Yellow };
+    using var pixels = new SkiaSharp.SKBitmap(48, 24);
+    using (var stream = File.Create(input))
+        new WebpAnimation(new byte[6], delays).Write(stream, new(48, 24), 100, i =>
+        {
+            pixels.Erase(colors[i]);
+            return pixels;
+        });
+    var animation = await VideoConversionSource.OpenAsync(input, workspace, CancellationToken.None);
+    var result = Path.ChangeExtension(input, ".gif");
+    await RecordingExporter.ExportAsync(animation.Path, result,
+        new(RecordingExportFormat.Gif, 10, animation.Size, new(TimeSpan.Zero, animation.Duration)),
+        animation.Size, animation.Duration, null, CancellationToken.None, animation);
+    using var gifCodec = SkiaSharp.SKCodec.Create(result);
+    if (gifCodec.FrameCount != 2 || gifCodec.FrameInfo.Any(frame => frame.Duration != 100))
+        throw new InvalidOperationException("两帧 GIF 的取样或时长错误。");
+    for (var i = 0; i < expected.Length; i++)
+    {
+        if (gifCodec.GetPixels(pixels.Info, pixels.GetPixels(), new SkiaSharp.SKCodecOptions(i, -1)) != SkiaSharp.SKCodecResult.Success ||
+            pixels.GetPixel(24, 12) != expected[i])
+            throw new InvalidOperationException($"{delays.Length} 帧动图导出的 GIF 第 {i + 1} 帧颜色错误。");
+    }
+}
 var importedChecks = new List<object>();
 foreach (var input in new[] { source, gif, webp })
 {
