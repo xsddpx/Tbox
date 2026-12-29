@@ -44,7 +44,10 @@ internal sealed class LongCaptureSession
             [Action(IconKind.Pin, $"贴图 · {ShortcutLabels.Command}T", CaptureAction.Pin), Action(IconKind.FullScreen, "全屏预览", null),
              Action(IconKind.Save, $"保存 · {ShortcutLabels.Command}S", CaptureAction.Save), Action(IconKind.Copy, $"复制 · {ShortcutLabels.Command}C / Enter", CaptureAction.Copy)],
             [AnnotationToolbar.IconButton(IconKind.Close, "取消 · Esc", Stop)]);
-        _size.MinWidth = 76; _size.TextAlignment = TextAlignment.Center;
+        // The window is measured before the first frame. Reserve space for the final
+        // dimensions so longer numbers never push Copy or Cancel outside the window.
+        _size.Width = 88; _size.Margin = new Thickness(2, 0);
+        _size.TextAlignment = TextAlignment.Center; _size.TextTrimming = TextTrimming.CharacterEllipsis;
         bar.Measure(Size.Infinity);
         _toolbar = Floating("Tbox 长截图工具条", bar);
         _toolbar.Width = bar.DesiredSize.Width; _toolbar.Height = bar.DesiredSize.Height;
@@ -58,7 +61,7 @@ internal sealed class LongCaptureSession
             else return;
             e.Handled = true;
         };
-        var frame = new Border { CornerRadius = new CornerRadius(6), Background = Brushes.White, ClipToBounds = true, Child = _surface };
+        var frame = new Border { CornerRadius = new CornerRadius(6), Background = Brush.Parse(DesignTokens.MediaCanvas), ClipToBounds = true, Child = _surface };
         var preview = new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Children = { frame, _progress } };
         Grid.SetRow(_progress, 1);
         _preview = Floating("Tbox 长截图实时预览", new Border
@@ -99,6 +102,15 @@ internal sealed class LongCaptureSession
         if (left + width > work.Left + work.Width) left = _region.Left - width - 12 * scale;
         left = Math.Clamp(left, work.Left, work.Left + work.Width - width);
         var top = Math.Clamp(_region.Top, work.Top, work.Top + work.Height - height);
+        // A full-width region can leave neither side free for the preview. Keep the toolbar clickable.
+        if (left < placement.X + placement.Width && left + width > placement.X &&
+            top < placement.Y + placement.Height && top + height > placement.Y)
+        {
+            var above = placement.Y - work.Top - 6 * scale;
+            var below = work.Top + work.Height - placement.Y - placement.Height - 6 * scale;
+            height = Math.Min(height, Math.Max(1, Math.Max(above, below)));
+            top = above >= below ? work.Top + above - height : work.Top + work.Height - below;
+        }
         var previewHandle = _preview.TryGetPlatformHandle()!.Handle;
         platform.PrepareCaptureOverlay(previewHandle, false);
         platform.PlaceWindow(previewHandle, new DesktopPlacement(left, top, width, height), false);
@@ -144,6 +156,7 @@ internal sealed class LongCaptureSession
                     _surface.ViewportHeight = buffer.FrameHeight;
                     _surface.InvalidateVisual();
                     _size.Text = $"{buffer.Width} × {buffer.Height}";
+                    ToolTip.SetTip(_size, _size.Text);
                     if (result is { Decision: ScrollCaptureFrameDecision.Started or ScrollCaptureFrameDecision.Appended }) _frames++;
                     _progress.Text = result is { Decision: ScrollCaptureFrameDecision.LimitReached } ? $"已拼接 {_frames} 屏 · 已达上限" : $"已拼接 {_frames} 屏 · 继续滚动";
                     foreach (var button in _actions) button.IsEnabled = true;

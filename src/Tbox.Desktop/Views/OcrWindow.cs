@@ -37,7 +37,8 @@ public sealed class OcrWindow : Window
     private readonly TextBlock _sourceLabel = new() { FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint) };
     private readonly Control _empty;
     private readonly Button _sourceToggle;
-    private readonly Button _copy;
+    private readonly Button _copy, _translate, _shelf;
+    internal Guid? ShelfParent { get; set; }
     private readonly Button _recognizeAgain;
     private readonly Button _ai;
     private readonly LatestOperation _requests = new();
@@ -62,8 +63,8 @@ public sealed class OcrWindow : Window
         Ui.ExtendIntoTitleBar(this);
         var brand = Ui.Brand();
 
-        // Source: a dark canvas so any screenshot reads clearly against the white sheet.
-        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = Brush.Parse("#2A2B33"), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
+        // Separate the source canvas from the editable result.
+        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = Brush.Parse(DesignTokens.Raised), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
         var source = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10, Children = { _sourceLabel, canvas } };
         Grid.SetRow(canvas, 1);
         _sourceCard = new Border { Padding = new Thickness(16), Child = source, IsVisible = false };
@@ -101,7 +102,22 @@ public sealed class OcrWindow : Window
         _ai.IsEnabled = false;
         _status.FontSize = DesignTokens.Caption;
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _statusDot, _status } };
-        var bar = Ui.ResultBar(status, _recognizeAgain, _ai, _copy);
+        _translate = Ui.IconButton(IconKind.Translate, "翻译识别文字", () =>
+            controller.Run(() => controller.Main.PrepareTranslationAsync(_editor.Text ?? "", ShelfParent)));
+        _shelf = Ui.IconButton(IconKind.Stack, "加入暂存台", () =>
+        {
+            if (controller.Main.Shelf.AddText(_editor.Text ?? "", "识别文字", ShelfParent))
+                SetStatus("已加入暂存台", DesignTokens.Ready);
+        });
+        var bar = Ui.ResultBar(status, _recognizeAgain, _ai, _translate, _shelf, _copy);
+        bar.RowDefinitions = new RowDefinitions("Auto,Auto");
+        bar.SizeChanged += (_, e) =>
+        {
+            var compact = e.NewSize.Width < 630;
+            Grid.SetColumnSpan(status, compact ? 2 : 1);
+            Grid.SetRow(bar.Children[1], compact ? 1 : 0);
+            bar.RowSpacing = compact ? 8 : 0;
+        };
         bar.Margin = new Thickness(20, 12, 20, 14);
 
         var strip = Ui.TitleStrip("文字识别 · Tbox", brand);
@@ -121,7 +137,7 @@ public sealed class OcrWindow : Window
         {
             new Border { Child = Ui.IconChip(IconKind.Ocr, ToolTone.Grey, 40, 20), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) },
             new TextBlock { Text = "未识别到文字", FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = Brush.Parse("#5F6270"), HorizontalAlignment = HorizontalAlignment.Center }
+            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = Brush.Parse(DesignTokens.Hint), HorizontalAlignment = HorizontalAlignment.Center }
         }
     };
 
@@ -130,6 +146,7 @@ public sealed class OcrWindow : Window
         var empty = _picture is not null && _mode == Mode.Idle && string.IsNullOrEmpty(_editor.Text) && !_sourceCard.IsVisible;
         _empty.IsVisible = empty; _editorCard.IsVisible = !empty;
         _copy.IsEnabled = !string.IsNullOrEmpty(_editor.Text);
+        _translate.IsEnabled = _shelf.IsEnabled = _mode == Mode.Idle && !string.IsNullOrWhiteSpace(_editor.Text);
     }
 
     private void SetMode(Mode mode)
@@ -300,8 +317,7 @@ public sealed class OcrWindow : Window
 
 internal sealed class LogicalLineGutter : Control
 {
-    private static readonly IBrush LightSecondary = Brush.Parse(DesignTokens.Colors(false).SecondaryText);
-    private static readonly IBrush DarkSecondary = Brush.Parse(DesignTokens.Colors(true).SecondaryText);
+    private static readonly IBrush Secondary = Brush.Parse(DesignTokens.Hint);
     private readonly TextBox _editor;
     private TextPresenter? _presenter;
     private IReadOnlyList<int> _lineStarts = [0];
@@ -326,7 +342,7 @@ internal sealed class LogicalLineGutter : Control
             _lineStarts = OcrLineNumberPolicy.GetLogicalLineStarts(currentText);
         }
         var typeface = new Typeface(_editor.FontFamily);
-        var brush = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? DarkSecondary : LightSecondary;
+        var brush = Secondary;
         for (var i = 0; i < _lineStarts.Count; i++)
         {
             var rect = presenter.TextLayout.HitTestTextPosition(_lineStarts[i]);

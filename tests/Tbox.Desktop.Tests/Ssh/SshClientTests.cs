@@ -223,6 +223,38 @@ public class SshClientTests
     }
 
     [AvaloniaFact]
+    public async Task WaitingForACredentialDialogDoesNotBlockTheUiOrReleaseQueuedRequests()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var decision = new ManualResetEventSlim();
+        using var desktop = new SshPageClient("https://test.invalid", path,
+            _ => Task.FromResult<SshReceiverAccount?>(null), () =>
+            {
+                entered.SetResult(Dispatcher.UIThread.CheckAccess());
+                if (!decision.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                return null;
+            });
+        Dispatcher.UIThread.RunJobs();
+        var queued = desktop.ExecuteAsync(new(SshPageAction.Refresh));
+        try
+        {
+            Assert.False(await entered.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+            Assert.True(desktop.State.Restoring);
+            Assert.False(desktop.State.SignedIn);
+            Assert.False(queued.IsCompleted);
+            var rendered = false;
+            Dispatcher.UIThread.Post(() => rendered = true);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(rendered);
+        }
+        finally { decision.Set(); }
+        Assert.Equal("请登录后刷新设备列表。", await queued.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.False(desktop.State.Restoring);
+        Assert.False(Directory.Exists(path));
+    }
+
+    [AvaloniaFact]
     public async Task ClosingDuringStartupCancelsPendingLogin()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));

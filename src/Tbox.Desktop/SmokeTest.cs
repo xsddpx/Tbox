@@ -39,8 +39,17 @@ internal static class SmokeTest
             }
             // The installed app starts in the tray, so verification opens the main window explicitly.
             controller.ShowMain();
+            await controller.Main.Shelf.InitialCaptures;
+            await controller.Main.Shelf.ImportAsync([Path.Combine(directory, "ocr-fixture.png")]);
+            await controller.Main.Shelf.PreviewReady;
+            if (controller.Main.Shelf.Session.Items.Count != 1 || controller.Main.Shelf.Session.Current?.Kind != ShelfKind.Image)
+                throw new InvalidOperationException("暂存台未能载入测试图片。");
             await Task.Delay(300);
             Render(controller.Main, Path.Combine(directory, "main-window.png"));
+            controller.Main.OpenTools();
+            await Task.Delay(100);
+            Render(controller.Main, Path.Combine(directory, "all-tools.png"));
+            controller.Main.ShowShelf();
             var recording = args.Contains("--verify-recording")
                 ? await RecordingSmokeTest.RunAsync(controller.Platform, controller.Main, directory) : null;
             var modelServices = args.Contains("--verify-model-services")
@@ -50,7 +59,7 @@ internal static class SmokeTest
             controller.Main.Hide();
             await WriteResultAsync(directory, JsonSerializer.Serialize(new
             {
-                success = true, nativeOcr = true, pixelCrop = true, uiRendered = true,
+                success = true, nativeOcr = true, pixelCrop = true, uiRendered = true, shelf = true,
                 screenPermission = controller.Platform.HasScreenPermission, captureVerified, displayCount, recognizedText = ocr.Text,
                 recording, toolbar, modelServices, translation
             }, new JsonSerializerOptions { WriteIndented = true }));

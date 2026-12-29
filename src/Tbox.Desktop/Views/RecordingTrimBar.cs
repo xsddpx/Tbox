@@ -15,7 +15,7 @@ namespace Tbox.Desktop.Views;
 internal sealed class RecordingTrimBar : Control
 {
     private const double HandleWidth = 10, HeadSize = 16, Inset = 6, Snap = 8;
-    private static readonly IBrush Rail = Brush.Parse("#DCE3EA"), Tip = Brush.Parse("#22272F"), Muted = Brush.Parse("#54606E");
+    private static readonly IBrush Rail = Brush.Parse(DesignTokens.Border), Tip = Brush.Parse(DesignTokens.Surface), Muted = Brush.Parse(DesignTokens.Hint);
     internal Func<TimeSpan, IImage?>? ThumbnailAt { get; set; }
     private IReadOnlyList<TimeSpan> _frameTimes = [];
     internal IReadOnlyList<TimeSpan> FrameTimes

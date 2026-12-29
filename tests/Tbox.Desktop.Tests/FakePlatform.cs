@@ -6,6 +6,18 @@ namespace Tbox.Desktop.Tests;
 
 internal sealed class FakePlatform : IPlatformServices
 {
+    public bool PrefersReducedMotion { get; set; }
+    public ScrollPhase CurrentScrollPhase { get; set; }
+    public Action<bool>? ScrollEnded { get; private set; }
+    public IDisposable ObserveScrollEnd(Window window, Action<bool> ended)
+    {
+        ScrollEnded = ended;
+        return new ScrollSubscription(() => ScrollEnded = null);
+    }
+    private sealed class ScrollSubscription(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
     public bool HasScreenPermission { get; set; }
     public int PermissionRequests { get; private set; }
     public int CaptureRequests { get; private set; }
@@ -69,9 +81,10 @@ internal sealed class FakePlatform : IPlatformServices
     public void MoveWindow(nint handle, DesktopPlacement placement) => WindowPlaced?.Invoke(placement, true);
     public void MoveToPointer(nint handle) { }
     public DesktopPlacement GetWindowPlacement(nint handle) => WindowPlacementOverride ?? new(0, 0, 800, 600);
-    public DesktopPlacement GetWorkArea(nint handle) => new(0, 0, 1600, 1000);
+    public DesktopPlacement WorkArea { get; init; } = new(0, 0, 1600, 1000);
+    public DesktopPlacement GetWorkArea(nint handle) => WorkArea;
     public DesktopPlacement GetWorkAreaFor(DesktopPlacement region) =>
-        SecondaryWorkArea is { } second && region.Left + region.Width / 2 >= second.Left ? second : new(0, 0, 1600, 1000);
+        SecondaryWorkArea is { } second && region.Left + region.Width / 2 >= second.Left ? second : WorkArea;
     public double DesktopUnitsPerDip(nint handle) => 1;
     public double DisplayTopSafeInset { get; set; }
     public double GetDisplayTopSafeInset(uint displayId) => DisplayTopSafeInset;

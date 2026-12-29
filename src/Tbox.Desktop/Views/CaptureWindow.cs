@@ -26,6 +26,9 @@ internal sealed class CaptureWindow : Window
     private AnnotationToolbar? _annotationToolbar;
     private readonly AnnotationTextEditor _text;
     private bool _toolbarHidden;
+    private readonly Border _hint;
+    private readonly int _topInset;
+    private string _hintMessage = "";
     private readonly StackPanel _hintKeys = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly TextBlock _hintText = new() { Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _modeConfirmation;
@@ -94,7 +97,10 @@ internal sealed class CaptureWindow : Window
             } }
         };
         overlay.Children.Add(_modeConfirmation);
-        Content = new Grid { Children = { Surface, overlay, CreateHint(topSafeInset) } };
+        _topInset = Math.Max(0, (int)Math.Ceiling(topSafeInset));
+        _hint = CreateHint(topSafeInset);
+        Content = new Grid { Children = { Surface, _hint, overlay } };
+        Surface.SizeChanged += (_, _) => Refresh();
         Editor.Changed += () => Surface.InvalidateVisual();
         KeyDown += OnKeyDown;
         AddHandler(PointerPressedEvent, (_, _) => HideToolbarTip(), RoutingStrategies.Tunnel);
@@ -160,26 +166,39 @@ internal sealed class CaptureWindow : Window
     {
         Surface.InvalidateVisual();
         var bounds = _session.State.ActiveDisplay == Display.Id ? _session.State.Selection : null;
-        _toolbar.IsVisible = bounds is { Width: > 0, Height: > 0 } && !Surface.IsDragging && !_toolbarHidden;
+        var ready = bounds is { Width: > 0, Height: > 0 } && !Surface.IsDragging;
+        // Space only hides the current, completed selection. A new drag, even a
+        // resize or switching to another display, must bring the buttons back.
+        if (!ready) _toolbarHidden = false;
+        _toolbar.IsVisible = ready && !_toolbarHidden;
+        _hint.IsVisible = true;
+        _hintText.Text = _toolbarHidden ? "工具栏已隐藏　空格显示　Enter 复制" : _hintMessage;
+        if (_hintText.Text.Length == 0 && Surface.Bounds.Width is > 0 and < 560)
+            _hintText.Text = _session.Preset is null ? "拖动框选　Enter 复制　Esc 取消" : "拖动框选　Enter 确认　Esc 取消";
+        _hintKeys.IsVisible = _hintText.Text.Length == 0;
         if (!_toolbar.IsVisible)
         {
             HideToolbarTip();
             _annotationToolbar?.ClosePopovers();
+            return;
         }
         if (bounds is not { } selection) return;
-        _toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _annotationToolbar?.FitWidth(Surface.Bounds.Width);
+        _toolbar.Measure(Size.Infinity);
         var size = _toolbar.DesiredSize;
         if (size.Width < 1 || size.Height < 1) return; // Hidden while dragging; placed once it shows.
         var placed = PinToolbarPlacementPolicy.PlaceTaskToolbar(
             new PinWindowBounds((int)selection.Left, (int)selection.Top, (int)Math.Max(1, selection.Width), (int)Math.Max(1, selection.Height)),
-            new PinWindowBounds(0, 0, (int)Math.Max(1, Surface.Bounds.Width), (int)Math.Max(1, Surface.Bounds.Height)),
+            new PinWindowBounds(0, _topInset, (int)Math.Max(1, Surface.Bounds.Width), (int)Math.Max(1, Surface.Bounds.Height - _topInset)),
             (int)Math.Ceiling(size.Width), (int)Math.Ceiling(size.Height));
         Canvas.SetLeft(_toolbar, placed.X);
         Canvas.SetTop(_toolbar, placed.Y);
+        _hint.Measure(Size.Infinity);
+        _hint.IsVisible = placed.Y >= _hint.DesiredSize.Height + 6;
     }
 
     // The hint chip: a sentence plus key caps, centred at the top. Mode messages replace the default text.
-    public void SetHint(string message) { _hintText.Text = message; _hintKeys.IsVisible = message.Length == 0; Refresh(); }
+    public void SetHint(string message) { _hintMessage = message; Refresh(); }
 
     private Border CreateHint(double topSafeInset)
     {
@@ -197,7 +216,7 @@ internal sealed class CaptureWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, topSafeInset + 18, 0, 0),
-            Background = new SolidColorBrush(Color.Parse("#14141C"), .82), CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 7),
+            Background = Ui.ToolbarBackground, BorderBrush = Ui.ToolbarBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(DesignTokens.TaskRadius), Padding = new Thickness(12, 7),
             IsHitTestVisible = false, Child = new Panel { Children = { _hintKeys, _hintText } }
         };
     }
@@ -264,7 +283,13 @@ internal sealed class CaptureWindow : Window
         {
             _session.StepHistory(this, args.Key == Key.OemComma || args.PhysicalKey == PhysicalKey.Comma); args.Handled = true;
         }
-        else if (args.Key == Key.Space) { _toolbarHidden = !_toolbarHidden; Refresh(); args.Handled = true; }
+        else if (args.Key == Key.Space && args.KeyModifiers == KeyModifiers.None && !Surface.IsDragging &&
+            Surface.Selection is { Width: > 0, Height: > 0 })
+        {
+            _toolbarHidden = !_toolbarHidden;
+            Refresh();
+            args.Handled = true;
+        }
         else if (args.Key == Key.R) { _session.RestoreLastRegion(this); args.Handled = true; }
         else if (args.Key == Key.B) { Editor.Select(AnnotationTool.Pen); args.Handled = true; }
         else if (args.Key == Key.T) { Editor.Select(AnnotationTool.Text); args.Handled = true; }

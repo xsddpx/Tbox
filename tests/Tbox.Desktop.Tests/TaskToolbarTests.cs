@@ -21,7 +21,7 @@ using Xunit;
 
 namespace Tbox.Desktop.Tests;
 
-// Task toolbars (spec ⑤): one dark style, icon-only groups split by dividers, the mode colour on the selection.
+// Task toolbars (spec ⑤): a dark surface, labelled copy action, groups separated by dividers, the mode colour on the selection.
 public sealed class TaskToolbarTests
 {
     [AvaloniaTheory]
@@ -78,14 +78,74 @@ public sealed class TaskToolbarTests
     }
 
     [AvaloniaFact]
-    public async Task ScreenshotCopyButtonHasTheSameIdleBackgroundAsSave()
+    public async Task ReleasingSelectionAlwaysRestoresTheToolbarAndCopyAfterSpaceOrAdjustingAtTheTopInset()
+    {
+        using var scope = await CaptureScope.StartAsync(null, topSafeInset: 37);
+        var window = scope.Window;
+        var toolbar = Assert.Single(window.GetVisualDescendants().OfType<AnnotationToolbar>());
+        var copy = Assert.Single(toolbar.GetVisualDescendants().OfType<Button>(),
+            b => AutomationProperties.GetName(b)?.StartsWith("复制 · ", StringComparison.Ordinal) == true);
+        void Space(KeyModifiers modifiers = KeyModifiers.None) =>
+            window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space, KeyModifiers = modifiers });
+        Space(KeyModifiers.Shift);
+        Assert.True(copy.IsEffectivelyVisible);
+        Space();
+        Assert.False(copy.IsEffectivelyVisible);
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text?.Contains("空格显示") == true);
+        var start = new Point(810, 100);
+        var end = new Point(1140, 701);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        Space();
+        Assert.False(toolbar.IsVisible);
+        window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        Assert.True(copy.IsEffectivelyVisible);
+        Assert.True(toolbar.Bounds.Y >= 37 && toolbar.Bounds.Bottom < 100);
+        Assert.True(toolbar.Bounds.Right <= window.ClientSize.Width);
+        Assert.True(copy.IsEffectivelyEnabled);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text == "拖动框选，单击选窗口");
+        Space();
+        Assert.False(toolbar.IsVisible);
+        window.MouseDown(end, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(new Point(1080, 520), MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        Assert.True(copy.IsEffectivelyVisible);
+        Assert.True(toolbar.Bounds.Y >= 520);
+        var at = copy.TranslatePoint(new Point(copy.Bounds.Width / 2, copy.Bounds.Height / 2), window)!.Value;
+        var cache = Directory.CreateTempSubdirectory("tbox-copy-button-");
+        try
+        {
+            scope.Controller.UseCacheDirectoryForTests(cache.FullName);
+            window.MouseDown(at, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(at, MouseButton.Left, RawInputModifiers.None);
+            Layout(window);
+            Assert.False(window.IsVisible);
+            for (var attempt = 0; attempt < 300 && scope.Controller.Main.Shelf.Session.Current is null; attempt++)
+                await Task.Delay(10);
+            var item = Assert.Single(scope.Controller.Main.Shelf.Session.Items);
+            Assert.Equal(Assert.Single(cache.GetFiles("*.png")).FullName, item.FilePath);
+            await scope.Controller.CachePruning;
+            using var copied = await scope.Controller.Main.Clipboard!.TryGetBitmapAsync();
+            Assert.NotNull(copied);
+            Assert.Equal(new PixelSize(270, 420), copied.PixelSize);
+        }
+        finally { cache.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
+    public async Task ScreenshotCopyButtonShowsAnIconAndLabelBeforeHover()
     {
         using var scope = await CaptureScope.StartAsync(null);
         var buttons = scope.Window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
         var copy = Assert.Single(buttons, b => AutomationProperties.GetName(b)?.StartsWith("复制 · ", StringComparison.Ordinal) == true);
         var save = Assert.Single(buttons, b => AutomationProperties.GetName(b)?.StartsWith("保存 · ", StringComparison.Ordinal) == true);
-        Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(copy.Background).Color);
-        Assert.Equal(save.Background, copy.Background);
+        Assert.Equal(Colors.Transparent, Assert.IsAssignableFrom<ISolidColorBrush>(save.Background).Color);
+        Assert.Equal(Color.Parse(DesignTokens.Accent), Assert.IsAssignableFrom<ISolidColorBrush>(copy.Background).Color);
+        Assert.Contains(copy.GetVisualDescendants().OfType<TextBlock>(), label => label.Text == "复制" && label.IsEffectivelyVisible);
+        Assert.Single(copy.GetVisualDescendants().OfType<LineIcon>());
         Preview(scope.Window, "capture-copy-idle");
     }
 
@@ -106,16 +166,19 @@ public sealed class TaskToolbarTests
     [InlineData(CaptureAction.Pin, true)]
     [InlineData(CaptureAction.Long, true)]
     [InlineData(CaptureAction.Record, true)]
-    public async Task FloatingToolbarsAlignToTheRightAndFlipAboveAtTheBottom(CaptureAction mode, bool nearBottom)
+    [InlineData(CaptureAction.Record, true, 320)]
+    [InlineData(CaptureAction.Pin, true, 320)]
+    [InlineData(CaptureAction.Long, true, 320)]
+    public async Task FloatingToolbarsAlignToTheRightAndFlipAboveAtTheBottom(CaptureAction mode, bool nearBottom, int width = 1600)
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         typeof(ClassicDesktopStyleApplicationLifetime).GetInterfaces().Single(i => i.Name == "ISetupApplicationLifetime")
             .GetMethod("BeforeAppInit")!.Invoke(lifetime, null);
-        var area = new DesktopPlacement(480, nearBottom ? 900 : 300, 440, 86);
+        var area = new DesktopPlacement(width == 320 ? 0 : 480, nearBottom ? 900 : 300, Math.Min(width, 440), 86);
         using var fixture = DesktopController.RenderText("Toolbar alignment");
         var placements = new List<DesktopPlacement>();
-        var platform = new FakePlatform { WindowPlacementOverride = area, CaptureRegion = _ => Task.FromResult(fixture.Png) };
+        var platform = new FakePlatform { WorkArea = new(0, 0, width, 1000), WindowPlacementOverride = area, CaptureRegion = _ => Task.FromResult(fixture.Png) };
         platform.WindowPlaced = (placement, _) => placements.Add(placement);
         using var controller = new DesktopController(platform, lifetime);
         controller.Main = new MainWindow(controller);
@@ -151,7 +214,30 @@ public sealed class TaskToolbarTests
                 placement.Width == Math.Ceiling(toolbar.Width) && placement.Height == Math.Ceiling(toolbar.Height));
             Assert.Equal(area.Left + area.Width, placed.Left + placed.Width);
             Assert.Equal(nearBottom ? area.Top - 12 - placed.Height : area.Top + area.Height + 12, placed.Top);
-            if (!nearBottom || mode == CaptureAction.Record) PreviewToolbarAlignment(mode, toolbar, area, placed, nearBottom);
+            if (width == 320)
+            {
+                Assert.InRange(placed.Left, 0, width);
+                if (mode == CaptureAction.Long)
+                {
+                    var size = Assert.Single(toolbar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text != "复制");
+                    size.Text = "3840 × 32768";
+                    Layout(toolbar);
+                }
+                foreach (var button in toolbar.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
+                {
+                    var position = button.TranslatePoint(default, toolbar)!.Value;
+                    Assert.True(new Rect(toolbar.ClientSize).Contains(new Rect(position, button.Bounds.Size)), AutomationProperties.GetName(button));
+                    Assert.True(button.Bounds.Height >= 32, AutomationProperties.GetName(button));
+                }
+                if (mode == CaptureAction.Long)
+                {
+                    var thumbnail = placements.Last();
+                    Assert.True(thumbnail.Top >= placed.Top + placed.Height || thumbnail.Top + thumbnail.Height <= placed.Top);
+                    Assert.InRange(thumbnail.Top + thumbnail.Height, 1, platform.WorkArea.Height);
+                }
+                Preview(toolbar, $"task-narrow-{mode}");
+            }
+            else if (!nearBottom || mode == CaptureAction.Record) PreviewToolbarAlignment(mode, toolbar, area, placed, nearBottom);
         }
         finally
         {
@@ -433,11 +519,11 @@ public sealed class TaskToolbarTests
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "上次区域");
         Preview(window, "task-capture");
 
-        // The selected tool is filled amethyst with a white icon; clicking it again clears the selection.
+        // The selected tool has a tinted background and a bright icon; clicking it again clears the selection.
         var rectangle = toolbar.MainRow.GetVisualDescendants().OfType<Button>().First();
         Click(rectangle);
         Assert.Equal(Color.Parse(DesignTokens.TaskSelected), ((ISolidColorBrush)rectangle.Background!).Color);
-        Assert.Equal(Color.Parse(DesignTokens.TaskBackground), ((ISolidColorBrush)((LineIcon)rectangle.Content!).Stroke!).Color);
+        Assert.Equal(Color.Parse(DesignTokens.Accent), ((ISolidColorBrush)((LineIcon)rectangle.Content!).Stroke!).Color);
         Click(rectangle);
         Assert.Null(window.Editor.Tool);
         Assert.Equal(Color.Parse(DesignTokens.TaskText), ((ISolidColorBrush)((LineIcon)rectangle.Content!).Stroke!).Color);
@@ -513,7 +599,8 @@ public sealed class TaskToolbarTests
     public async Task RecordAreaConfirmsWithIconsOnly()
     {
         using var scope = await CaptureScope.StartAsync(CaptureAction.Record);
-        var bar = scope.Window.GetVisualDescendants().OfType<Border>().Single(b => b.IsEffectivelyVisible && Equals(b.Background, Ui.ToolbarBackground));
+        var bar = scope.Window.GetVisualDescendants().OfType<Border>().Single(b => b.IsEffectivelyVisible &&
+            Equals(b.Background, Ui.ToolbarBackground) && b.GetVisualDescendants().OfType<Button>().Any());
         Assert.Equal(["确认录屏区域", "|", "取消"], Names(bar));
         Assert.All(bar.GetVisualDescendants().OfType<Button>(), b => Assert.IsType<LineIcon>(b.Content));
     }
@@ -684,6 +771,58 @@ public sealed class TaskToolbarTests
             Assert.True(pin.IsVisible);
         }
         finally { pin.Close(); }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(320)]
+    [InlineData(410)]
+    [InlineData(520)]
+    [InlineData(600)]
+    [InlineData(640)]
+    public async Task NarrowCaptureKeepsCopyCancelAndEveryDrawingToolReachable(int width)
+    {
+        using var scope = await CaptureScope.StartAsync(null);
+        var window = scope.Window;
+        window.Width = width;
+        Layout(window);
+        window.MouseDown(new Point(20, 100), MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(new Point(120, 420), MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        var toolbar = Assert.Single(window.GetVisualDescendants().OfType<AnnotationToolbar>());
+        var buttons = toolbar.MainRow.GetVisualDescendants().OfType<Button>().ToList();
+        Assert.Equal(17, buttons.Count);
+        foreach (var button in buttons)
+        {
+            var origin = button.TranslatePoint(default, window)!.Value;
+            Assert.True(button.IsEffectivelyVisible);
+            Assert.True(button.Bounds.Width >= 30 && button.Bounds.Height >= 32);
+            Assert.True(new Rect(window.ClientSize).Contains(new Rect(origin, button.Bounds.Size)), AutomationProperties.GetName(button));
+        }
+        Click(buttons.Single(b => AutomationProperties.GetName(b) == "序号"));
+        Layout(window);
+        var properties = toolbar.PropertiesSurface;
+        Assert.True(toolbar.PropertiesPopup.IsOpen);
+        Assert.True(new Rect(window.ClientSize).Contains(new Rect(properties.TranslatePoint(default, window)!.Value, properties.Bounds.Size)));
+        Preview(window, $"task-narrow-{width}");
+        toolbar.DismissPopover();
+        var copy = buttons.Single(b => AutomationProperties.GetName(b)?.StartsWith("复制 · ") == true);
+        var point = copy.TranslatePoint(new Point(copy.Bounds.Width / 2, copy.Bounds.Height / 2), window)!.Value;
+        var cache = Directory.CreateTempSubdirectory("tbox-narrow-capture-");
+        try
+        {
+            scope.Controller.UseCacheDirectoryForTests(cache.FullName);
+            window.MouseDown(point, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(point, MouseButton.Left, RawInputModifiers.None);
+            Layout(window);
+            Assert.False(window.IsVisible);
+            for (var attempt = 0; attempt < 300 && scope.Controller.Main.Shelf.Session.Current is null; attempt++)
+                await Task.Delay(10);
+            var item = Assert.Single(scope.Controller.Main.Shelf.Session.Items);
+            Assert.Equal(Assert.Single(cache.GetFiles("*.png")).FullName, item.FilePath);
+            await scope.Controller.CachePruning;
+            await scope.Controller.Main.Shelf.PreviewReady;
+        }
+        finally { cache.Delete(recursive: true); }
     }
 
     [AvaloniaTheory]

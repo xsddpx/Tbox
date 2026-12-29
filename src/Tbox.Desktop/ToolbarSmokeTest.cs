@@ -30,6 +30,13 @@ internal static class ToolbarSmokeTest
                 window.UpdateLayout();
                 window.Editor.Select(AnnotationTool.Text); await Task.Delay(100); window.UpdateLayout();
                 var toolbar = window.GetVisualDescendants().OfType<AnnotationToolbar>().Single();
+                var copy = toolbar.MainRow.GetVisualDescendants().OfType<Button>().Single(b =>
+                    AutomationProperties.GetName(b)?.StartsWith("复制 · ", StringComparison.Ordinal) == true);
+                var copyOrigin = copy.TranslatePoint(default, window);
+                if (!copy.IsEffectivelyVisible || !copy.IsEffectivelyEnabled || copyOrigin is not { } start ||
+                    copy.Bounds.Width < 30 || copy.Bounds.Height < 32 ||
+                    !new Rect(window.ClientSize).Contains(new Rect(start, copy.Bounds.Size)))
+                    throw new InvalidOperationException("截图复制按钮不可用或超出了屏幕。");
                 if (!toolbar.PropertiesPopup.IsOpen) throw new InvalidOperationException("截图属性条未打开。");
                 var row = toolbar.PropertiesSurface;
                 var barPoint = toolbar.TranslatePoint(default, window)!.Value;
@@ -40,7 +47,8 @@ internal static class ToolbarSmokeTest
                 var step = VerifySteps(row, "字号", () => window.Editor.FontSize);
                 Render(toolbar, Path.Combine(directory, "toolbar-main.png"));
                 Render(row, Path.Combine(directory, above ? "toolbar-properties-above.png" : "toolbar-properties-below.png"));
-                placements.Add(new { above, gap, width = toolbar.Bounds.Width, height = toolbar.Bounds.Height, propertyWidth = row.Bounds.Width, propertyHeight = row.Bounds.Height });
+                placements.Add(new { above, gap, width = toolbar.Bounds.Width, height = toolbar.Bounds.Height,
+                    copyWidth = copy.Bounds.Width, propertyWidth = row.Bounds.Width, propertyHeight = row.Bounds.Height });
                 step.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
                 if (toolbar.PropertiesPopup.IsOpen || window.Editor.Tool != AnnotationTool.Text || !window.IsVisible)
                     throw new InvalidOperationException("Esc 未先关闭属性条并保留当前工具。");

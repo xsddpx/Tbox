@@ -63,6 +63,7 @@ public sealed record DesktopPlacement(double Left, double Top, double Width, dou
 public sealed record DesktopPoint(double X, double Y);
 public sealed record RecognizedLine(string Text, double Left, double Top, double Width, double Height);
 public sealed record RecognitionResult(string Text, IReadOnlyList<RecognizedLine> Lines);
+public enum ScrollPhase { Unspecified, Began, Changed, Momentum, Ended, Cancelled }
 
 // Top-left desktop units: macOS points, Windows physical pixels. Image pixels remain separate.
 // Platform code owns permission prompts and all interaction with the operating system.
@@ -70,6 +71,9 @@ public interface IPlatformServices : IDisposable
 {
     // Metadata change time is distinct from last write time, which a replacement can preserve.
     DateTime? FileChangeTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => null;
+    bool PrefersReducedMotion => false;
+    ScrollPhase CurrentScrollPhase => ScrollPhase.Unspecified;
+    IDisposable? ObserveScrollEnd(Window window, Action<bool> ended) => null;
     bool HasScreenPermission { get; }
     bool RequestScreenPermission();
     void OpenScreenPermissionSettings();

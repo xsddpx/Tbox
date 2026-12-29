@@ -47,6 +47,14 @@ public sealed class DesktopController : IDisposable
     private AppSettings _settings = new();
     private CaptureCache _cache;
     private bool _capturing;
+    private bool _resumeBar;
+
+    private void ResumeBarWhenIdle()
+    {
+        if (!_resumeBar || _capturing || _capture is not null || _longCapture is not null || _recording is not null) return;
+        _resumeBar = false;
+        if (!_quitRequested && !_installingUpdate && !IsQuitting) Main.RestoreBar();
+    }
     private bool _cachePickerOpen;
     private bool _pinsHidden;
     private bool _screenPermissionRequested;
@@ -167,6 +175,9 @@ public sealed class DesktopController : IDisposable
         }
         else
         {
+            // Smoke-test screenshots may become public CI artifacts. Only show test fixtures.
+            _cache = new CaptureCache(Path.Combine(Path.GetTempPath(), "tbox-smoke-" + Guid.NewGuid().ToString("N")));
+            _settings = _settings with { ShelfPrivate = false };
             await SmokeTest.RunAsync(this, args);
         }
     }
@@ -494,7 +505,7 @@ public sealed class DesktopController : IDisposable
     }
 
     // Tray click, app reopen and a second launch all bring the main window to the front.
-    // A hidden window reopens on 截图; one that is already open keeps its page unless a page is requested.
+    // A hidden window reopens on the shelf; one that is already open keeps its page unless a page is requested.
     public void ShowMain() => ShowMain(null);
     internal bool CanRestoreMainOnReopen =>
         !IsQuitting && !_capturing && _capture is null && _longCapture is null && _recording is null && _reviews.Count == 0;
@@ -507,7 +518,8 @@ public sealed class DesktopController : IDisposable
     internal void ShowMain(MainPage? page)
     {
         if (IsQuitting) return;
-        if (!Main.IsVisible) Main.Navigate(page ?? MainPage.Capture);
+        Main.HideBar();
+        if (!Main.IsVisible) Main.Navigate(page ?? MainPage.Shelf);
         else if (page is { } requested) Main.Navigate(requested);
         Main.Show();
         if (Main.WindowState == WindowState.Minimized) Main.WindowState = WindowState.Normal;
@@ -562,9 +574,11 @@ public sealed class DesktopController : IDisposable
         try
         {
             var restoreForeground = Platform.SnapshotCaptureForeground();
-            if (preset is not null && Main.IsVisible)
+            _resumeBar = Main.BarVisible;
+            if (_resumeBar || (preset is not null && Main.IsVisible))
             {
-                Main.Hide();
+                Main.HideBar();
+                if (Main.IsVisible) Main.Hide();
                 // Let the compositor remove the dashboard before freezing the screen for region selection.
                 await Task.Delay(150, _stop.Token);
                 restoreForeground ??= Platform.SnapshotCaptureForeground(dashboardHidden: true);
@@ -576,11 +590,11 @@ public sealed class DesktopController : IDisposable
             var displays = await displaysTask;
             var capturedMs = timer.Elapsed.TotalMilliseconds;
             if (IsQuitting || _installingUpdate) return;
-            _capture = new CaptureSession(this, displays, () => _capture = null, preset, await targetsTask, restoreForeground);
+            _capture = new CaptureSession(this, displays, () => { _capture = null; ResumeBarWhenIdle(); }, preset, await targetsTask, restoreForeground);
             _capture.Show();
             AppLog.Write($"Capture ready: acquisition={capturedMs:F1}ms, overlay-shown={timer.Elapsed.TotalMilliseconds:F1}ms, displays={displays.Count}");
         }
-        finally { _capturing = false; }
+        finally { _capturing = false; ResumeBarWhenIdle(); }
     }
 
     internal async Task CompleteCaptureAsync(Picture picture, DesktopPlacement placement, CaptureAction action,
@@ -599,6 +613,7 @@ public sealed class DesktopController : IDisposable
             }
             if (action == CaptureAction.Ocr) ShowOcr(picture, false);
             await CacheAsync(picture, pinned);
+            if (picture.CachePath is { } path) Main?.Shelf.CaptureSaved(path);
             CaptureHistory.Remember(placement);
             if (frame is not null)
             {
@@ -732,22 +747,24 @@ public sealed class DesktopController : IDisposable
             if (IsQuitting || _installingUpdate) return;
             if (hideDashboard) restoreForeground ??= Platform.SnapshotCaptureForeground(dashboardHidden: true);
             _longCapture?.Stop();
-            var session = new LongCaptureSession(this, region, () => _longCapture = null, restoreForeground);
+            var session = new LongCaptureSession(this, region, () => { _longCapture = null; ResumeBarWhenIdle(); }, restoreForeground);
             _longCapture = session;
             try { session.Start(); }
             catch { session.Stop(); throw; }
         }
-        finally { _capturing = false; }
+        finally { _capturing = false; ResumeBarWhenIdle(); }
     }
 
     public void ShowImageResult(Picture picture, bool fullScreen) => DisplayImageResult(picture, fullScreen);
 
-    private ImageResultWindow DisplayImageResult(Picture picture, bool fullScreen)
+    internal void ShowShelfImage(Picture picture, Guid shelfItem) => DisplayImageResult(picture, false, shelfItem);
+
+    private ImageResultWindow DisplayImageResult(Picture picture, bool fullScreen, Guid? shelfItem = null)
     {
         // The result window owns the picture until it closes, including when the caller was a capture session.
         try
         {
-            var window = new ImageResultWindow(this, picture, fullScreen);
+            var window = new ImageResultWindow(this, picture, fullScreen, shelfItem);
             window.Show();
             return window;
         }
@@ -767,10 +784,10 @@ public sealed class DesktopController : IDisposable
             if (hideDashboard) restoreForeground ??= Platform.SnapshotCaptureForeground(dashboardHidden: true);
             var session = new RecordingControlWindow(this, area, restoreForeground);
             _recording = session;
-            session.Released += () => { if (ReferenceEquals(_recording, session)) _recording = null; };
+            session.Released += () => { if (ReferenceEquals(_recording, session)) { _recording = null; ResumeBarWhenIdle(); } };
             session.Show(); CaptureHistory.Remember(area.Bounds);
         }
-        finally { _capturing = false; }
+        finally { _capturing = false; ResumeBarWhenIdle(); }
     }
 
     internal void ShowRecordingReview(RecordingWorkspace workspace, RecordingArea area, RecordingOutput output, TimeSpan duration, Action? restoreForeground = null)
@@ -780,8 +797,10 @@ public sealed class DesktopController : IDisposable
         _reviews.Add(review); review.Released += () => _reviews.Remove(review); review.Show();
     }
 
+    internal void AnnotateFromShelf(Picture picture, Guid parent) => Pin(picture.Clone(), shelfParent: parent);
+
     private void Pin(Picture picture, DesktopPlacement? placement = null, IReadOnlyList<AnnotationCommand>? annotations = null,
-        SavedPin? restored = null)
+        SavedPin? restored = null, Guid? shelfParent = null)
     {
         if (!_settings.ScreenPasteEnabled || IsQuitting || _quitRequested || _installingUpdate) { picture.Dispose(); return; }
         PinnedWindow? pin = null;
@@ -809,6 +828,7 @@ public sealed class DesktopController : IDisposable
                 else Platform.MoveToPointer(handle);
             }
             pin.Activate();
+            if (shelfParent is { } parent) pin.BeginShelfAnnotation(parent);
         }
         catch
         {
@@ -921,7 +941,7 @@ public sealed class DesktopController : IDisposable
 
     public void ShowOcr(Picture picture, bool topmost) => ShowOcr(picture, topmost, takeOwnership: false);
 
-    internal void ShowOcr(Picture picture, bool topmost, bool takeOwnership)
+    internal void ShowOcr(Picture picture, bool topmost, bool takeOwnership, Guid? parent = null)
     {
         try
         {
@@ -931,6 +951,7 @@ public sealed class DesktopController : IDisposable
                 _ocr = new OcrWindow(this);
                 _ocr.Closed += (_, _) => _ocr = null;
             }
+            _ocr.ShelfParent = parent;
             _ocr.Topmost = topmost;
             _ocr.Show();
             if (_ocr.WindowState == WindowState.Minimized) _ocr.WindowState = WindowState.Normal;
@@ -1119,6 +1140,26 @@ public sealed class DesktopController : IDisposable
         finally { _moduleChanges.Release(); Main.Refresh(); }
     }
 
+    internal Task SetShelfPrivacyAsync(bool enabled) =>
+        UpdateSettingsAsync(settings => settings with { ShelfPrivate = enabled });
+
+    internal Task SetShelfBarAutoHideAsync(bool enabled) =>
+        UpdateSettingsAsync(settings => settings with { ShelfBarAutoHide = enabled });
+
+    internal Task SetShelfAutoPlayAsync(bool enabled) =>
+        UpdateSettingsAsync(settings => settings with { ShelfAutoPlay = enabled });
+
+    internal Task SetShelfCollapseAfterPinAsync(bool enabled) =>
+        UpdateSettingsAsync(settings => settings with { ShelfCollapseAfterPin = enabled });
+
+    internal Task ToggleFavoriteToolAsync(ShelfAction action) => UpdateSettingsAsync(settings =>
+    {
+        var favorites = (settings.FavoriteTools ?? []).Where(id => id is not null && Enum.IsDefined(typeof(ShelfAction), id))
+            .Distinct(StringComparer.Ordinal).ToList();
+        if (!favorites.Remove(action.ToString())) favorites.Add(action.ToString());
+        return settings with { FavoriteTools = favorites.ToArray() };
+    });
+
     public async Task SetFailureNotificationsAsync(bool enabled)
     {
         await UpdateSettingsAsync(settings => settings with { ShowFailureNotifications = enabled });
@@ -1297,6 +1338,7 @@ public sealed class DesktopController : IDisposable
         _quitRequested = true;
         try
         {
+            if (!await Main.Shelf.ConfirmExitAsync()) return;
             foreach (var review in _reviews.ToArray()) if (!await review.RequestCloseAsync()) return;
             if (_recording is { } recording) await recording.CancelAsync();
             if (_installingUpdate) return;
@@ -1320,6 +1362,7 @@ public sealed class DesktopController : IDisposable
         _installingUpdate = true;
         try
         {
+            if (!await Main.Shelf.ConfirmExitAsync()) return;
             // Reject a session that cannot be restored before closing any other active work.
             await SavePinsForUpgradeAsync();
             if (_recording is { } recording) await recording.CancelAsync();
@@ -1334,6 +1377,7 @@ public sealed class DesktopController : IDisposable
     public void Dispose()
     {
         IsQuitting = true; _stop.Cancel();
+        Main?.ReleaseShell();
         if (Platform.SupportsSystemScreenshotShortcutTakeover) Platform.StopSystemScreenshotShortcutTakeover();
         Models.Dispose();
         _folderBar.Dispose();

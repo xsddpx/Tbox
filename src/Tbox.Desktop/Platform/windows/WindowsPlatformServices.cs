@@ -27,6 +27,8 @@ public sealed class WindowsPlatformServices : IPlatformServices
         return DateTime.FromFileTimeUtc(info.ChangeTime);
     }
 
+    public bool PrefersReducedMotion => NativeMethods.SystemParametersInfo(
+        NativeMethods.SpiGetClientAreaAnimation, 0, out var enabled, 0) && enabled == 0;
     public bool HasScreenPermission => true;
     public bool SupportsNewFolderWithSelection => true;
     public IWindowTopmost CreateWindowTopmost() => new WindowsWindowTopmost();

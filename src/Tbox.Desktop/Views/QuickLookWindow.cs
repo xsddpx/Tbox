@@ -21,7 +21,7 @@ namespace Tbox.Desktop.Views;
 internal sealed class QuickLookWindow : Window
 {
     private const double TitleBarHeight = QuickLookPolicy.TitleBarHeight, CaptionButtonsWidth = 140;
-    private static readonly IBrush Strong = Brush.Parse("#1A1B22"), Secondary = Brush.Parse("#5F6270");
+    private static readonly IBrush Strong = Brush.Parse(DesignTokens.Text), Secondary = Brush.Parse(DesignTokens.Hint);
     private readonly DesktopController _controller;
     private readonly IQuickLookSource _source;
     private readonly TextBlock _counter = new() { FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = Strong, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
@@ -77,10 +77,10 @@ internal sealed class QuickLookWindow : Window
         _infoBar = new Border
         {
             IsVisible = false, Margin = new Thickness(12, 0, 12, 8), Padding = new Thickness(14, 8), CornerRadius = new CornerRadius(8),
-            Background = Brush.Parse("#FDE7E9"), BorderBrush = Brush.Parse("#F4BFC4"), BorderThickness = new Thickness(1),
+            Background = Brush.Parse(DesignTokens.ErrorSurface), BorderBrush = Brush.Parse(DesignTokens.ErrorBorder), BorderThickness = new Thickness(1),
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Children =
             {
-                new LineIcon(IconKind.Warn, brush: Brush.Parse("#C42B1C")) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
+                new LineIcon(IconKind.Warn, brush: Brush.Parse(DesignTokens.Error)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
                 Ui.Column(_infoText, 1), Ui.Column(close, 2)
             } }
         };
@@ -597,8 +597,8 @@ internal sealed class QuickLookWindow : Window
             Content = content, Height = 32, MinHeight = 32, Padding = new Thickness(10, 0), Focusable = false, VerticalAlignment = VerticalAlignment.Center,
             Background = Brushes.Transparent, BorderThickness = default, CornerRadius = new CornerRadius(6), VerticalContentAlignment = VerticalAlignment.Center
         };
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse("#0F000000");
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#1A000000");
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Raised);
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
         if (tooltip.Length > 0) { ToolTip.SetTip(button, tooltip); AutomationProperties.SetName(button, tooltip); }
         button.Click += (_, _) => action();
         return button;
@@ -615,15 +615,15 @@ internal sealed class QuickLookDeleteDialog : Window
     {
         Ui.Configure(this, "速览", 400, 180);
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner; SizeToContent = SizeToContent.Height;
-        ShowInTaskbar = false; Background = Brushes.White;
+        ShowInTaskbar = false; Background = Brush.Parse(DesignTokens.Surface);
         var cancel = Ui.Button("取消", () => Close(false));
         var delete = Ui.Primary("删除", () => Close(true));
         var actions = Ui.Row(delete, cancel);
         actions.HorizontalAlignment = HorizontalAlignment.Right; actions.Margin = new Thickness(0, 18, 0, 0);
         Content = new StackPanel { Margin = new Thickness(20, 20, 20, 16), Spacing = 8, Children =
         {
-            new TextBlock { Text = "是否删除文件?", FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#1A1B22") },
-            new TextBlock { Text = "是否确定要删除此文件?", FontSize = 13, Foreground = Brush.Parse("#3B3D49"), TextWrapping = TextWrapping.Wrap },
+            new TextBlock { Text = "是否删除文件?", FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Text) },
+            new TextBlock { Text = "是否确定要删除此文件?", FontSize = 13, Foreground = Brush.Parse(DesignTokens.Text), TextWrapping = TextWrapping.Wrap },
             _dontAsk, actions
         } };
         Opened += (_, _) => cancel.Focus();

@@ -1,53 +1,27 @@
 #!/usr/bin/env python3
 """Generate platform icon sizes from the approved SVG and its raster export."""
 from pathlib import Path
-import re
 import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "assets/branding/tbox.svg"
 DESTINATION = ROOT / "src/Tbox.Desktop/Assets"
 MENU_ICON = ROOT / "src/Tbox.Desktop/Platform/macos/menu-bar-icon.png"
-NS = "{http://www.w3.org/2000/svg}"
 WINDOWS_TARGET_SIZES = (16, 20, 24, 30, 32, 36, 40, 44, 48, 60, 64, 72, 80, 96, 256)
 WINDOWS_TRAY_SIZES = (16, 20, 24, 28, 32, 40, 48, 64)
-
-
-def polygon(svg, path_id):
-    path = svg.find(f".//{NS}path[@id='{path_id}']")
-    outline = path.get("d", "") if path is not None else ""
-    if not re.fullmatch(r"M\d+ \d+(?:L\d+ \d+){2,}Z", outline):
-        raise ValueError(f"图标原稿须提供由直线组成的 {path_id} 轮廓。")
-    return [(int(x), int(y)) for x, y in re.findall(r"(\d+) (\d+)", outline)]
-
-
-def menu_icon(svg):
-    # macOS tints the template alpha mask. Use the approved box outline with the
-    # T cut out so the dark app tile does not become a solid block in the menu bar.
-    box, mark = polygon(svg, "box"), polygon(svg, "mark")
-    xs, ys = zip(*box)
-    center_x = (min(xs) + max(xs)) / 2
-    center_y = (min(ys) + max(ys)) / 2
-    scale = 224 / max(max(xs) - min(xs), max(ys) - min(ys))
-
-    def place(points):
-        return [(128 + (x - center_x) * scale, 128 + (y - center_y) * scale) for x, y in points]
-
-    mask = Image.new("RGBA", (256, 256))
-    draw = ImageDraw.Draw(mask)
-    draw.polygon(place(box), fill=(0, 0, 0, 255))
-    draw.polygon(place(mark), fill=(0, 0, 0, 0))
-    return mask.resize((64, 64), Image.Resampling.LANCZOS)
 
 
 def main():
     svg = ET.parse(SOURCE).getroot()
     if (svg.get("width"), svg.get("height")) != ("1024", "1024"):
         raise ValueError("图标原稿输出尺寸须为 1024×1024。")
-    template = menu_icon(svg)
-    # The full-size export preserves the SVG gradients and drop shadows exactly
+    # The menu-bar template has wider gaps and a simplified T for small sizes.
+    with Image.open(MENU_ICON) as template:
+        if template.size != (64, 64) or template.mode != "RGBA" or template.getchannel("A").getextrema() != (0, 255):
+            raise ValueError("请先将 menu-bar.svg 渲染为 64×64 的透明模板。")
+    # The full-size export preserves the SVG gradients and edges exactly
     # as reviewed. Pillow only resizes those pixels for the platform assets.
     with Image.open(DESTINATION / "AppIcon.png") as source:
         if source.size != (1024, 1024) or source.mode != "RGBA":
@@ -83,8 +57,7 @@ def main():
 
         save_ico("Tbox.ico", (16, 24, 32, 48, 64, 128, 256))
         save_ico("WindowsTrayIcon.ico", WINDOWS_TRAY_SIZES)
-    template.save(MENU_ICON, optimize=True)
-    print("Generated Windows PNG/ICO and macOS menu bar template.")
+    print("Generated Windows PNG/ICO and verified the macOS menu bar template.")
 
 
 if __name__ == "__main__":

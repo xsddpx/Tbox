@@ -278,13 +278,13 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void CapturePageOffersEveryToolAndTheSidebarSwitchesPages()
+    public void CapturePageOffersEveryToolAndThePickerSwitchesPages()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var scope = new Scope(new FakePlatform { HasScreenPermission = true });
         var main = scope.Controller.Main;
         scope.Controller.ShowMain(); Layout(main);
-        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        Assert.Equal(MainPage.Shelf, main.CurrentPage);
         Assert.Equal(MainWindow.MinimumWidth, main.MinWidth); Assert.Equal(MainWindow.MinimumHeight, main.MinHeight);
         main.Navigate(MainPage.Settings);
         Layout(main);
@@ -303,14 +303,15 @@ public sealed class MainWindowTests
         Layout(main);
         var actions = new[] { "贴出剪贴板", "长截图", "录屏", "识别文字" }.Select(label => Find(main, label)).ToArray();
         Assert.All(actions, button => Assert.Same(actions[0].Parent, button.Parent));
-        var settings = Find(main, "设置", sidebar: true);
-        Assert.True(settings.TranslatePoint(default, main)!.Value.Y > main.Bounds.Height * .7);
+        var settings = Find(main, "设置", header: true);
+        Assert.InRange(settings.TranslatePoint(default, main)!.Value.Y, 0, 80);
         ExpandGroup(main, "截图设置");
         foreach (var tool in new[] { "截图", "贴出剪贴板", "长截图", "录屏", "识别文字", "更改保存位置" })
             Assert.True(Find(main, tool).IsEffectivelyEnabled, tool);
-        foreach (var (label, page) in new[] { ("文件夹跳转", MainPage.Folders), ("翻译", MainPage.Translation), ("保持唤醒", MainPage.KeepAwake), ("SSH 互连", MainPage.Ssh), ("设置", MainPage.Settings), ("截图", MainPage.Capture) })
+        foreach (var (label, page) in new[] { ("文件夹跳转", MainPage.Folders), ("翻译", MainPage.Translation), ("保持唤醒", MainPage.KeepAwake), ("SSH 互连", MainPage.Ssh), ("设置", MainPage.Settings), ("截图与贴图", MainPage.Capture) })
         {
-            Click(main, label, sidebar: true);
+            Click(main, "全部工具", header: true);
+            Click(main, label);
             Assert.Equal(page, main.CurrentPage);
             if (page == MainPage.Ssh)
             {
@@ -319,7 +320,7 @@ public sealed class MainWindowTests
                     text => text.IsEffectivelyVisible && text.Text == "尚未配置 SSH 互连服务，暂时无法登录。");
             }
         }
-        // The theme switch is gone; Tbox UI 3.0 is light only.
+        // The capture workspace still uses its fixed light theme.
         Assert.DoesNotContain(main.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible);
     }
 
@@ -329,11 +330,12 @@ public sealed class MainWindowTests
         using var scope = new Scope(new FakePlatform { HasScreenPermission = true });
         var main = scope.Controller.Main;
         await scope.Controller.SetModulesAsync(false, null);
-        scope.Controller.ShowMain(); Layout(main);
+        scope.Controller.ShowMain(MainPage.Capture); Layout(main);
         foreach (var tool in new[] { "截图", "贴出剪贴板", "长截图", "录屏", "识别文字" })
             Assert.False(Find(main, tool).IsEffectivelyEnabled, tool);
         Assert.Contains(main.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "截图与贴图已关闭，快捷键已释放。打开右上角开关即可恢复。");
-        Click(main, "文件夹跳转", sidebar: true); Layout(main);
+        Click(main, "全部工具", header: true);
+        Click(main, "文件夹跳转"); Layout(main);
         var switches = main.CurrentPageView.GetVisualDescendants().OfType<ToggleSwitch>().Where(t => t.IsEffectivelyVisible);
         Assert.Equal(3, switches.Count());
         Assert.All(switches, toggle => Assert.True(toggle.IsEffectivelyEnabled));
@@ -413,6 +415,13 @@ public sealed class MainWindowTests
             bar.SetOpenFolders(paths);
             bar.Show();
             Layout(bar);
+            Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, bar.ActualThemeVariant);
+            foreach (var label in new[] { "收藏", "最近" })
+            {
+                var tab = Assert.Single(bar.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == label);
+                Assert.Contains(tab.GetVisualDescendants(), c => c is LineIcon);
+            }
+            TaskToolbarTests.Preview(bar, hotkeyEnabled ? "jump-bar-shortcut" : "jump-bar");
             var icon = Assert.Single(bar.GetVisualDescendants().OfType<Image>(), image => AutomationProperties.GetName(image) == "Tbox");
             using var official = Ui.Brand();
             using var expected = new MemoryStream();
@@ -517,7 +526,7 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void ReopeningAHiddenWindowReturnsToTheCapturePage()
+    public void ReopeningAHiddenWindowReturnsToTheShelf()
     {
         using var scope = new Scope(new FakePlatform());
         var main = scope.Controller.Main;
@@ -525,7 +534,7 @@ public sealed class MainWindowTests
         scope.Controller.ShowMain();
         Assert.Equal(MainPage.Settings, main.CurrentPage); // Already open: stays where the user is.
         main.Hide(); scope.Controller.ShowMain();
-        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        Assert.Equal(MainPage.Shelf, main.CurrentPage);
     }
 
     [AvaloniaFact]
@@ -542,7 +551,7 @@ public sealed class MainWindowTests
         platform.HotkeyHandler!(HotkeyAction.OpenMain);
         Layout(main);
         Assert.True(main.IsVisible);
-        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        Assert.Equal(MainPage.Shelf, main.CurrentPage);
 
         main.Navigate(MainPage.Settings);
         main.WindowState = WindowState.Minimized;
@@ -557,7 +566,7 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public async Task MissingPermissionMakesTheWarningBarTheOnlyPrimaryButtonAndMarksTheSidebar()
+    public async Task MissingPermissionMakesTheWarningBarTheOnlyPrimaryButtonAndMarksThePicker()
     {
         using var scope = new Scope(new FakePlatform());
         var main = scope.Controller.Main;
@@ -596,7 +605,7 @@ public sealed class MainWindowTests
                 paths.Add(await new CaptureCache(directory).SaveAsync(png.ToArray()));
             }
             var main = scope.Controller.Main;
-            scope.Controller.ShowMain();
+            scope.Controller.ShowMain(MainPage.Capture);
             await main.RecentRefresh;
             Layout(main);
             Assert.Equal(Enumerable.Range(2, 4).Reverse().Select(i => paths[i]), main.RecentPaths);
@@ -652,7 +661,7 @@ public sealed class MainWindowTests
             }
 
             for (var i = 0; i < 4; i++) await Write(i, (byte)i);
-            scope.Controller.ShowMain();
+            scope.Controller.ShowMain(MainPage.Capture);
             var initial = await RefreshAsync();
             Assert.Equal(4, initial.Length);
             await Write(4, 4);
@@ -690,7 +699,7 @@ public sealed class MainWindowTests
         {
             using var scope = new Scope(new FakePlatform(), first.FullName);
             var main = scope.Controller.Main;
-            scope.Controller.ShowMain();
+            scope.Controller.ShowMain(MainPage.Capture);
             await main.RecentRefresh;
             main.Navigate(MainPage.ImageResizer);
             using var picture = Picture.FromPixels([0, 0, 80, 255], 1, 1);
@@ -767,7 +776,7 @@ public sealed class MainWindowTests
         var directory = Path.Combine(Path.GetTempPath(), "tbox-main-empty-" + Guid.NewGuid().ToString("N"));
         using var scope = new Scope(new FakePlatform(), directory);
         var main = scope.Controller.Main;
-        scope.Controller.ShowMain(); Layout(main);
+        scope.Controller.ShowMain(MainPage.Capture); Layout(main);
         Assert.Empty(main.RecentPaths);
         Assert.Contains(main.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "截图后会显示在这里。");
     }
@@ -780,7 +789,7 @@ public sealed class MainWindowTests
         var chord = ShortcutPolicy.Default(HotkeyAction.Toggle, mac: true);
         await scope.InitializeAsync(new HotkeyBindings(Toggle: chord));
         var controller = scope.Controller;
-        controller.ShowMain();
+        controller.ShowMain(MainPage.Capture);
         Layout(controller.Main);
         ExpandGroup(controller.Main, "快捷键");
         var option = Assert.Single(controller.Main.GetVisualDescendants().OfType<ToggleSwitch>(),
@@ -874,7 +883,7 @@ public sealed class MainWindowTests
         using var scope = new Scope(platform);
         var controller = scope.Controller; var main = controller.Main;
         await scope.InitializeAsync();
-        controller.ShowMain(); Layout(main);
+        controller.ShowMain(MainPage.Capture); Layout(main);
         ExpandGroup(main, "快捷键");
         var row = Assert.Single(main.CurrentPageView.GetVisualDescendants().OfType<ShortcutRow>(), r => Name(r.Recorder) == "修改截图快捷键");
         var mac = OperatingSystem.IsMacOS();
@@ -939,7 +948,7 @@ public sealed class MainWindowTests
         controller.ShortcutsChanged += () => menuLabel = ShortcutLabels.Capture;
 
         await scope.InitializeAsync(new HotkeyBindings(Capture: saved));
-        controller.ShowMain(); Layout(controller.Main);
+        controller.ShowMain(MainPage.Capture); Layout(controller.Main);
 
         var display = saved.Display(OperatingSystem.IsMacOS());
         Assert.Equal(saved, platform.Hotkeys[HotkeyAction.Capture]);
@@ -955,7 +964,7 @@ public sealed class MainWindowTests
         using var scope = new Scope(platform);
         var controller = scope.Controller; var main = controller.Main;
         await scope.InitializeAsync(folderHotkey: true);
-        controller.ShowMain(); Layout(main);
+        controller.ShowMain(MainPage.Capture); Layout(main);
         Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Capture)); Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Folder));
         ExpandGroup(main, "快捷键");
         var rows = main.CurrentPageView.GetVisualDescendants().OfType<ShortcutRow>().ToDictionary(r => Name(r.Recorder)!);
@@ -1155,30 +1164,36 @@ public sealed class MainWindowTests
         Layout(window);
     }
 
-    private static Button Find(MainWindow window, string label, bool sidebar = false)
+    private static Button Find(MainWindow window, string label, bool header = false)
     {
         window.UpdateLayout();
         var page = window.CurrentPageView;
-        var buttons = sidebar
+        var buttons = header
             ? window.GetVisualDescendants().OfType<Button>().Where(b => !b.GetVisualAncestors().Contains(page))
             : page.GetVisualDescendants().OfType<Button>();
         return Assert.Single(buttons, b => b.IsEffectivelyVisible && AutomationProperties.GetName(b)?.Split(" · ")[0] == label);
     }
 
-    private static void Click(MainWindow window, string label, bool sidebar = false) =>
-        Find(window, label, sidebar).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    private static void Click(MainWindow window, string label, bool header = false) =>
+        Find(window, label, header).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static bool HasButton(Window window, string name) =>
         window.GetVisualDescendants().OfType<Button>().Any(b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == name);
 
-    // Colour of the sidebar status dot beside a page, or null when it is hidden.
+    // Check the actual dot in the picker and return to the calling workspace.
     private static Color? Dot(MainWindow window, string page)
     {
-        var dot = Find(window, page, sidebar: true).GetVisualDescendants().OfType<Border>().Single(b => b.Width == 7);
-        return dot.IsVisible ? ((ISolidColorBrush)dot.Background!).Color : null;
+        Click(window, "全部工具", header: true);
+        Layout(window);
+        var dot = Find(window, page == "截图" ? "截图与贴图" : page)
+            .GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Width == 6);
+        var color = (dot?.Background as ISolidColorBrush)?.Color;
+        window.BackFromTools();
+        Layout(window);
+        return color;
     }
 
-    private sealed class Scope : IDisposable
+    internal sealed class Scope : IDisposable, IAsyncDisposable
     {
         public ClassicDesktopStyleApplicationLifetime Lifetime { get; } = new() { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         public DesktopController Controller { get; }
@@ -1207,6 +1222,13 @@ public sealed class MainWindowTests
         }
         public Task<AppSettings> ReadSettingsAsync() =>
             new JsonSettingsStore(Path.Combine(_settings, "settings.json")).LoadAsync();
+        public async ValueTask DisposeAsync()
+        {
+            var shelf = Controller.Main.Shelf;
+            shelf.Dispose();
+            await Task.WhenAll(shelf.InitialCaptures, shelf.PreviewReady, shelf.PlaybackFinished);
+            Dispose();
+        }
         public void Dispose()
         {
             Controller.Dispose();

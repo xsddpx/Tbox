@@ -11,28 +11,30 @@ namespace Tbox.Desktop.Views;
 internal static class DesignTokens
 {
     public const double PageTitle = 18, SectionTitle = 16, Body = 14, Description = 12.5, Caption = 12;
-    public const double CardRadius = 12, ControlRadius = 8, TaskRadius = 10, PanelRadius = 14;
+    public const double CardRadius = 12, ControlRadius = 8, TaskRadius = 14, PanelRadius = 14;
     public const double ControlHeight = 32;
-    // Neutral action surfaces keep state colours reserved for capture and recording.
-    public const string Accent = "#191E26";
-    // Task surfaces (capture toolbars, recording controls, playback) stay dark over any content.
-    public const string TaskBackground = "#22272F", TaskBorder = "#414852", TaskHover = "#343B45", TaskText = "#F4F6F8";
-    public const string TaskSelected = "#E3E8EE";
-    public const string Recording = "#E5484D", Ready = "#1F9D61";
-    // Selection colour tells the mode (spec ⑤): capture blue, long-capture yellow, recording red.
-    public const string CaptureBlue = "#3D7BFF", LongYellow = "#E8A13A", TaskSecondaryText = "#A6A9B6";
-    // Light-only page colors from spec ①: group titles, row hairlines, statuses and the yellow attention state.
-    public const string Hint = "#626C78", Hairline = "#F1F0F5", Error = "#D9363E", Attention = "#B7791F", AttentionDot = "#E8A13A";
-    public static ThemeColors Colors(bool dark) => dark
-        ? new("#131318", "#22272F", "#18181E", "#2A2A33", "#30303A", "#F4F6F8", "#A6A9B6", "#343B45", "#E2E7EE", "#F2B65A")
-        : new("#EDF0F4", "#FFFFFF", "#F5F7F9", "#E4E8ED", "#DBE0E6", "#161B22", "#54606E", "#E6EBEF", Accent, "#9A6A12");
+
+    // One palette for the shelf, tool pages, floating controls and detached windows.
+    public const string Canvas = "#16171E", Surface = "#23242D", Raised = "#30313B", Hover = "#3B3D49";
+    public const string Border = "#484954", Hairline = "#383943", Text = "#F8F8FD", Hint = "#B8B9C7";
+    public const string Accent = "#CEF78C", OnAccent = "#19240F", AccentHover = "#DEFFA7", AccentPressed = "#B0D973";
+    public const string ActiveSurface = "#394333", Disabled = "#353640", DisabledText = "#A6A7B4";
+    public const string Error = "#FF989B", ErrorSurface = "#42292F", ErrorBorder = "#79434D", Danger = "#CB313C";
+    public const string Attention = "#F9CA7F", AttentionDot = "#E8A13A", WarningSurface = "#3B3024", WarningBorder = "#735838";
+    public const string Ready = "#84D7AB", DropStroke = "#818392", MediaCanvas = "#101116";
+    public const string TaskBackground = Surface, TaskBorder = Border, TaskHover = Hover, TaskText = Text;
+    public const string TaskSelected = ActiveSurface, TaskSecondaryText = Hint;
+    public const string SelectedHover = "#45523A", SelectedPressed = "#303B29";
+    // Preserve capture mode identification independently of the action accent.
+    public const string CaptureBlue = "#3D7BFF", LongYellow = "#E8A13A", Recording = "#E5484D";
+    public static readonly ThemeColors Palette = new(Canvas, Surface, Raised, Hover, Border, Text, Hint, ActiveSurface, Accent, Attention);
 
     public static FluentTheme CreateTheme()
     {
         var theme = new FluentTheme();
         foreach (var variant in new[] { ThemeVariant.Light, ThemeVariant.Dark })
         {
-            var c = Colors(variant == ThemeVariant.Dark);
+            var c = Palette;
             theme.Palettes.Add(variant, new ColorPaletteResources
             {
                 Accent = Color.Parse(c.Accent), RegionColor = Color.Parse(c.Background),
@@ -41,7 +43,7 @@ internal static class DesignTokens
                 ChromeHigh = Color.Parse(c.Hover), ChromeDisabledLow = Color.Parse(c.Border)
             });
             // Theme dictionaries on the theme itself are found before Fluent's own control resources.
-            theme.Resources.ThemeDictionaries[variant] = ControlResources(c, variant == ThemeVariant.Dark);
+            theme.Resources.ThemeDictionaries[variant] = ControlResources(c);
         }
         theme.Add(new Style(x => x.OfType<ComboBox>()) { Setters = {
             new Setter(ComboBox.PaddingProperty, new Thickness(10, 4, 4, 4)),
@@ -60,26 +62,22 @@ internal static class DesignTokens
         return theme;
     }
 
-    // Every window uses the same quiet controls as the tray panel: tinted surfaces, hairline borders and amethyst state.
-    private static ResourceDictionary ControlResources(ThemeColors c, bool dark)
+    private static ResourceDictionary ControlResources(ThemeColors c)
     {
         IBrush B(string color, double opacity = 1) => new SolidColorBrush(Color.Parse(color), opacity);
         var surface = B(c.Surface); var secondary = B(c.SecondarySurface); var hover = B(c.Hover);
         var border = B(c.Border); var text = B(c.Text); var muted = B(c.SecondaryText);
-        var disabledText = B(c.SecondaryText, .55); var accent = B(c.Accent);
-        // A filled accent always uses the brand amethyst with white text, as on the tray panel's capture tile.
-        var fill = B(Accent); var onFill = Brushes.White;
+        var disabledText = B(DisabledText); var accent = B(c.Accent);
+        var fill = accent; var onFill = B(OnAccent);
         var transparent = Brushes.Transparent;
         var r = new ResourceDictionary();
         void Set(object value, params string[] keys) { foreach (var key in keys) r[key] = value; }
 
-        // Light secondary buttons are white with a soft outline (spec ②); dark task surfaces keep tinted buttons.
-        var outline = dark ? border : B("#101220", .12);
-        Set(dark ? secondary : surface, "ButtonBackground", "ToggleButtonBackground", "RepeatButtonBackground");
-        Set(dark ? hover : secondary, "ButtonBackgroundPointerOver", "ToggleButtonBackgroundPointerOver", "RepeatButtonBackgroundPointerOver");
-        Set(dark ? border : hover, "ButtonBackgroundPressed", "ToggleButtonBackgroundPressed", "RepeatButtonBackgroundPressed");
-        Set(dark ? secondary : surface, "ButtonBackgroundDisabled", "ToggleButtonBackgroundDisabled");
-        Set(outline, "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled",
+        Set(secondary, "ButtonBackground", "ToggleButtonBackground", "RepeatButtonBackground");
+        Set(hover, "ButtonBackgroundPointerOver", "ToggleButtonBackgroundPointerOver", "RepeatButtonBackgroundPointerOver");
+        Set(border, "ButtonBackgroundPressed", "ToggleButtonBackgroundPressed", "RepeatButtonBackgroundPressed");
+        Set(B(Disabled), "ButtonBackgroundDisabled", "ToggleButtonBackgroundDisabled");
+        Set(border, "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled",
             "ToggleButtonBorderBrush", "ToggleButtonBorderBrushPointerOver", "ToggleButtonBorderBrushPressed", "ToggleButtonBorderBrushDisabled");
         Set(text, "ButtonForeground", "ButtonForegroundPointerOver", "ButtonForegroundPressed",
             "ToggleButtonForeground", "ToggleButtonForegroundPointerOver", "ToggleButtonForegroundPressed");
@@ -87,15 +85,16 @@ internal static class DesignTokens
         Set(new Thickness(1), "ButtonBorderThemeThickness", "ToggleButtonBorderThemeThickness");
 
         Set(fill, "AccentButtonBackground", "ToggleButtonBackgroundChecked");
-        Set(B("#303742"), "AccentButtonBackgroundPointerOver", "ToggleButtonBackgroundCheckedPointerOver");
-        Set(B("#11161B"), "AccentButtonBackgroundPressed", "ToggleButtonBackgroundCheckedPressed");
-        Set(B("#CFC5F5"), "AccentButtonBackgroundDisabled", "ToggleButtonBackgroundCheckedDisabled");
+        Set(B(AccentHover), "AccentButtonBackgroundPointerOver", "ToggleButtonBackgroundCheckedPointerOver");
+        Set(B(AccentPressed), "AccentButtonBackgroundPressed", "ToggleButtonBackgroundCheckedPressed");
+        Set(B(Disabled), "AccentButtonBackgroundDisabled", "ToggleButtonBackgroundCheckedDisabled");
         Set(transparent, "AccentButtonBorderBrush", "AccentButtonBorderBrushPointerOver", "AccentButtonBorderBrushPressed", "AccentButtonBorderBrushDisabled",
             "ToggleButtonBorderBrushChecked", "ToggleButtonBorderBrushCheckedPointerOver", "ToggleButtonBorderBrushCheckedPressed", "ToggleButtonBorderBrushCheckedDisabled");
-        Set(onFill, "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed", "AccentButtonForegroundDisabled",
+        Set(disabledText, "AccentButtonForegroundDisabled");
+        Set(onFill, "AccentButtonForeground", "AccentButtonForegroundPointerOver", "AccentButtonForegroundPressed",
             "ToggleButtonForegroundChecked", "ToggleButtonForegroundCheckedPointerOver", "ToggleButtonForegroundCheckedPressed");
 
-        Set(surface, "ComboBoxBackground", "ComboBoxBackgroundPointerOver", "ComboBoxBackgroundUnfocused", "ComboBoxBackgroundPressed",
+        Set(B(Canvas), "ComboBoxBackground", "ComboBoxBackgroundPointerOver", "ComboBoxBackgroundUnfocused", "ComboBoxBackgroundPressed",
             "TextControlBackground", "TextControlBackgroundPointerOver", "TextControlBackgroundFocused");
         Set(secondary, "ComboBoxBackgroundDisabled", "TextControlBackgroundDisabled");
         Set(border, "ComboBoxBorderBrush", "ComboBoxBorderBrushDisabled", "TextControlBorderBrush", "TextControlBorderBrushDisabled");
@@ -125,15 +124,14 @@ internal static class DesignTokens
 
         Set(fill, "ToggleSwitchFillOn", "ToggleSwitchStrokeOn", "CheckBoxCheckBackgroundFillChecked", "CheckBoxCheckBackgroundFillCheckedPointerOver",
             "CheckBoxCheckBackgroundFillCheckedPressed");
-        Set(B("#303742"), "ToggleSwitchFillOnPointerOver", "ToggleSwitchStrokeOnPointerOver");
-        Set(B("#11161B"), "ToggleSwitchFillOnPressed", "ToggleSwitchStrokeOnPressed");
-        // An off switch is a flat grey track with a white knob, as in spec ②.
-        var offTrack = dark ? hover : B("#D9D8E2");
-        Set(offTrack, "ToggleSwitchFillOff", "ToggleSwitchFillOffPointerOver", "ToggleSwitchFillOffPressed");
-        Set(dark ? muted : offTrack, "ToggleSwitchStrokeOff", "ToggleSwitchStrokeOffPointerOver", "ToggleSwitchStrokeOffPressed");
-        Set(dark ? muted : onFill, "ToggleSwitchKnobFillOff", "ToggleSwitchKnobFillOffPointerOver", "ToggleSwitchKnobFillOffPressed");
-        Set(B(dark ? c.Hover : "#E6E5EC"), "ToggleSwitchFillOffDisabled", "ToggleSwitchStrokeOffDisabled", "ToggleSwitchFillOnDisabled", "ToggleSwitchStrokeOnDisabled");
-        Set(B(dark ? c.SecondaryText : "#F5F7F9"), "ToggleSwitchKnobFillOffDisabled", "ToggleSwitchKnobFillOnDisabled");
+        Set(B(AccentHover), "ToggleSwitchFillOnPointerOver", "ToggleSwitchStrokeOnPointerOver");
+        Set(B(AccentPressed), "ToggleSwitchFillOnPressed", "ToggleSwitchStrokeOnPressed");
+        Set(hover, "ToggleSwitchFillOff");
+        Set(border, "ToggleSwitchFillOffPointerOver", "ToggleSwitchFillOffPressed");
+        Set(B(DropStroke), "ToggleSwitchStrokeOff", "ToggleSwitchStrokeOffPointerOver", "ToggleSwitchStrokeOffPressed");
+        Set(text, "ToggleSwitchKnobFillOff", "ToggleSwitchKnobFillOffPointerOver", "ToggleSwitchKnobFillOffPressed");
+        Set(B(Disabled), "ToggleSwitchFillOffDisabled", "ToggleSwitchStrokeOffDisabled", "ToggleSwitchFillOnDisabled", "ToggleSwitchStrokeOnDisabled");
+        Set(disabledText, "ToggleSwitchKnobFillOffDisabled", "ToggleSwitchKnobFillOnDisabled");
         Set(onFill, "ToggleSwitchKnobFillOn", "ToggleSwitchKnobFillOnPointerOver", "ToggleSwitchKnobFillOnPressed");
 
         Set(surface, "CheckBoxCheckBackgroundFillUnchecked", "CheckBoxCheckBackgroundFillUncheckedPointerOver");
@@ -149,7 +147,13 @@ internal static class DesignTokens
         Set(accent, "SliderTrackValueFill", "SliderTrackValueFillPointerOver", "SliderTrackValueFillPressed",
             "SliderThumbBackground", "SliderThumbBackgroundPointerOver", "SliderThumbBackgroundPressed");
         Set(border, "SliderTrackFill", "SliderTrackFillPointerOver", "SliderTrackFillPressed");
-        Set(accent, "SystemControlHighlightAccentBrush");
+        Set(accent, "SystemControlHighlightAccentBrush", "SystemControlFocusVisualPrimaryBrush");
+        Set(B(Canvas), "SystemControlFocusVisualSecondaryBrush");
+        Set(surface, "ToolTipBackground", "ExpanderHeaderBackground", "ExpanderContentBackground");
+        Set(secondary, "ExpanderHeaderBackgroundPointerOver");
+        Set(hover, "ExpanderHeaderBackgroundPressed");
+        Set(border, "ToolTipBorderBrush", "ExpanderBorderBrush");
+        Set(text, "ToolTipForeground");
         return r;
     }
 }

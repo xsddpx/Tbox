@@ -139,11 +139,16 @@ public sealed class Picture : IDisposable
 
     // Screen and video frames are fully opaque. Declaring that lets the bitmap use premultiplied alpha,
     // which is what the compositor draws with; an unpremultiplied bitmap needs a per-pixel conversion.
-    public static Picture FromPixels(byte[] pixels, int width, int height, bool opaque)
+    public static Picture FromPixels(byte[] pixels, int width, int height, bool opaque) =>
+        FromPixels(pixels, width, height, opaque, opaque ? AlphaFormat.Premul : AlphaFormat.Unpremul);
+
+    internal static Picture FromPremultipliedPixels(byte[] pixels, int width, int height) =>
+        FromPixels(pixels, width, height, false, AlphaFormat.Premul);
+
+    private static Picture FromPixels(byte[] pixels, int width, int height, bool opaque, AlphaFormat format)
     {
         if (width < 1 || height < 1 || pixels.LongLength != (long)width * height * 4)
             throw new ArgumentException("图像尺寸与像素数据不匹配。");
-        var format = opaque ? AlphaFormat.Premul : AlphaFormat.Unpremul;
         var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, format);
         try
         {

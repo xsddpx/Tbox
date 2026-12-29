@@ -1,7 +1,6 @@
 ﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Styling;
 
 namespace Tbox.Desktop.Views;
 
@@ -11,7 +10,7 @@ internal enum IconKind
     Rectangle, Ellipse, Line, Polyline, Arrow, Number, Pen, Highlighter, Mosaic, Text, Eraser,
     Undo, Redo, Save, Close, Check, FullScreen, Play, Pause, Stop, Minus, Plus, More, Update, Help, Keyboard, Theme, Startup, Bell, Info, Warn, Sliders, Image, Speaker, Mute,
     QuickLook, OpenFile, Unpin, File,
-    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash
+    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Favorite, History, Left, Collapse, Expand, FolderAdd
 }
 
 // 24-unit line icons drawn with one stroke weight. Filled glyphs (record dot, play, stop) set Fill.
@@ -24,9 +23,20 @@ internal sealed class LineIcon : Control
     public LineIcon(IconKind kind, bool accent = false, IBrush? brush = null)
     {
         Width = Height = 20; _accent = accent; _brush = brush;
-        _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause;
+        _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause or IconKind.Favorite;
         _geometry = Geometry.Parse(kind switch
         {
+            IconKind.Stack => "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17",
+            IconKind.Grid => "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z",
+            IconKind.Cut => "M8 6A3 3 0 1 1 2 6A3 3 0 1 1 8 6 M8 18A3 3 0 1 1 2 18A3 3 0 1 1 8 18 M7 8L20 20 M7 16L20 4",
+            IconKind.Convert => "M4 12Q4 4 12 4H18 M15 1L18 4L15 7 M20 12Q20 20 12 20H6 M9 17L6 20L9 23 M10 9L15 12L10 15Z",
+            IconKind.Search => "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21",
+            IconKind.History => "M3 4V10H9 M3.4 10A9 9 0 1 1 5 18 M12 7V12L16 14",
+            IconKind.Star or IconKind.Favorite => "M12 2.5L15 8.5L21.5 9.5L16.8 14.1L18 21L12 17.8L6 21L7.2 14.1L2.5 9.5L9 8.5Z",
+            IconKind.Left => "M15 5L8 12L15 19",
+            IconKind.Collapse => "M5 5H19 M5 10L12 17L19 10",
+            IconKind.Expand => "M5 19H19 M5 14L12 7L19 14",
+            IconKind.FolderAdd => "M3 6H9L11 8H21V20H3Z M9 14H15 M12 11V17",
             IconKind.User => "M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M5 20V18Q5 13 12 13Q19 13 19 18V20",
             IconKind.Trash => "M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17",
             IconKind.Code => "M8 6L2 12L8 18M16 6L22 12L16 18M14 3L10 21",
@@ -71,7 +81,7 @@ internal sealed class LineIcon : Control
             IconKind.Stop => "M6 6 H18 V18 H6 Z",
             IconKind.Minus => "M6 12 H18",
             IconKind.Plus => "M6 12 H18 M12 6 V18",
-            IconKind.More => "M5 12 H5.1 M12 12 H12.1 M19 12 H19.1",
+            IconKind.More => "M4.4 12 H5.6 M11.4 12 H12.6 M18.4 12 H19.6",
             IconKind.Update => "M20 12 A8 8 0 1 1 17.7 6.3 M20 4 V8 H16",
             IconKind.Help => "M12 3.5 A8.5 8.5 0 1 1 11.99 3.5 Z M9.5 9.5 Q9.5 7 12 7 Q14.5 7 14.5 9.3 Q14.5 11 12 12 V13.5 M12 16.5 V17",
             IconKind.Keyboard => "M3 7 H21 V17 H3 Z M7 10 H7.01 M11 10 H11.01 M15 10 H15.01 M18 10 H18.01 M8 14 H16",
@@ -95,13 +105,12 @@ internal sealed class LineIcon : Control
             IconKind.Laptop => "M5 6 H19 V16 H5 Z M2.5 19 H21.5",
             _ => "M9 5 L16 12 L9 19"
         });
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
-    // Lets a selected sidebar item tint its icon without rebuilding it.
+    // Lets an active control tint its icon without rebuilding it.
     public IBrush? Stroke { get => _brush; set { _brush = value; InvalidateVisual(); } }
     public override void Render(DrawingContext context)
     {
-        var colors = DesignTokens.Colors(ActualThemeVariant == ThemeVariant.Dark);
+        var colors = DesignTokens.Palette;
         var brush = _brush ?? Brush.Parse(_accent ? colors.Accent : colors.SecondaryText);
         using (context.PushTransform(Matrix.CreateScale(Bounds.Width / 24, Bounds.Height / 24)))
             context.DrawGeometry(_filled ? brush : null, new Pen(brush, 1.7, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), _geometry);

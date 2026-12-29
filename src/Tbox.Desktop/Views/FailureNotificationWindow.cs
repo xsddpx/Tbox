@@ -35,7 +35,7 @@ internal sealed class FailureNotificationWindow : Window
         var text = new StackPanel { Children =
         {
             new TextBlock { Text = title, FontSize = DesignTokens.Body, LineHeight = 20, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
-                Foreground = Brush.Parse("#1A1B22") }
+                Foreground = Brush.Parse(DesignTokens.Text) }
         } };
         if (message is not null)
         {
@@ -61,7 +61,7 @@ internal sealed class FailureNotificationWindow : Window
         var card = new Border
         {
             Margin = new Thickness(12), Padding = new Thickness(14, 14, 14, 12), CornerRadius = new CornerRadius(DesignTokens.PanelRadius),
-            Background = Brushes.White, BoxShadow = BoxShadows.Parse("0 0 0 1 #0F101220, 0 8 24 0 #24101220"), Child = layout
+            Background = Brush.Parse(DesignTokens.Surface), BoxShadow = BoxShadows.Parse("0 0 0 1 #24FFFFFF, 0 8 24 0 #44000000"), Child = layout
         };
         Content = card;
         if (Screens.Primary is { } initialScreen)

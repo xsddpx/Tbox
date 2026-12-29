@@ -14,12 +14,12 @@ internal sealed class ConfirmWindow : Window
     {
         Ui.Configure(this, "Tbox", 400, 160);
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner; SizeToContent = SizeToContent.Height;
-        ShowInTaskbar = false; Background = Brushes.White;
+        ShowInTaskbar = false; Background = Brush.Parse(DesignTokens.Surface);
         var action = Ui.Primary(confirm, () => Close(true));
         if (destructive)
         {
             action.Classes.Remove("accent");
-            foreach (var (state, color) in new[] { ("", "#D9363E"), ("PointerOver", "#C42F37"), ("Pressed", "#AE2830") })
+            foreach (var (state, color) in new[] { ("", DesignTokens.Danger), ("PointerOver", "#C42F37"), ("Pressed", "#AE2830") })
             {
                 action.Resources["ButtonBackground" + state] = Brush.Parse(color);
                 action.Resources["ButtonForeground" + state] = Brushes.White;
@@ -31,7 +31,7 @@ internal sealed class ConfirmWindow : Window
         var body = new StackPanel { Margin = new Thickness(20, 20, 20, 16), Children =
         {
             new TextBlock { Text = title, FontSize = DesignTokens.SectionTitle, LineHeight = 22, FontWeight = FontWeight.SemiBold,
-                TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#1A1B22") }
+                TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Text) }
         } };
         if (detail is not null)
         {

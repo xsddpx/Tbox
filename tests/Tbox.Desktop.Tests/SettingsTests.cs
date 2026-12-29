@@ -26,7 +26,7 @@ public sealed class SettingsTests
 {
     [AvaloniaTheory]
     [InlineData(17)]
-    [InlineData(68)]
+    [InlineData(110)]
     public void ConverterTitleAreasMoveTheWindowOnlyWhileHeld(int titleY)
     {
         using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
@@ -60,6 +60,7 @@ public sealed class SettingsTests
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
         var window = controller.Main = new MainWindow(controller);
+        controller.UseCacheDirectoryForTests(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
         window.Show();
         // The window never gets narrower than its 680 × 520 minimum.
         foreach (var width in new[] { 1280, 800, MainWindow.MinimumWidth })
@@ -76,7 +77,7 @@ public sealed class SettingsTests
                     Assert.Equal(["使用 Tbox 账号登录", "使用 GitHub 登录", "使用 Google 登录"], actions);
                     Assert.Empty(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                 }
-                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer))
+                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer or MainPage.Shelf or MainPage.Tools))
                 {
                     var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                     Assert.True(banner.IsEffectivelyVisible);
@@ -97,8 +98,9 @@ public sealed class SettingsTests
                         .Where(name => name is "宫格图" or "MP4" or "GIF" or "WebP").ToArray();
                     Assert.Equal(["宫格图", "MP4", "GIF", "WebP"], order);
                 }
-                // Model-service fields are intentional inputs, not the removed application-search box.
-                if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
+                if (page == MainPage.Tools)
+                    Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "搜索工具或操作");
+                else if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
                     Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
                 else if (page == MainPage.Settings)
                     AssertModelPageOffersAKeyField(window);
@@ -106,7 +108,7 @@ public sealed class SettingsTests
                     Assert.Contains(window.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible && AutomationProperties.GetName(c) == "缩放比例");
                 else
                     Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "翻译原文");
-                Assert.True(window.CurrentPageView.Bounds.Width > width - 208 - 10 - 10);
+                Assert.True(window.CurrentPageView.Bounds.Width >= window.ClientSize.Width - 20);
                 foreach (var control in window.CurrentPageView.GetVisualDescendants().OfType<Control>()
                     .Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0 && c is Button or ToggleSwitch or ComboBox or TextBox))
                 {
@@ -270,12 +272,10 @@ public sealed class SettingsTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SharedPaletteKeepsTextAndActionIconsReadable(bool dark)
+    [Fact]
+    public void SharedPaletteKeepsTextAndActionIconsReadable()
     {
-        var c = DesignTokens.Colors(dark);
+        var c = DesignTokens.Palette;
         foreach (var background in new[] { c.Background, c.Surface, c.SecondarySurface })
         {
             Assert.True(Contrast(c.Text, background) >= 4.5);

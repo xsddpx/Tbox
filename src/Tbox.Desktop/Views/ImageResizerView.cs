@@ -25,8 +25,8 @@ internal sealed class ImageResizerView : UserControl
     private static readonly double[] PercentagePresets = [25, 50, 75, 125, 150, 200];
     private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
 
-    private static readonly IBrush RowBackground = Brush.Parse("#F7F9FB");
-    private static readonly IBrush RowBorder = Brush.Parse("#E6ECF2");
+    private static readonly IBrush RowBackground = Brush.Parse(DesignTokens.Raised);
+    private static readonly IBrush RowBorder = Brush.Parse(DesignTokens.Border);
     private static readonly IBrush HintBrush = Brush.Parse(DesignTokens.Hint);
     private static readonly IBrush ReadyBrush = Brush.Parse(DesignTokens.Ready);
     private static readonly IBrush ErrorBrush = Brush.Parse(DesignTokens.Error);
@@ -81,7 +81,7 @@ internal sealed class ImageResizerView : UserControl
     {
         _controller = controller;
 
-        var title = Ui.Text("图片缩放", 25);
+        var title = Ui.Text("图片缩放", DesignTokens.PageTitle);
         title.FontWeight = FontWeight.SemiBold;
         title.VerticalAlignment = VerticalAlignment.Center;
 
@@ -103,8 +103,8 @@ internal sealed class ImageResizerView : UserControl
         // Empty dropzone (left card)
         _dropSurface = new Rectangle
         {
-            Fill = Brush.Parse("#F7FAFF"),
-            Stroke = Brush.Parse("#AEBED0"),
+            Fill = Brush.Parse(DesignTokens.Canvas),
+            Stroke = Brush.Parse(DesignTokens.DropStroke),
             StrokeThickness = 1,
             StrokeDashArray = [5, 4],
             RadiusX = 9,
@@ -130,7 +130,7 @@ internal sealed class ImageResizerView : UserControl
                     Text = "支持 PNG、JPG、WebP、BMP，可批量放大或缩小",
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center,
-                    Foreground = Brush.Parse("#5F6270"),
+                    Foreground = Brush.Parse(DesignTokens.Hint),
                     FontSize = 12
                 },
                 choose
@@ -168,8 +168,8 @@ internal sealed class ImageResizerView : UserControl
         var leftCard = new Border
         {
             Padding = new Thickness(10),
-            Background = Brushes.White,
-            BorderBrush = Brush.Parse("#DCE4EC"),
+            Background = Brush.Parse(DesignTokens.Surface),
+            BorderBrush = Brush.Parse(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new(DesignTokens.CardRadius),
             Child = _leftBody
@@ -211,7 +211,7 @@ internal sealed class ImageResizerView : UserControl
         _onlyShrinkCheck = new CheckBox { Content = "仅缩小不放大", IsChecked = false, FontSize = 12, MinHeight = 22 };
         _onlyShrinkCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
 
-        var sectionDivider = new Border { Height = 1, Background = Brush.Parse("#E3E8EE"), Margin = new Thickness(0, 2) };
+        var sectionDivider = new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline), Margin = new Thickness(0, 2) };
 
         _formatCombo = StyledCombo(["原格式", "PNG", "JPEG", "WebP"], 0, "输出格式");
         _formatCombo.SelectionChanged += (_, _) => OnOptionsChanged();
@@ -245,8 +245,8 @@ internal sealed class ImageResizerView : UserControl
         _actionButton.IsEnabled = false;
         _actionButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         _actionButton.HorizontalContentAlignment = HorizontalAlignment.Center;
-        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse("#DBE3EC");
-        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse("#57667A");
+        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse(DesignTokens.Disabled);
+        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse(DesignTokens.DisabledText);
         _actionButton.Classes.Remove("accent");
 
         var bottomDock = new StackPanel
@@ -286,10 +286,10 @@ internal sealed class ImageResizerView : UserControl
 
         var rightCard = new Border
         {
-            Background = Brush.Parse("#F4F7FA"),
+            Background = Brush.Parse(DesignTokens.Surface),
             Padding = new Thickness(14),
             CornerRadius = new(DesignTokens.CardRadius),
-            BorderBrush = Brush.Parse("#DCE4EC"),
+            BorderBrush = Brush.Parse(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             Child = settingsDock
         };
@@ -350,7 +350,7 @@ internal sealed class ImageResizerView : UserControl
         return new Grid { ColumnDefinitions = new("*,1.65*"), ColumnSpacing = 6, Children = { label, Ui.Column(control, 1) } };
     }
 
-    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? "#41678F" : "#AEBED0");
+    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
 #pragma warning disable CS0618
     private void OnDragOver(object? sender, DragEventArgs args)
@@ -408,9 +408,13 @@ internal sealed class ImageResizerView : UserControl
 
     private bool _loading;
 
-    internal async Task AddPathsAsync(IEnumerable<string> paths)
+    internal async Task AddPathsAsync(IEnumerable<string> paths, bool fromShelf = false)
     {
-        if (_running || _preparing || _loading) return;
+        if (_running || _preparing || _loading)
+        {
+            if (fromShelf) _controller.Main.SetStatus("当前批次还在处理中，请稍后再试。");
+            return;
+        }
         _loading = true;
         UpdateActionState();
         try
@@ -424,7 +428,8 @@ internal sealed class ImageResizerView : UserControl
             }
 
             var existing = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
-            var toRead = collected.Where(p => !existing.Contains(p)).ToArray();
+            if (fromShelf && existing.SetEquals(collected)) return;
+            var toRead = collected.Where(p => fromShelf || !existing.Contains(p)).ToArray();
             if (toRead.Length == 0) return;
 
             var loaded = await Task.Run(() =>
@@ -441,12 +446,23 @@ internal sealed class ImageResizerView : UserControl
                 return;
             }
 
+            if (fromShelf && _items.Count > 0)
+            {
+                if (TopLevel.GetTopLevel(this) is not Window owner ||
+                    !await new ConfirmWindow("替换当前缩放队列？", "替换队列",
+                        $"用这次选择的 {loaded.Count} 张图片替换队列中的 {_items.Count} 张。原文件和已保存的结果都会保留。")
+                        .ShowDialog<bool>(owner)) return;
+                _items.Clear();
+            }
+
             // Re-check against _items in case anything changed while reading.
             var current = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
             var unique = loaded.Where(item => current.Add(item.SourcePath)).ToList();
             if (unique.Count == 0) return;
 
             _items.AddRange(unique);
+            if (HasStagedInput) _destinationCombo.SelectedIndex = 1;
+            else if (fromShelf && _destinationCombo.SelectedIndex == 2) _destinationCombo.SelectedIndex = 0;
             _results.Clear();
             _progress.IsVisible = false;
             _openOutput.IsVisible = false;
@@ -546,7 +562,7 @@ internal sealed class ImageResizerView : UserControl
     {
         _customFolderRow.IsVisible = _destinationCombo.SelectedIndex == 1;
         OnOptionsChanged();
-        if (_destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
+        if (!_loading && _destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
             _controller.Run(PickOutputFolderAsync);
     }
 
@@ -656,6 +672,8 @@ internal sealed class ImageResizerView : UserControl
         UpdateActionState();
     }
 
+    private bool HasStagedInput => _items.Any(item => _controller.Main?.Shelf.IsStaged(item.SourcePath) == true);
+
     private void UpdateActionState()
     {
         var canRun = _running || !_loading && _items.Count > 0;
@@ -673,7 +691,9 @@ internal sealed class ImageResizerView : UserControl
         _onlyShrinkCheck.IsEnabled = !_running;
         _formatCombo.IsEnabled = !_running;
         _qualityCombo.IsEnabled = !_running;
-        _destinationCombo.IsEnabled = !_running;
+        var staged = HasStagedInput;
+        _destinationCombo.IsEnabled = !_running && !staged;
+        ToolTip.SetTip(_destinationCombo, staged ? "暂存素材必须保存到指定目录，退出后仍可使用。" : null);
     }
 
     private async Task ExecuteOrCancelAsync()
@@ -699,6 +719,13 @@ internal sealed class ImageResizerView : UserControl
                 if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
             }
 
+            if ((HasStagedInput && options.Destination != ImageOutputDestination.CustomFolder) ||
+                (options.Destination == ImageOutputDestination.CustomFolder && options.CustomOutputDirectory is { } output &&
+                    _controller.Main?.Shelf.IsStaged(output) == true))
+            {
+                _status.Text = "请指定暂存目录以外的保存位置。";
+                return;
+            }
             if (options.Destination == ImageOutputDestination.OverwriteOriginal)
             {
                 if (TopLevel.GetTopLevel(this) is not Window owner) return;
@@ -717,6 +744,7 @@ internal sealed class ImageResizerView : UserControl
         }
 
         _running = true;
+        _controller.Main?.ReportProgress(MainPage.ImageResizer, 0);
         _results.Clear();
         _openOutput.IsVisible = false;
         _progress.Value = 0;
@@ -733,6 +761,7 @@ internal sealed class ImageResizerView : UserControl
                 if (_batchCancellation != cts) return;
                 _results[p.LastResult.SourcePath] = p.LastResult;
                 _progress.Value = _results.Count * 100.0 / p.Total;
+                _controller.Main?.ReportProgress(MainPage.ImageResizer, (int)_progress.Value);
                 _status.Text = $"正在缩放 {_results.Count} / {p.Total}…";
                 UpdateRowResult(p.LastResult.SourcePath);
             });
@@ -755,6 +784,8 @@ internal sealed class ImageResizerView : UserControl
         {
             _batchCancellation = null;
             _running = false;
+            _controller.Main?.ReportProgress(MainPage.ImageResizer, null);
+            _controller.Main?.Shelf.AddResized(_results.Values.ToArray());
             // A later cancellation does not undo images that have already replaced their source.
             if (options.Destination == ImageOutputDestination.OverwriteOriginal)
             {

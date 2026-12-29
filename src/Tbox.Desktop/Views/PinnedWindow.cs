@@ -63,7 +63,7 @@ public sealed class PinnedWindow : Window
         _text.EscapeCommitted += FinishEditing;
         _zoomBadge = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(220, 24, 24, 28)),
+            Background = Ui.ToolbarBackground, BorderBrush = Ui.ToolbarBorder, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 2),
             Margin = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, IsVisible = false,
@@ -184,6 +184,33 @@ public sealed class PinnedWindow : Window
     }
     public void ShowMenu() => _menu.Open(this);
 
+    private Guid? _shelfParent;
+    private bool _sendingToShelf;
+
+    internal void BeginShelfAnnotation(Guid parent)
+    {
+        _shelfParent = parent;
+        ShowToolbar();
+    }
+
+    private void CompleteEditing()
+    {
+        if (_shelfParent is not { } parent) { FinishEditing(); return; }
+        if (_sendingToShelf || !_text.Commit()) return;
+        Editor.FinishPolyline();
+        _controller.Run(async () =>
+        {
+            _sendingToShelf = true;
+            try
+            {
+                using var output = AnnotationRenderer.Render(Picture, Region, Editor.Document.Commands);
+                await _controller.Main.Shelf.AddPictureAsync(output, "标注图片.png", parent);
+                if (!_closing) Close();
+            }
+            finally { _sendingToShelf = false; }
+        });
+    }
+
     private void ShowToolbar()
     {
         _toolbarWanted = true;
@@ -197,7 +224,7 @@ public sealed class PinnedWindow : Window
                     AnnotationToolbar.IconButton(IconKind.Save, $"保存 · {ShortcutLabels.Command}S", () => _controller.Run(SaveAsync)),
                     AnnotationToolbar.IconButton(IconKind.Copy, $"复制图片 · {ShortcutLabels.Command}C", () => _controller.Run(CopyAsync))
                 ],
-                AnnotationToolbar.IconButton(IconKind.Check, "完成 · Enter", FinishEditing));
+                AnnotationToolbar.IconButton(IconKind.Check, _shelfParent is null ? "完成 · Enter" : "加入暂存台 · Enter", CompleteEditing));
             var toolbar = tools;
             toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             _toolbarWindow = new Window
@@ -236,6 +263,13 @@ public sealed class PinnedWindow : Window
         var work = _controller.Platform.GetWorkArea(handle.Handle);
         var toolbar = _toolbarWindow!;
         var scale = _controller.Platform.DesktopUnitsPerDip(handle.Handle);
+        if (_annotationToolbar is { } tools && scale > 0 && work.Width > 0)
+        {
+            tools.FitWidth(Math.Floor(work.Width / scale));
+            tools.Measure(Size.Infinity);
+            toolbar.Width = tools.DesiredSize.Width;
+            toolbar.Height = tools.DesiredSize.Height;
+        }
         var placed = PinToolbarPlacementPolicy.PlaceTaskToolbar(ToBounds(bounds), ToBounds(work),
             (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.Height * scale));
         if (placed == _toolbarPlacement) return;
@@ -312,8 +346,8 @@ public sealed class PinnedWindow : Window
         if (e.Source is Visual source && (_annotationToolbar?.PropertiesPopup.IsInsidePopup(source) == true
             || _annotationToolbar?.MorePopup.IsInsidePopup(source) == true)) return;
         if (_text.IsEditing) return;
-        if (e.Key == Key.Escape) { if (CanAnnotate) FinishEditing(); else Close(); e.Handled = true; }
-        else if (e.Key == Key.Enter && CanAnnotate) { FinishEditing(); e.Handled = true; }
+        if (e.Key == Key.Escape) { if (CanAnnotate && _shelfParent is null) FinishEditing(); else Close(); e.Handled = true; }
+        else if (e.Key == Key.Enter && CanAnnotate) { CompleteEditing(); e.Handled = true; }
         else if ((e.KeyModifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != 0)
         {
             if (e.Key == Key.C) _controller.Run(CopyAsync);

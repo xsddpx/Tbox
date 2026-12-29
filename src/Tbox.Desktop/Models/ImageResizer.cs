@@ -256,14 +256,14 @@ internal static class ImageResizer
         }
     }
 
-    private static (int width, int height) OrientSize(int width, int height, SKEncodedOrigin origin) => origin switch
+    internal static (int width, int height) OrientSize(int width, int height, SKEncodedOrigin origin) => origin switch
     {
         SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom
             => (height, width),
         _ => (width, height)
     };
 
-    private static void ApplyOriginTransform(SKCanvas canvas, int w, int h, SKEncodedOrigin origin)
+    internal static void ApplyOriginTransform(SKCanvas canvas, int w, int h, SKEncodedOrigin origin)
     {
         switch (origin)
         {

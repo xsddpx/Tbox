@@ -22,6 +22,48 @@ public sealed class MacPlatformServices : IPlatformServices
         return ticks > 0 && ticks <= DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks ? DateTime.UnixEpoch.AddTicks(ticks) : null;
     }
 
+    [DllImport(Library, EntryPoint = "tbox_reduce_motion")]
+    private static extern int NativeReduceMotion();
+    public bool PrefersReducedMotion => NativeReduceMotion() != 0;
+    [DllImport(Library, EntryPoint = "tbox_scroll_phase")]
+    private static extern ScrollPhase NativeScrollPhase();
+    public ScrollPhase CurrentScrollPhase => NativeScrollPhase();
+
+    public IDisposable? ObserveScrollEnd(Window window, Action<bool> ended) =>
+        window.TryGetPlatformHandle() is { } handle ? ScrollObserver.Create(handle.Handle, ended) : null;
+
+    private sealed class ScrollObserver : IDisposable
+    {
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate void Finished(int cancelled);
+        [DllImport(Library, EntryPoint = "tbox_observe_scroll_end")]
+        private static extern nint Observe(nint window, Finished ended);
+        [DllImport(Library, EntryPoint = "tbox_remove_scroll_observer")]
+        private static extern void Remove(nint observer);
+
+        private readonly Finished _callback;
+        private nint _observer;
+
+        private ScrollObserver(nint window, Action<bool> ended)
+        {
+            _callback = cancelled => ended(cancelled != 0);
+            _observer = Observe(window, _callback);
+        }
+
+        public static IDisposable? Create(nint window, Action<bool> ended)
+        {
+            var observer = new ScrollObserver(window, ended);
+            return observer._observer != 0 ? observer : null;
+        }
+
+        public void Dispose()
+        {
+            if (_observer == 0) return;
+            Remove(_observer);
+            _observer = 0;
+            GC.KeepAlive(_callback);
+        }
+    }
     public bool HasScreenPermission => NativePermission() != 0;
     public bool RequestScreenPermission() => NativeRequestPermission() != 0;
     public void OpenScreenPermissionSettings() => NativeOpenPermissionSettings();

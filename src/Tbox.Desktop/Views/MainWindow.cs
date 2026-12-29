@@ -17,14 +17,13 @@ using Tbox.Desktop.Platform;
 
 namespace Tbox.Desktop.Views;
 
-// The one Tbox window (spec ③): a sidebar with 截图 / 文件夹跳转 / 通用 / 关于 and a white content card.
-// It replaces the tray panel, the settings window and the update window. Closing only hides it.
-public sealed class MainWindow : Window
+// The tray, menu bar and global shortcut all open the same shelf and live workspaces.
+public sealed partial class MainWindow : Window
 {
     public const int DefaultWidth = 800, DefaultHeight = 600, MinimumWidth = 680, MinimumHeight = 520, RecentCount = 4;
-    private static readonly IBrush NavText = Brush.Parse("#3B3D49"), NavIcon = Brush.Parse("#6B6E7B"), Strong = Brush.Parse("#1A1B22");
+    private static readonly IBrush Strong = Brush.Parse(DesignTokens.Text);
     private readonly DesktopController _controller;
-    private readonly Dictionary<MainPage, NavItem> _nav = [];
+    private readonly Dictionary<MainPage, string?> _attention = [];
     private readonly Dictionary<MainPage, ScrollViewer> _pages = [];
     private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly TextBlock _statusText = Ui.Description("");
@@ -110,7 +109,7 @@ public sealed class MainWindow : Window
         _controller = controller;
         Ui.Configure(this, "Tbox", DefaultWidth, DefaultHeight);
         MinWidth = MinimumWidth; MinHeight = MinimumHeight;
-        // The sidebar runs to the top edge and the system caption buttons sit over the window background, as in the spec.
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ExtendClientAreaToDecorationsHint = true; ExtendClientAreaTitleBarHeightHint = 34;
         using (var asset = AssetLoader.Open(new Uri("avares://Tbox.Desktop/Assets/StoreLogo.png"))) _brand = new Bitmap(asset);
 
@@ -152,26 +151,19 @@ public sealed class MainWindow : Window
         Converter = new VideoConverterView(controller);
         ImageResizer = new ImageResizerView(controller);
         _update.AvailabilityChanged += RefreshDots;
+        Shelf = new ShelfView(this, controller);
+        Tools = new ShelfToolPicker(this, controller);
         Wire();
         BuildPages();
         RefreshShortcutLabels();
 
         var statusIcon = new LineIcon(IconKind.Info, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         _status = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Margin = new Thickness(26, 0, 26, 16),
-            Background = Brush.Parse("#F7F6FB"), IsVisible = false,
+            Background = Brush.Parse(DesignTokens.Surface), IsVisible = false,
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children = { statusIcon, Ui.Column(_statusText, 1) } } };
         DockPanel.SetDock(_status, Dock.Bottom);
-        var card = new Border
-        {
-            Background = Brush.Parse("#FCFDFE"), Margin = new Thickness(0, 34, 0, 0), ClipToBounds = true,
-            Child = new DockPanel { Children = { _status, _body } }
-        };
-        var root = new Grid { ColumnDefinitions = new ColumnDefinitions("172,*"), Children = { Sidebar(), Ui.Column(card, 1) } };
-        var titleBar = Ui.TitleBarDragRegion();
-        Grid.SetColumnSpan(titleBar, 2);
-        root.Children.Add(titleBar);
-        Content = root;
-        Navigate(MainPage.Capture);
+        BuildShell();
+        Navigate(MainPage.Shelf);
         Refresh();
 
         AddHandler(PointerPressedEvent, (_, args) =>
@@ -191,12 +183,12 @@ public sealed class MainWindow : Window
                 Hide();
             }
         };
-        Closed += (_, _) => { ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
+        Closed += (_, _) => { ReleaseShell(); ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
         PropertyChanged += (_, args) =>
         {
             if (args.Property != IsVisibleProperty) return;
-            if (IsVisible) RefreshRecent();
-            else { StopRecentRefresh(); _models.Leave(); _translation.Leave(); Converter.Pause(); }
+            if (IsVisible) { RefreshRecent(); if (CurrentPage == MainPage.Shelf) Shelf.Open(); }
+            else { Shelf.Suspend(); StopRecentRefresh(); _models.Leave(); _translation.Leave(); Converter.Pause(); }
         };
         Activated += (_, _) =>
         {
@@ -230,9 +222,13 @@ public sealed class MainWindow : Window
         if (CurrentPage == MainPage.Translation && page != MainPage.Translation) _translation.Leave();
         if (CurrentPage == MainPage.VideoConverter && page != MainPage.VideoConverter) Converter.Pause();
         if (page != MainPage.Capture) StopRecentRefresh();
+        if (CurrentPage == MainPage.Shelf && page != MainPage.Shelf) Shelf.Suspend();
+        if (page == MainPage.Tools && CurrentPage != MainPage.Tools) _previousPage = CurrentPage;
         CurrentPage = page;
         _body.Content = _pages[page];
-        foreach (var (key, item) in _nav) item.Selected = key == page;
+        UpdateShell();
+        if (page == MainPage.Shelf && IsVisible) Shelf.Open();
+        if (page == MainPage.Tools) Tools.Open();
         SetStatus("");
         if (page == MainPage.Capture) RefreshRecent();
         if (page == MainPage.WindowTopmost) RefreshWindowTopmost();
@@ -251,6 +247,8 @@ public sealed class MainWindow : Window
         if (string.IsNullOrWhiteSpace(message)) message = _controller.SettingsLoadWarning ?? "";
         _statusText.Text = message;
         _status.IsVisible = !string.IsNullOrWhiteSpace(message);
+        _noticeTimer.Stop();
+        if (_status.IsVisible && message != _controller.SettingsLoadWarning) _noticeTimer.Start();
     }
 
     public void Refresh()
@@ -327,6 +325,7 @@ public sealed class MainWindow : Window
         if (CurrentPage == MainPage.KeepAwake) RefreshKeepAwake();
         RefreshWindowTopmost();
         RefreshDots();
+        RefreshShell();
         RefreshRecent();
     }
 
@@ -382,7 +381,7 @@ public sealed class MainWindow : Window
         _topmostBorder.IsEnabled = enabled;
         _topmostScreenPermission.IsVisible = enabled && topmost.NeedsScreenPermission;
         _topmostAccessPermission.IsVisible = enabled && topmost.NeedsAccessibilityPermission;
-        _nav[MainPage.WindowTopmost].Dot = enabled && _controller.HasHotkeyConflictFor(HotkeyAction.WindowTopmost) ? DesignTokens.Recording
+        _attention[MainPage.WindowTopmost] = enabled && _controller.HasHotkeyConflictFor(HotkeyAction.WindowTopmost) ? DesignTokens.Recording
             : _topmostScreenPermission.IsVisible || _topmostAccessPermission.IsVisible ? DesignTokens.AttentionDot : null;
         var windows = topmost.Windows;
         _topmostHero.Title.Text = !enabled ? "窗口置顶已关闭" : windows.Count == 0 ? "暂无置顶窗口" : $"{windows.Count} 个窗口已置顶";
@@ -398,12 +397,14 @@ public sealed class MainWindow : Window
     private void RefreshDots()
     {
         var capture = _controller.Settings.ScreenPasteEnabled;
-        _nav[MainPage.Capture].Dot = capture && _controller.HasConflictIn(capture: true) ? DesignTokens.Recording
+        _attention[MainPage.Capture] = capture && _controller.HasConflictIn(capture: true) ? DesignTokens.Recording
             : capture && _controller.CapturePermissionNeeded ? DesignTokens.AttentionDot : null;
         var folders = _controller.Settings.FolderJumpEnabled;
-        _nav[MainPage.Folders].Dot = folders && _controller.HasConflictIn(capture: false) ? DesignTokens.Recording
+        _attention[MainPage.Folders] = folders && _controller.HasConflictIn(capture: false) ? DesignTokens.Recording
             : folders && !_controller.HasFolderPermission ? DesignTokens.AttentionDot : null;
-        _nav[MainPage.Settings].Dot = _update.UpdateAvailable ? DesignTokens.AttentionDot : null;
+        _attention[MainPage.Settings] = _controller.HasHotkeyConflictFor(HotkeyAction.OpenMain) ? DesignTokens.Recording
+            : _update.UpdateAvailable ? DesignTokens.AttentionDot : null;
+        RefreshAttention();
     }
 
     private void Wire()
@@ -446,35 +447,6 @@ public sealed class MainWindow : Window
         _restoreSleep.Click += (_, _) => _controller.Run(_controller.RestoreSystemSleepAsync);
     }
 
-    private Control Sidebar()
-    {
-        var name = new TextBlock { Text = "Tbox", FontSize = 15, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
-        var version = new TextBlock { Text = $"v{Version}", FontSize = 11, Foreground = Brush.Parse(DesignTokens.Hint) };
-        var brandText = new StackPanel { Children = { name, version } };
-        var brand = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 0, 18), IsHitTestVisible = false,
-            Children = { new Image { Source = _brand, Width = 28, Height = 28, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false }, brandText } };
-        var items = new StackPanel { Spacing = 2 };
-        void Group(string title) => items.Children.Add(new TextBlock { Text = title, FontSize = 11.5, FontWeight = FontWeight.SemiBold,
-            Foreground = Brush.Parse(DesignTokens.Hint), Margin = new Thickness(10, 12, 0, 6), IsHitTestVisible = false });
-        NavItem Item(MainPage page, IconKind icon, string title)
-        {
-            var item = new NavItem(icon, title, () => Navigate(page));
-            _nav[page] = item;
-            return item;
-        }
-        Group("工具"); items.Children.Add(Item(MainPage.Capture, IconKind.Capture, "截图")); items.Children.Add(Item(MainPage.VideoConverter, IconKind.Film, "视频转换"));
-        items.Children.Add(Item(MainPage.ImageResizer, IconKind.ImageResize, "图片缩放"));
-        items.Children.Add(Item(MainPage.Folders, IconKind.Jump, "文件夹跳转"));
-        if (_controller.SupportsQuickLook) items.Children.Add(Item(MainPage.QuickLook, IconKind.QuickLook, "速览"));
-        if (_controller.WindowTopmost is not null) items.Children.Add(Item(MainPage.WindowTopmost, IconKind.Pin, "窗口置顶"));
-        items.Children.Add(Item(MainPage.Translation, IconKind.Translate, "翻译")); items.Children.Add(Item(MainPage.KeepAwake, IconKind.Awake, "保持唤醒"));
-        items.Children.Add(Item(MainPage.Ssh, IconKind.Ssh, "SSH 互连"));
-        var settings = Item(MainPage.Settings, IconKind.Sliders, "设置");
-        DockPanel.SetDock(brand, Dock.Top); DockPanel.SetDock(settings, Dock.Bottom);
-        // macOS draws the traffic lights over the top-left corner, so the brand moves below them.
-        return new DockPanel { Margin = new Thickness(12, OperatingSystem.IsMacOS() ? 40 : 14, 12, 14), Children = { brand, settings, new ScrollViewer { Content = items, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
-    }
-
     private void BuildPages()
     {
         var openCache = Ui.Link(OperatingSystem.IsMacOS() ? "在访达中显示" : "打开文件夹", () => RunCommand(_controller.OpenCache));
@@ -488,14 +460,14 @@ public sealed class MainWindow : Window
             Ui.GroupHeader("最近截图", openCache), _recent, _recentEmpty,
             Disclosure("快捷键", Ui.Rows([.. captureShortcuts])), Disclosure("截图设置", Ui.Rows(_cache, history)));
 
-        Converter.Margin = new Thickness(26, 20, 26, 20);
+        Converter.Margin = new Thickness(16, 10, 16, 10);
         _pages[MainPage.VideoConverter] = new ScrollViewer
         {
             Content = Converter, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
         };
-        ImageResizer.Margin = new Thickness(26, 20, 26, 20);
+        ImageResizer.Margin = new Thickness(16, 10, 16, 10);
         _pages[MainPage.ImageResizer] = new ScrollViewer
         {
             Content = ImageResizer, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -539,9 +511,13 @@ public sealed class MainWindow : Window
             if (!await Launcher.LaunchUriAsync(new Uri("https://github.com/xsddpx/Tbox/issues"))) SetStatus("无法打开反馈页面。");
         }));
         feedback.Content = new SettingsLine("反馈问题", "在 GitHub 提交问题或建议", new LineIcon(IconKind.Chevron, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16 });
-        Hover(feedback, "#F7F6FB", 8);
+        Hover(feedback, DesignTokens.Hover, 8);
         AddPage(MainPage.Settings, PageHeader("设置", null), Spaced(_update, 10),
             Ui.GroupHeader("应用行为"), Ui.Rows(_startup, _shortcuts[HotkeyAction.OpenMain],
+                new SettingsLine("隐藏素材预览", "在暂存台和网格中隐藏画面、文件名与文字。", _privacySwitch),
+                new SettingsLine("自动播放素材预览", "在暂存台静音循环播放选中的视频或动图。", _playSwitch),
+                new SettingsLine("贴图后收起暂存台", "从素材卡片贴图后，主窗口收起为浮动条。", _pinSwitch),
+                new SettingsLine("浮动条自动收起", "指针离开后只保留图标，移入时展开。", _barSwitch),
                 new SettingsLine("失败时提示", "操作失败时在屏幕角落说明原因", _failureToggle)),
             Spaced(_models, 24), Spaced(feedback, 20));
     }
@@ -556,7 +532,7 @@ public sealed class MainWindow : Window
 
     private void AddPage(MainPage key, params Control[] content)
     {
-        var panel = new StackPanel { Margin = new Thickness(26, 20, 26, 20) };
+        var panel = new StackPanel { Margin = new Thickness(16, 10, 16, 10) };
         foreach (var child in content) panel.Children.Add(child);
         _pages[key] = new ScrollViewer
         {
@@ -591,7 +567,7 @@ public sealed class MainWindow : Window
             Ui.Column(ocr = Feature("识别文字", IconKind.Ocr, null, () => ocrMenu.ShowAt(ocr!)), 3)
         } };
         return new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 12, Children = { hero, new Border
-            { CornerRadius = new CornerRadius(12), Background = Brush.Parse("#F0F3F6"), Padding = new Thickness(3), Child = cards } } };
+            { CornerRadius = new CornerRadius(12), Background = Brush.Parse(DesignTokens.Surface), Padding = new Thickness(3), Child = cards } } };
     }
 
     private void SetCaptureButton(bool primary)
@@ -618,7 +594,7 @@ public sealed class MainWindow : Window
                 new LineIcon(icon, brush: Strong) { Width = 16, Height = 16 },
                 new TextBlock { Text = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }
             } };
-        Hover(button, "#E2E7EC", 9);
+        Hover(button, DesignTokens.Hover, 9);
         return button;
     }
 
@@ -799,7 +775,7 @@ public sealed class MainWindow : Window
         };
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = Brush.Parse("#0F101220"),
+            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = Brush.Parse(DesignTokens.Border),
             Child = new Grid { Children = { new Image { Source = bitmap, Stretch = Stretch.UniformToFill }, actions } }
         };
         var card = new SurfaceButton($"打开截图 · {label}", () => _controller.Run(() => _controller.OpenCachedAsync(path))) { Content = frame, CornerRadius = new CornerRadius(10) };
@@ -807,7 +783,7 @@ public sealed class MainWindow : Window
         card.Resources["ButtonBackgroundPointerOver"] = Brushes.Transparent; card.Resources["ButtonBackgroundPressed"] = Brushes.Transparent;
         // Thumbnails keep 16:9 at any card width.
         card.SizeChanged += (_, e) => { var height = Math.Round(e.NewSize.Width * 9 / 16); if (double.IsNaN(card.Height) || Math.Abs(card.Height - height) > .5) card.Height = height; };
-        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? Brush.Parse(DesignTokens.Accent) : Brush.Parse("#0F101220"); }
+        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? Brush.Parse(DesignTokens.Accent) : Brush.Parse(DesignTokens.Border); }
         card.PointerEntered += (_, _) => Show(true);
         card.PointerExited += (_, _) => Show(false);
         // Keyboard users reach the two actions directly, so focus also reveals them.
@@ -821,9 +797,9 @@ public sealed class MainWindow : Window
         button.Content = new LineIcon(icon, brush: Strong) { Width = 16, Height = 16 };
         button.Padding = new Thickness(6); button.MinHeight = 0; button.Width = button.Height = 28; button.MinWidth = 28;
         button.CornerRadius = new CornerRadius(7); button.BorderThickness = default;
-        button.Background = Brushes.White;
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse("#F7F6FB");
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#EFEEF4");
+        button.Background = Brush.Parse(DesignTokens.Surface);
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
         return button;
     }
 
@@ -842,7 +818,7 @@ public sealed class MainWindow : Window
     {
         button.CornerRadius = new CornerRadius(radius);
         button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(color);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#EFEEF4");
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
         foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" }) button.Resources["ButtonForeground" + state] = Strong;
         button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
     }
@@ -867,42 +843,6 @@ public sealed class MainWindow : Window
         _controller.Run(() => { action(); return Task.CompletedTask; });
     }
 
-    // Sidebar entry: 38 px, radius 10. The selected item is a raised white surface with an amethyst icon.
-    private sealed class NavItem : Border
-    {
-        private readonly LineIcon _icon;
-        private readonly TextBlock _text;
-        private readonly Border _dot = new() { Width = 7, Height = 7, CornerRadius = new CornerRadius(3.5), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
-        private readonly SurfaceButton _button;
-        public NavItem(IconKind icon, string title, Action select)
-        {
-            CornerRadius = new CornerRadius(10);
-            _icon = new LineIcon(icon, brush: NavIcon) { Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center };
-            _text = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, Foreground = NavText };
-            _button = new SurfaceButton(title, select) { Height = 38, Content = new Grid
-            {
-                ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Margin = new Thickness(12, 0),
-                Children = { _icon, Ui.Column(_text, 1), Ui.Column(_dot, 2) }
-            } };
-            Hover(_button, "#99FFFFFF", 10);
-            Child = _button;
-        }
-        public bool Selected
-        {
-            set
-            {
-                Background = value ? Brush.Parse("#DCE2E8") : Brushes.Transparent;
-                _icon.Stroke = value ? Brush.Parse(DesignTokens.Accent) : NavIcon;
-                _text.FontWeight = value ? FontWeight.SemiBold : FontWeight.Normal;
-                _text.Foreground = value ? Strong : NavText;
-                _button.Resources["ButtonBackgroundPointerOver"] = value ? Brushes.Transparent : Brush.Parse("#99FFFFFF");
-            }
-        }
-        public string? Dot
-        {
-            set { _dot.IsVisible = value is not null; if (value is not null) _dot.Background = Brush.Parse(value); }
-        }
-    }
 }
 
 // A 46 px settings row: name, one-line description and a trailing control or status.
@@ -929,7 +869,7 @@ internal class SettingsLine : Grid
         _description.TextTrimming = TextTrimming.CharacterEllipsis;
         Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6), Children =
         {
-            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = Brush.Parse("#1A1B22") }, _description
+            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = Brush.Parse(DesignTokens.Text) }, _description
         } });
         SetDescription(description);
         Trailing = trailing;
@@ -951,7 +891,7 @@ internal class SettingsLine : Grid
     public void SetDescription(string text, bool error = false)
     {
         _description.Text = text; _description.IsVisible = text.Length > 0;
-        _description.Foreground = Brush.Parse(error ? DesignTokens.Error : "#5F6270");
+        _description.Foreground = Brush.Parse(error ? DesignTokens.Error : DesignTokens.Hint);
         ToolTip.SetTip(_description, text.Length > 0 ? text : null);
     }
 }

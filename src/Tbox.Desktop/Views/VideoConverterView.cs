@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Tbox.Core;
 using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
 
@@ -34,7 +35,7 @@ internal sealed class VideoConverterView : UserControl
         _savedRecording = savedRecording ?? (() => Task.CompletedTask);
         _choose = Ui.Button("选择文件…", () => controller.Run(PickAsync));
         _choose.HorizontalAlignment = HorizontalAlignment.Center;
-        var title = Ui.Text("视频转换", 25); title.FontWeight = FontWeight.SemiBold; title.VerticalAlignment = VerticalAlignment.Center;
+        var title = Ui.Text("视频转换", DesignTokens.PageTitle); title.FontWeight = FontWeight.SemiBold; title.VerticalAlignment = VerticalAlignment.Center;
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 34,
             Margin = new Thickness(0, 0, 0, 13), Children = { Ui.WindowDragRegion(title) } };
         if (restartRecording is not null)
@@ -47,16 +48,16 @@ internal sealed class VideoConverterView : UserControl
         var isStandalone = restartRecording is null;
         var save = Ui.Primary(isStandalone ? "保存宫格图…" : "保存视频…", () => { }); save.IsEnabled = false;
         save.HorizontalAlignment = HorizontalAlignment.Stretch; save.HorizontalContentAlignment = HorizontalAlignment.Center;
-        save.Resources["ButtonBackgroundDisabled"] = Brush.Parse("#DBE3EC");
-        save.Resources["ButtonForegroundDisabled"] = Brush.Parse("#57667A");
+        save.Resources["ButtonBackgroundDisabled"] = Brush.Parse(DesignTokens.Disabled);
+        save.Resources["ButtonForegroundDisabled"] = Brush.Parse(DesignTokens.DisabledText);
         save.Classes.Remove("accent");
-        _dropSurface = new Rectangle { Fill = Brush.Parse("#F7FAFF"), Stroke = Brush.Parse("#AEBED0"), StrokeThickness = 1,
+        _dropSurface = new Rectangle { Fill = Brush.Parse(DesignTokens.Canvas), Stroke = Brush.Parse(DesignTokens.DropStroke), StrokeThickness = 1,
             StrokeDashArray = [5, 4], RadiusX = 9, RadiusY = 9, IsHitTestVisible = false };
         var emptyTitle = Ui.Text("拖入视频或动图", 18); emptyTitle.FontWeight = FontWeight.SemiBold;
         var dropContent = new StackPanel { Spacing = 8, Margin = new Thickness(9),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children =
             { Ui.IconChip(IconKind.Film, ToolTone.Grey, 50, 25), emptyTitle, new TextBlock { Text = "支持 MP4、MOV、WebM、GIF、WebP 等", TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center, Foreground = Brush.Parse("#5F6270"), FontSize = 12 }, _choose } };
+                TextAlignment = TextAlignment.Center, Foreground = Brush.Parse(DesignTokens.Hint), FontSize = 12 }, _choose } };
         foreach (var child in dropContent.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         var formats = Ui.Segmented(isStandalone ? ["宫格图", "MP4", "GIF", "WebP"] : ["MP4", "GIF", "WebP", "宫格图"], 0, _ => { }, out _, out var enableFormats, equalWidth: true);
         enableFormats(false);
@@ -68,11 +69,11 @@ internal sealed class VideoConverterView : UserControl
             new StackPanel { Spacing = 8, Children = { options, Ui.Description("格式"), formats, Setting("帧率", rate), Setting("尺寸", size) } }
         } };
         DockPanel.SetDock(emptySettings.Children[0], Dock.Bottom);
-        _empty = Workspace(new Border { Padding = new Thickness(10), Background = Brushes.White,
-            BorderBrush = Brush.Parse("#DCE4EC"), BorderThickness = new Thickness(1), CornerRadius = new(11),
+        _empty = Workspace(new Border { Padding = new Thickness(10), Background = Brush.Parse(DesignTokens.Surface),
+            BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new(11),
             Child = new Grid { Children = { _dropSurface, dropContent } } },
-            new Border { Background = Brush.Parse("#F4F7FA"), Padding = new Thickness(13), CornerRadius = new(11),
-                BorderBrush = Brush.Parse("#DCE4EC"), BorderThickness = new Thickness(1), Child = emptySettings });
+            new Border { Background = Brush.Parse(DesignTokens.Surface), Padding = new Thickness(13), CornerRadius = new(11),
+                BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), Child = emptySettings });
         _body.Content = _empty;
         _status.IsVisible = false;
         Grid.SetRow(_body, 1); Grid.SetRow(_status, 2);
@@ -122,13 +123,13 @@ internal sealed class VideoConverterView : UserControl
         AutomationProperties.SetName(splitter, "调整视频与导出设置宽度");
         ToolTip.SetTip(splitter, "拖动调整面板宽度");
         var grip = new Border { Width = 3, Height = 40, CornerRadius = new CornerRadius(2),
-            Background = Brush.Parse("#B8C6D4"), HorizontalAlignment = HorizontalAlignment.Center,
+            Background = Brush.Parse(DesignTokens.DropStroke), HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         return new Grid
         {
             ColumnDefinitions = [new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 250 },
                 new ColumnDefinition { Width = new GridLength(12) },
-                new ColumnDefinition { Width = new GridLength(.36, GridUnitType.Star), MinWidth = 206, MaxWidth = 760 }],
+                new ColumnDefinition { Width = new GridLength(.25, GridUnitType.Star), MinWidth = 206, MaxWidth = 760 }],
             Children = { media, Ui.Column(splitter, 1), Ui.Column(grip, 1), Ui.Column(export, 2) }
         };
     }
@@ -140,7 +141,7 @@ internal sealed class VideoConverterView : UserControl
         return new Grid { ColumnDefinitions = new("*,1.4*"), ColumnSpacing = 5, Children = { label, Ui.Column(control, 1) } };
     }
 
-    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? "#41678F" : "#AEBED0");
+    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
     private async Task PickAsync()
     {
@@ -160,14 +161,18 @@ internal sealed class VideoConverterView : UserControl
         else SetStatus("请选择本地文件。");
     }
 
-    internal Task ImportAsync(string path)
+    internal Task ImportAsync(string path, RecordingExportFormat? format = null, Guid? parent = null)
     {
-        if (_busy || _closing) return Task.CompletedTask;
-        _importTask = ImportCoreAsync(path);
+        if (_busy || _closing)
+        {
+            if (parent.HasValue) SetStatus("请等待当前任务完成，再切换素材。");
+            return Task.CompletedTask;
+        }
+        _importTask = ImportCoreAsync(path, format, parent);
         return _importTask;
     }
 
-    private async Task ImportCoreAsync(string path)
+    private async Task ImportCoreAsync(string path, RecordingExportFormat? format, Guid? parent)
     {
         SetBusy(true);
         _reading = true;
@@ -182,7 +187,7 @@ internal sealed class VideoConverterView : UserControl
             cancellation.Token.ThrowIfCancellationRequested();
             if (!await RemoveAsync()) { SetStatus(""); return; }
             if (_closing) return;
-            SetSource(workspace, source);
+            SetSource(workspace, source, format, parent);
             workspace = null;
             SetStatus("");
         }
@@ -202,12 +207,13 @@ internal sealed class VideoConverterView : UserControl
         }
     }
 
-    internal void SetSource(RecordingWorkspace workspace, VideoConversionSource source)
+    internal void SetSource(RecordingWorkspace workspace, VideoConversionSource source,
+        RecordingExportFormat? format = null, Guid? parent = null)
     {
         Editor = new VideoConversionEditor(_controller, workspace, source, () => _controller.Run(async () =>
         {
             if (!_busy) await RemoveByUserAsync();
-        }), _savedRecording);
+        }), _savedRecording, format, parent);
         Editor.BusyChanged += SetBusy;
         _body.Content = Editor;
         if (this.IsLoaded) Editor.Start();

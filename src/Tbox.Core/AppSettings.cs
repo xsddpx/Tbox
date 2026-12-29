@@ -35,6 +35,11 @@ public sealed record AppSettings
     public bool KeepAwakeEnabled { get; init; }
     public bool KeepAwakeDisplay { get; init; } = true;
     public bool KeepAwakeLidClosed { get; init; }
+    public string[]? FavoriteTools { get; init; }
+    public bool ShelfBarAutoHide { get; init; }
+    public bool ShelfAutoPlay { get; init; } = true;
+    public bool ShelfCollapseAfterPin { get; init; } = true;
+    public bool ShelfPrivate { get; init; }
     public string AppTheme { get; init; } = "system";
     public HotkeySettings FolderJumpHotkey { get; init; } = new();
     // Shared desktop app: global shortcuts chosen in the main window; unset entries use the platform defaults.

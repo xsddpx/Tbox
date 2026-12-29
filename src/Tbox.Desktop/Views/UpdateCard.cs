@@ -36,7 +36,7 @@ internal sealed class UpdateCard : StackPanel
     private bool _closed;
     private bool _handedToInstaller;
 
-    // Raised when a newer release is found or handled, so the sidebar can show its yellow dot.
+    // Raised when a newer release is found or handled, so the tool picker can show its yellow dot.
     public event Action? AvailabilityChanged;
     public bool UpdateAvailable => _release is not null && !_handedToInstaller;
 
@@ -61,7 +61,7 @@ internal sealed class UpdateCard : StackPanel
             new Image { Source = _logo, Width = 52, Height = 52, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center },
             Ui.Column(text, 1), Ui.Column(actions, 2)
         } };
-        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse("#F7F6FB"),
+        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse(DesignTokens.Surface),
             Margin = new Thickness(0, 10, 0, 0), IsVisible = false,
             Child = new ScrollViewer { Content = _notesText, MaxHeight = 180 } };
         Children.Add(Ui.Hero(layout, minHeight: 0));
@@ -138,6 +138,7 @@ internal sealed class UpdateCard : StackPanel
         token.ThrowIfCancellationRequested();
         Detail("正在结束当前任务并启动安装程序…"); _cancel.IsVisible = false;
         await _controller.InstallUpdateAsync(() => { prepared.Launch(); _handedToInstaller = true; });
+        if (!_handedToInstaller) Detail("已取消安装，下载的更新仍可使用。");
     }
 
     private void Detail(string text) { _detail.Inlines = null; _detail.Text = text; }

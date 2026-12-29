@@ -124,7 +124,7 @@ internal sealed partial class SshPage
         {
             var copy = Ui.Button("复制", () => Copy(d));
             copy.Content = Ui.Row(Icon(IconKind.Copy), Ui.Text("复制", 13));
-            body.Children.Add(new Border { Background = Brush.Parse("#F2F5F8"), Padding = new(12, 8), CornerRadius = new(10),
+            body.Children.Add(new Border { Background = Brush.Parse(DesignTokens.Surface), Padding = new(12, 8), CornerRadius = new(10),
                 Child = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children =
                 {
                     new SelectableTextBlock { Text = "ssh " + d.Alias, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
@@ -196,7 +196,7 @@ internal sealed partial class SshPage
     private static Button Danger(string label, Action action, bool fill = false)
     {
         var button = Ui.Button(label, action);
-        var red = Brush.Parse("#B6343D");
+        var red = Brush.Parse(fill ? DesignTokens.Danger : DesignTokens.Error);
         button.Foreground = fill ? Brushes.White : red;
         if (fill)
         {
@@ -222,11 +222,11 @@ internal sealed partial class SshPage
         _dialogNotice = Ui.Description("");
         _dialogNotice.IsVisible = false;
         var card = new Border { Width = 424, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
-            CornerRadius = new(15), Background = Brushes.White, Padding = new(22, 18),
+            CornerRadius = new(15), Background = Brush.Parse(DesignTokens.Surface), Padding = new(22, 18),
             Child = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = Fields(header, body, _dialogNotice, actions) } };
         _dialog = new Border { Child = card, Focusable = true, Padding = new(12),
-            Background = Brush.Parse("#471C2833"), Width = layer.Bounds.Width, Height = layer.Bounds.Height };
+            Background = Brush.Parse("#8A090A11"), Width = layer.Bounds.Width, Height = layer.Bounds.Height };
         KeyboardNavigation.SetTabNavigation(_dialog, KeyboardNavigationMode.Cycle);
         AutomationProperties.SetName(_dialog, title);
         _dialog.KeyDown += (_, e) => { if (e.Key == Key.Escape && !_busy) { CloseDialog(); e.Handled = true; } };

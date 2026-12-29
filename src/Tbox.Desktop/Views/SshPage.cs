@@ -72,7 +72,11 @@ internal sealed partial class SshPage : UserControl
         var title = Strong("SSH 互连", DesignTokens.PageTitle);
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 36, Children = { title } };
         var panel = new StackPanel { Spacing = 10, Children = { header } };
-        if (state is { Configured: true, SignedIn: true })
+        if (state.Restoring)
+        {
+            panel.Children.Add(Ui.Note("正在恢复本机连接。若系统提示访问凭据，请在系统窗口中处理。等待时可使用其他工具。"));
+        }
+        else if (state is { Configured: true, SignedIn: true })
         {
             var profile = Ui.Link("我的账号", ShowProfile, accent: false);
             var username = SingleLine(state.Username, 13);
@@ -93,7 +97,7 @@ internal sealed partial class SshPage : UserControl
     {
         var chip = Ui.IconChip(IconKind.Ssh, ToolTone.Grey, 56, 30);
         chip.CornerRadius = new(16);
-        chip.Background = Brush.Parse("#DFE6EF");
+        chip.Background = Brush.Parse(DesignTokens.Raised);
         var heading = Strong("连接我的电脑", 19);
         heading.Margin = new(0, 4, 0, 0);
         var description = Ui.Description(!_state.SupportsReceive
@@ -101,7 +105,7 @@ internal sealed partial class SshPage : UserControl
             : "登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。");
         description.TextAlignment = TextAlignment.Center;
         description.Margin = new(0, -4, 0, 14);
-        var panel = new StackPanel { Spacing = 10, Margin = new(0, 34, 0, 0), MaxWidth = 318,
+        var panel = new StackPanel { Spacing = 9, Margin = new(0, 12, 0, 0), MaxWidth = 318,
             Children = { chip, heading, description } };
         foreach (var child in panel.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         foreach (var provider in new[] { "Tbox", "GitHub", "Google" })
@@ -142,7 +146,7 @@ internal sealed partial class SshPage : UserControl
         if (!_state.Online)
         {
             var warning = Ui.Note("控制服务暂时不可用。保留已有直连，暂停新连接和中继。");
-            warning.Background = Brush.Parse("#FFF3DF");
+            warning.Background = Brush.Parse(DesignTokens.WarningSurface);
             panel.Children.Add(warning);
         }
 
@@ -208,7 +212,7 @@ internal sealed partial class SshPage : UserControl
     {
         var chip = Ui.IconChip(d.Platform.StartsWith("Windows", StringComparison.OrdinalIgnoreCase)
             ? IconKind.Display : IconKind.Laptop, ToolTone.Grey, 38, 22);
-        chip.Background = Brush.Parse("#EFF3F7");
+        chip.Background = Brush.Parse(DesignTokens.Surface);
         chip.Opacity = d.Online ? 1 : .68;
         return chip;
     }
@@ -299,7 +303,7 @@ internal sealed partial class SshPage : UserControl
 
     private static StackPanel Status(string text, bool enabled, bool warn = false)
     {
-        var status = Ui.Status(text, warn ? DesignTokens.AttentionDot : enabled ? DesignTokens.Ready : "#9FA8B3");
+        var status = Ui.Status(text, warn ? DesignTokens.AttentionDot : enabled ? DesignTokens.Ready : DesignTokens.Hint);
         ((TextBlock)status.Children[1]).Foreground = Brush.Parse(DesignTokens.Hint);
         return status;
     }

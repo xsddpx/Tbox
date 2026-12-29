@@ -21,7 +21,7 @@ namespace Tbox.Desktop.Tests;
 public sealed class UnifiedDesignTests
 {
     [AvaloniaFact]
-    public void ResultWindowsShareTheLightFrameAndPutThePrimaryActionLast()
+    public void ResultWindowsShareTheShelfFrameAndPutThePrimaryActionLast()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
@@ -36,8 +36,9 @@ public sealed class UnifiedDesignTests
         {
             foreach (var (name, window, primary) in windows)
             {
-                window.RequestedThemeVariant = ThemeVariant.Light; window.Show(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
-                Assert.Equal(Color.Parse("#EDF0F4"), ((ISolidColorBrush)window.Background!).Color);
+                window.Show(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+                Assert.Equal(ThemeVariant.Dark, window.ActualThemeVariant);
+                Assert.Equal(Color.Parse(DesignTokens.Canvas), ((ISolidColorBrush)window.Background!).Color);
                 // 16 px app mark in the title strip, 40 px tool icon in the header.
                 Assert.Contains(window.GetVisualDescendants().OfType<Image>(), i => i.Width == 16);
                 Assert.Contains(window.GetVisualDescendants().OfType<Border>(), b => b.Width == 40 && b.Child is LineIcon);
@@ -68,7 +69,7 @@ public sealed class UnifiedDesignTests
             var buttons = dialog.GetVisualDescendants().OfType<Button>().ToArray();
             Assert.Equal(["返回", "放弃录屏"], buttons.Select(b => AutomationProperties.GetName(b)));
             Assert.DoesNotContain(buttons, b => b.Classes.Contains("accent"));
-            Assert.Equal(Color.Parse("#D9363E"), ((ISolidColorBrush)buttons[1].Resources["ButtonBackground"]!).Color);
+            Assert.Equal(Color.Parse(DesignTokens.Danger), ((ISolidColorBrush)buttons[1].Resources["ButtonBackground"]!).Color);
             Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "放弃后本次录制的内容会被删除，无法恢复。");
             Preview(dialog, "confirm");
         }
@@ -101,22 +102,25 @@ public sealed class UnifiedDesignTests
     }
 
     [AvaloniaFact]
-    public void MainWindowFollowsTheLightSpecWithOnePrimaryButtonPerPage()
+    public void MainWindowAndToolsShareTheShelfAppearanceWithOnePrimaryAction()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new ClassicDesktopStyleApplicationLifetime());
         var main = controller.Main = new MainWindow(controller);
-        main.RequestedThemeVariant = ThemeVariant.Light; main.Show();
+        controller.UseCacheDirectoryForTests(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        main.Show();
         try
         {
-            Assert.Equal(Color.Parse("#EDF0F4"), ((ISolidColorBrush)main.Background!).Color);
+            Assert.Equal(ThemeVariant.Dark, main.ActualThemeVariant);
             foreach (var page in Enum.GetValues<MainPage>())
             {
                 main.Navigate(page); main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout();
                 var buttons = main.CurrentPageView.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
                 Assert.True(buttons.Count(b => b.Classes.Contains("accent")) <= 1, page.ToString());
-                // Page titles are 20 px (spec ①).
-                Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
+                var isShelf = page is MainPage.Shelf or MainPage.Tools;
+                Assert.Equal(ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
+                if (!isShelf)
+                    Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
                 Assert.All(buttons.Where(b => b.GetType() == typeof(Button)), b => Assert.True(b.MinHeight <= 36, AutomationProperties.GetName(b)));
                 Preview(main, $"main-{page}");
             }
@@ -140,7 +144,13 @@ public sealed class UnifiedDesignTests
             var rectangle = Assert.Single(buttons, b => AutomationProperties.GetName(b) == "矩形");
             editor.Select(AnnotationTool.Rectangle);
             Assert.Equal(Color.Parse(DesignTokens.TaskSelected), ((ISolidColorBrush)rectangle.Background!).Color);
+            Assert.Equal(Color.Parse(DesignTokens.SelectedHover), ((ISolidColorBrush)rectangle.Resources["ButtonBackgroundPointerOver"]!).Color);
+            Assert.Equal(Color.Parse(DesignTokens.SelectedPressed), ((ISolidColorBrush)rectangle.Resources["ButtonBackgroundPressed"]!).Color);
+            var hover = rectangle.Resources["ButtonBackgroundPointerOver"];
+            editor.ChangeSize(1);
+            Assert.Same(hover, rectangle.Resources["ButtonBackgroundPointerOver"]);
             editor.Select(null);
+            Assert.Equal(Color.Parse(DesignTokens.TaskHover), ((ISolidColorBrush)rectangle.Resources["ButtonBackgroundPointerOver"]!).Color);
             Assert.Equal(Colors.Transparent, ((ISolidColorBrush)rectangle.Background!).Color);
             Preview(window, "annotation-toolbar");
         }
@@ -148,14 +158,17 @@ public sealed class UnifiedDesignTests
     }
 
     [Fact]
-    public void FilledAccentKeepsWhiteTextReadable()
+    public void FilledAccentKeepsIconsAndTextReadable()
     {
         static double Luminance(Color color)
         {
             static double Channel(byte value) { var n = value / 255.0; return n <= .04045 ? n / 12.92 : Math.Pow((n + .055) / 1.055, 2.4); }
             return .2126 * Channel(color.R) + .7152 * Channel(color.G) + .0722 * Channel(color.B);
         }
-        Assert.True((1.05) / (Luminance(Color.Parse(DesignTokens.Accent)) + .05) >= 4.5);
+        foreach (var fill in new[] { DesignTokens.Accent, DesignTokens.AccentHover, DesignTokens.AccentPressed })
+            Assert.True((Luminance(Color.Parse(fill)) + .05) / (Luminance(Color.Parse(DesignTokens.OnAccent)) + .05) >= 4.5);
+        foreach (var fill in new[] { DesignTokens.TaskSelected, DesignTokens.SelectedHover, DesignTokens.SelectedPressed })
+            Assert.True((Luminance(Color.Parse(DesignTokens.Accent)) + .05) / (Luminance(Color.Parse(fill)) + .05) >= 4.5);
         Assert.True((Luminance(Color.Parse(DesignTokens.TaskText)) + .05) / (Luminance(Color.Parse(DesignTokens.TaskBackground)) + .05) >= 7);
     }
 

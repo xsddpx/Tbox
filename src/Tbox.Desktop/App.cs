@@ -20,8 +20,8 @@ public sealed class App : Application
     {
         Models.MediaRuntime.PrepareEnvironment();
         Styles.Add(DesignTokens.CreateTheme());
-        // UI 3.0 is light only; task surfaces request their own dark variant.
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+        // The shelf and task surfaces scope their dark theme. Tool workspaces stay light.
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
     }
 
     public override void OnFrameworkInitializationCompleted()
@@ -50,8 +50,8 @@ public sealed class App : Application
             (Func<string>? Title, Action Action)[] menu =
             [
                 (() => "打开 Tbox", _controller.ShowMain), (null, () => { }),
-                (() => $"区域截图   {ShortcutLabels.Capture}", () => _controller.Run(_controller.CaptureAsync)),
-                (() => $"剪贴板贴图   {ShortcutLabels.Pin}", () => _controller.Run(_controller.PinClipboardAsync)),
+                (() => $"区域截图   {ShortcutLabels.Capture}", () => _controller.Run(() => main.Shelf.RunToolAsync(Models.ShelfAction.Capture))),
+                (() => $"剪贴板贴图   {ShortcutLabels.Pin}", () => _controller.Run(() => main.Shelf.RunToolAsync(Models.ShelfAction.PastePin))),
                 (() => $"隐藏 / 显示贴图   {ShortcutLabels.Toggle}", _controller.TogglePins), (null, () => { }),
                 (() => "退出 Tbox", _controller.Quit)
             ];

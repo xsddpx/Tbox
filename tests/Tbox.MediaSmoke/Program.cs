@@ -51,6 +51,30 @@ if (!webpBytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !webpBytes.AsSpan(8, 4).S
     throw new InvalidOperationException("WebP 不是有效的循环动画。");
 var (gifFrames, gifDuration) = GifFrames(gifBytes);
 if (gifFrames != 24 || Math.Abs(gifDuration - 2000) > 100) throw new InvalidOperationException("GIF 帧率或时长错误。");
+// Exercise the foreground preview with the packaged decoders, including cancellation mid-loop.
+foreach (var path in new[] { source, gif, webp })
+{
+    var item = new ShelfSession().AddFile(path, animated: ShelfMedia.IsAnimatedWebP(path))!;
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    byte[]? first = null;
+    var changed = false;
+    try
+    {
+        await ShelfPlayback.PlayAsync(item, new VideoSize(160, 120), TimeSpan.Zero, (pixels, position) =>
+        {
+            if (pixels.Length != 160 * 120 * 4) throw new InvalidDataException("暂存台预览尺寸错误。");
+            first ??= pixels.ToArray();
+            if (position > TimeSpan.Zero && !pixels.AsSpan().SequenceEqual(first))
+            {
+                changed = true;
+                timeout.Cancel();
+            }
+            return Task.CompletedTask;
+        }, timeout.Token);
+    }
+    catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
+    if (!changed) throw new InvalidOperationException($"暂存台未能连续播放 {Path.GetFileName(path)}。");
+}
 var copy = Path.Combine(output, "copy.mp4");
 await RecordingExporter.SaveAtomicallyAsync(source, copy, CancellationToken.None);
 var sourceHash = SHA256.HashData(await File.ReadAllBytesAsync(source));

@@ -15,8 +15,8 @@ internal sealed class FolderJumpBarWindow : Window
 {
     internal const double CompactHeight = 112;
     private const double RowHeight = 42;
-    private static readonly IBrush Selected = Brush.Parse("#F0EBFF");
-    private static readonly IBrush Outline = Brush.Parse("#DCD1FF");
+    private static readonly IBrush Selected = Brush.Parse(DesignTokens.ActiveSurface);
+    private static readonly IBrush Outline = Brush.Parse(DesignTokens.Accent);
     private readonly DesktopController _controller;
     private readonly IFolderNavigation _navigation;
     private readonly Func<string, Shortcut?, Task> _jump;
@@ -54,6 +54,7 @@ internal sealed class FolderJumpBarWindow : Window
         _returnToDialog = returnToDialog;
         _layoutChanged = layoutChanged;
         Title = "Tbox 文件夹跳转";
+        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ShowActivated = false;
         ShowInTaskbar = false;
         Topmost = true;
@@ -69,14 +70,14 @@ internal sealed class FolderJumpBarWindow : Window
         };
         AutomationProperties.SetName(brand, "Tbox");
         AutomationProperties.SetName(_search, _search.Watermark);
-        _favorites = ViewButton("☆ 收藏", View.Favorites);
-        _recent = ViewButton("◷ 最近", View.Recent);
+        _favorites = ViewButton("收藏", View.Favorites, IconKind.Star);
+        _recent = ViewButton("最近", View.Recent, IconKind.History);
         var header = new Grid { ColumnDefinitions = new("Auto,*,Auto,Auto"), ColumnSpacing = 6,
             Children = { brand, Ui.Column(_search, 1), Ui.Column(_favorites, 2), Ui.Column(_recent, 3) } };
         var scroller = new ScrollViewer { Content = _rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _heading.Margin = new Thickness(6, 4, 0, 1);
-        _heading.Foreground = Brush.Parse(DesignTokens.Colors(dark: false).SecondaryText);
+        _heading.Foreground = Brush.Parse(DesignTokens.Hint);
         _hint.Margin = new Thickness(6, 2, 0, 0);
         _hint.Foreground = _heading.Foreground;
         _failure.Margin = new Thickness(6, 2, 0, 0);
@@ -84,8 +85,8 @@ internal sealed class FolderJumpBarWindow : Window
         _failure.IsVisible = false;
         Content = new Border
         {
-            Padding = new Thickness(7), BorderBrush = Outline, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Background = Brushes.White,
+            Padding = new Thickness(7), BorderBrush = Ui.ToolbarBorder, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(DesignTokens.TaskRadius), Background = Ui.ToolbarBackground,
             Child = new Grid { RowDefinitions = new("Auto,Auto,*,Auto,Auto"),
                 Children = { header, Row(_heading, 1), Row(scroller, 2), Row(_hint, 3), Row(_failure, 4) } }
         };
@@ -103,9 +104,11 @@ internal sealed class FolderJumpBarWindow : Window
 
     private static Control Row(Control child, int index) { Grid.SetRow(child, index); return child; }
 
-    private Button ViewButton(string label, View view)
+    private Button ViewButton(string label, View view, IconKind icon)
     {
-        var button = Ui.Link(label, () => SetView(_view == view ? View.Opened : view), accent: false);
+        var button = Ui.Button(label, () => SetView(_view == view ? View.Opened : view));
+        button.Padding = new Thickness(7, 2);
+        button.Content = Ui.Row(new LineIcon(icon) { Width = 15, Height = 15 }, Ui.Text(label, 12));
         button.MinHeight = 30;
         return button;
     }
@@ -201,8 +204,15 @@ internal sealed class FolderJumpBarWindow : Window
             View.Search => "搜索结果",
             _ => "推荐 · 已打开的文件夹"
         };
-        _favorites.Classes.Set("accent", _view == View.Favorites);
-        _recent.Classes.Set("accent", _view == View.Recent);
+        void HighlightTab(Button button, View view)
+        {
+            var active = _view == view;
+            button.Classes.Set("accent", active);
+            if (button.Content is StackPanel panel && panel.Children[0] is LineIcon glyph)
+                glyph.Stroke = Brush.Parse(active ? DesignTokens.OnAccent : DesignTokens.Hint);
+        }
+        HighlightTab(_favorites, View.Favorites);
+        HighlightTab(_recent, View.Recent);
         _hint.IsVisible = _view != View.Opened || _displayed.Count > 1;
         _rows.Children.Clear();
         _buttons.Clear();
@@ -235,7 +245,7 @@ internal sealed class FolderJumpBarWindow : Window
             TextTrimming = TextTrimming.CharacterEllipsis };
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { label, directory } };
         var content = new Grid { ColumnDefinitions = new("Auto,*,Auto"), ColumnSpacing = 8,
-            Children = { new LineIcon(IconKind.Folder, brush: Ui.LongYellow), Ui.Column(stack, 1) } };
+            Children = { new LineIcon(IconKind.Folder, brush: Ui.ToolbarText), Ui.Column(stack, 1) } };
         if (showShortcut && _controller.FolderHotkeyRegistered)
         {
             var key = Ui.Key(string.Join("+", ShortcutLabels.Caps(HotkeyAction.Folder)));
@@ -248,14 +258,19 @@ internal sealed class FolderJumpBarWindow : Window
         jump.MinHeight = RowHeight - 2;
         var favorite = (_controller.Settings.FavoriteFolders ?? []).Contains(path, FolderJumpList.PathComparer);
         var index = _buttons.Count;
-        var star = Ui.Link(favorite ? "★" : "☆", () => _controller.Run(async () =>
+        var star = Ui.IconButton(favorite ? IconKind.Favorite : IconKind.Star, favorite ? "取消收藏 " + path : "收藏 " + path, () => _controller.Run(async () =>
         {
             await _controller.ToggleFavoriteFolderAsync(path);
             if (!IsVisible) return;
             Render();
             if (_buttons.Count == 0) _favorites.Focus();
             else _buttons[Math.Min(index, _buttons.Count - 1)].Star.Focus();
-        }), favorite ? "取消收藏 " + path : "收藏 " + path, accent: favorite);
+        }));
+        if (star.Content is LineIcon glyph)
+        {
+            glyph.Width = glyph.Height = 16;
+            glyph.Stroke = Brush.Parse(favorite ? DesignTokens.Accent : DesignTokens.Hint);
+        }
         star.MinWidth = 29;
         star.MinHeight = 29;
         var row = new Border { CornerRadius = new CornerRadius(6), Height = RowHeight, BorderThickness = new Thickness(1),
