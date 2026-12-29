@@ -207,17 +207,34 @@ internal static class Program
         finally { GlobalUnlock(handle); }
     }
 
+    private static async Task<Windows.Storage.Streams.RandomAccessStreamReference> WaitForBitmapAsync()
+    {
+        // The first WinRT view may still lack Bitmap even after Win32 exposes the DIB.
+        // Request a fresh view on each attempt. Never rewrite the test image on a retry.
+        const int clipboardBusy = unchecked((int)0x800401D0);
+        const int formatUnavailable = unchecked((int)0x8004006A);
+        const int attempts = 20;
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            try
+            {
+                var view = Clipboard.GetContent();
+                if (view.Contains(StandardDataFormats.Bitmap))
+                    return await view.GetBitmapAsync();
+            }
+            catch (COMException error) when (attempt < attempts && error.HResult is clipboardBusy or formatUnavailable)
+            {
+                // Only clipboard availability is transient. Decode and pixel errors must fail immediately.
+            }
+            if (attempt < attempts) await Task.Delay(100);
+        }
+        throw new InvalidOperationException("Windows 剪贴板 API 在等待结束后仍未提供位图。");
+    }
+
     // The clipboard history and the emoji panel decode the clipboard through the WinRT data transfer API.
     private static async Task VerifyWindowsClipboardApiAsync(byte[] expected)
     {
-        DataPackageView? view = null;
-        for (var attempt = 0; attempt < 20 && view is null; attempt++)
-        {
-            try { view = Clipboard.GetContent(); }
-            catch (Exception) { await Task.Delay(100); }
-        }
-        if (view is null) throw new InvalidOperationException("无法读取系统剪贴板。");
-        var reference = await view.GetBitmapAsync();
+        var reference = await WaitForBitmapAsync();
         using var stream = await reference.OpenReadAsync();
         var decoder = await BitmapDecoder.CreateAsync(stream);
         using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
