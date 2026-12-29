@@ -39,7 +39,7 @@ internal sealed partial class SshPage : UserControl
     {
         _attached = false;
         if (_service is not null) _service.Changed -= OnChanged;
-        _menu?.Hide();
+        _menu?.Hide(); _menu = null;
         CloseDialog();
         base.OnDetachedFromVisualTree(e);
     }
@@ -49,7 +49,15 @@ internal sealed partial class SshPage : UserControl
         // A command renders its own result. Do not enqueue another render
         // that clears a failure notice immediately after that command.
         if (!Dispatcher.UIThread.CheckAccess()) Dispatcher.UIThread.Post(OnChanged);
-        else if (_attached && !_busy) Render();
+        else if (_attached && !_busy && _service is { } service)
+        {
+            // Refresh builds new arrays even when every account and device is unchanged.
+            // Keep the current controls, focus and open menu for an identical snapshot.
+            var next = service.State;
+            if (_state == (next with { Accounts = _state.Accounts, Devices = _state.Devices }) &&
+                _state.Accounts.SequenceEqual(next.Accounts) && _state.Devices.SequenceEqual(next.Devices)) return;
+            Render();
+        }
     }
 
     private void Render()
@@ -59,7 +67,7 @@ internal sealed partial class SshPage : UserControl
             _state.Username != state.Username || _state.Online != state.Online ||
             _state.Local != state.Local || _dialogDevice is { } device && !state.Devices.Contains(device))
             CloseDialog();
-        _menu?.Hide();
+        _menu?.Hide(); _menu = null;
         _state = state;
         var title = Strong("SSH 互连", DesignTokens.PageTitle);
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 36, Children = { title } };

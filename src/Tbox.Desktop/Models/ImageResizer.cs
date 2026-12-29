@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Enumeration;
 using SkiaSharp;
 using Tbox.Core;
 
@@ -9,7 +10,8 @@ internal sealed record ImageQueueItem(
     string FileName,
     int Width,
     int Height,
-    long FileSizeBytes);
+    long FileSizeBytes,
+    bool NeedsOrientation = false);
 
 internal sealed record ImageResizeItemResult(
     string SourcePath,
@@ -45,7 +47,14 @@ internal static class ImageResizer
                 try
                 {
                     var enumeration = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
-                    foreach (var file in Directory.EnumerateFiles(path, "*.*", enumeration))
+                    // A linked subdirectory can point back to its parent or into an unrelated tree.
+                    var files = new FileSystemEnumerable<string>(path, (ref FileSystemEntry file) => file.ToFullPath(), enumeration)
+                    {
+                        ShouldIncludePredicate = (ref FileSystemEntry file) => !file.IsDirectory,
+                        ShouldRecursePredicate = (ref FileSystemEntry folder) => (folder.Attributes & FileAttributes.ReparsePoint) == 0 ||
+                            new DirectoryInfo(folder.ToFullPath()).LinkTarget is null
+                    };
+                    foreach (var file in files)
                         AddIfSupported(file);
                 }
                 catch (UnauthorizedAccessException) { }
@@ -70,12 +79,27 @@ internal static class ImageResizer
             if (codec is null || codec.Info.Width <= 0 || codec.Info.Height <= 0) return null;
 
             var (width, height) = OrientSize(codec.Info.Width, codec.Info.Height, codec.EncodedOrigin);
-            return new ImageQueueItem(path, Path.GetFileName(path), width, height, bytes);
+            return new ImageQueueItem(path, Path.GetFileName(path), width, height, bytes,
+                codec.EncodedOrigin != SKEncodedOrigin.TopLeft);
         }
         catch
         {
             return null;
         }
+    }
+
+    // Budget the simultaneously live 32-bit pixel buffers in 64 MiB units. An image
+    // larger than the shared budget still runs, but it gets the worker pool to itself.
+    private const int PixelSlots = 4;
+    internal static int RequiredSlots(ImageQueueItem item, ImageResizeOptions options)
+    {
+        const long pixelsPerSlot = 64L * 1024 * 1024 / 4;
+        var source = (long)item.Width * item.Height;
+        if (item.Width <= 0 || item.Height <= 0 || source >= PixelSlots * pixelsPerSlot) return PixelSlots;
+        var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options, item.SourcePath);
+        var pixels = item.NeedsOrientation ? source * 2 : source;
+        if (target.Width != item.Width || target.Height != item.Height) pixels += (long)target.Width * target.Height;
+        return (int)Math.Min(PixelSlots, (pixels + pixelsPerSlot - 1) / pixelsPerSlot);
     }
 
     public static async Task<IReadOnlyList<ImageResizeItemResult>> ResizeBatchAsync(
@@ -92,21 +116,37 @@ internal static class ImageResizer
         // Bound concurrency to balance multi-core throughput against Skia bitmap memory usage.
         var maxParallelism = options.Destination == ImageOutputDestination.OverwriteOriginal
             ? 1
-            : Math.Clamp(Environment.ProcessorCount, 1, 4);
+            : Math.Clamp(Environment.ProcessorCount, 1, PixelSlots);
         var parallelOptions = new ParallelOptions
         {
             MaxDegreeOfParallelism = maxParallelism,
             CancellationToken = cancellationToken
         };
 
-        await Parallel.ForEachAsync(Enumerable.Range(0, items.Count), parallelOptions, (index, ct) =>
+        using var slots = new SemaphoreSlim(PixelSlots, PixelSlots);
+        using var admission = new SemaphoreSlim(1, 1);
+        await Parallel.ForEachAsync(Enumerable.Range(0, items.Count), parallelOptions, async (index, ct) =>
         {
-            ct.ThrowIfCancellationRequested();
-            var result = ResizeSingle(items[index].SourcePath, options, reservedPaths, ct);
-            results[index] = result;
-            var done = Interlocked.Increment(ref completed);
-            progress?.Report(new ImageBatchProgress(done, items.Count, result));
-            return ValueTask.CompletedTask;
+            var required = RequiredSlots(items[index], options);
+            var acquired = 0;
+            try
+            {
+                // Only one waiter may reserve a partial set. Otherwise two large jobs
+                // can each hold half the slots and wait forever for the other half.
+                await admission.WaitAsync(ct);
+                try
+                {
+                    for (; acquired < required; acquired++) await slots.WaitAsync(ct);
+                }
+                finally { admission.Release(); }
+
+                ct.ThrowIfCancellationRequested();
+                var result = ResizeSingle(items[index].SourcePath, options, reservedPaths, ct);
+                results[index] = result;
+                var done = Interlocked.Increment(ref completed);
+                progress?.Report(new ImageBatchProgress(done, items.Count, result));
+            }
+            finally { if (acquired > 0) slots.Release(acquired); }
         });
 
         return results;
@@ -276,6 +316,8 @@ internal static class ImageResizer
             _ => throw new InvalidDataException("不支持这种图片格式。")
         };
 
+        // A static output is never drawn into again. Skia can share the pixels during encoding.
+        bitmap.SetImmutable();
         using var image = SKImage.FromBitmap(bitmap) ?? throw new InvalidOperationException("无法创建输出图像。");
         using var data = image.Encode(skFormat, quality) ?? throw new InvalidOperationException("编码输出图像失败。");
         data.SaveTo(file);

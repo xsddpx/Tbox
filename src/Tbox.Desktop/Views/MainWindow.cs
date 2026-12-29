@@ -719,14 +719,14 @@ public sealed class MainWindow : Window
         while (_recentPending && IsVisible && CurrentPage == MainPage.Capture && !_controller.IsQuitting)
         {
             _recentPending = false;
-            var directory = _recentDirectory!;
+            var cache = _controller.Cache;
             var known = _thumbnails.Keys.ToHashSet();
             var decoded = new Dictionary<RecentFile, Bitmap>();
             using var stop = _recentStop = new CancellationTokenSource();
             try
             {
-                var files = await Task.Run(() => ReadRecent(directory, known, decoded, stop.Token));
-                if (stop.IsCancellationRequested || directory != _controller.CacheDirectory || _controller.IsQuitting) continue;
+                var files = await Task.Run(() => ReadRecent(cache, known, decoded, stop.Token));
+                if (stop.IsCancellationRequested || cache != _controller.Cache || _controller.IsQuitting) continue;
                 if (files.AsSpan().SequenceEqual(_recentFiles)) continue;
                 _recentFiles = files;
                 _recent.Children.Clear();
@@ -755,11 +755,11 @@ public sealed class MainWindow : Window
         }
     }
 
-    private static RecentFile[] ReadRecent(string directory, HashSet<RecentFile> known,
+    private static RecentFile[] ReadRecent(CaptureCache cache, HashSet<RecentFile> known,
         Dictionary<RecentFile, Bitmap> decoded, CancellationToken token)
     {
         var ready = new List<RecentFile>(RecentCount);
-        foreach (var info in new CaptureCache(directory).GetRecentFiles(RecentCount))
+        foreach (var info in cache.GetRecentFiles(RecentCount, token))
         {
             token.ThrowIfCancellationRequested();
             try

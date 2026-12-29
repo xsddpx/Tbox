@@ -166,6 +166,8 @@ public sealed class SettingsTests
             for (var wait = 0; wait < 50 && File.Exists(RecordingExporter.FfmpegPath) && window.Converter.Editor!.LoadedThumbnails < 6; wait++)
                 await Task.Delay(20);
             var editorForPreview = window.Converter.Editor!;
+            await editorForPreview.PlaybackInitialization;
+            Assert.False(editorForPreview.PlaybackTimerRunning);
             window.Width = 1280; window.Height = 760; window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             var frames = editorForPreview.SheetGrid.Children.OfType<Button>().ToArray();
             Assert.Equal(6, frames.Length);

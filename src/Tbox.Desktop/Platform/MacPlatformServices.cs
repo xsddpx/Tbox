@@ -13,6 +13,15 @@ public sealed class MacPlatformServices : IPlatformServices
     private ScreenshotShortcutCallback? _screenshotShortcutCallback;
     private readonly SemaphoreSlim _recognitionLock = new(1, 1);
 
+    [DllImport(Library, EntryPoint = "tbox_file_change_time")]
+    private static extern long NativeFileChangeTime(Microsoft.Win32.SafeHandles.SafeFileHandle handle);
+
+    public DateTime? FileChangeTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+    {
+        var ticks = NativeFileChangeTime(handle);
+        return ticks > 0 && ticks <= DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks ? DateTime.UnixEpoch.AddTicks(ticks) : null;
+    }
+
     public bool HasScreenPermission => NativePermission() != 0;
     public bool RequestScreenPermission() => NativeRequestPermission() != 0;
     public void OpenScreenPermissionSettings() => NativeOpenPermissionSettings();

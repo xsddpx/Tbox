@@ -15,6 +15,14 @@ func response(_ value: [String: Any]) -> UnsafeMutablePointer<CChar>? {
 @_cdecl("tbox_free")
 public func freeResponse(_ pointer: UnsafeMutableRawPointer?) { free(pointer) }
 
+// 100 ns ticks since the Unix epoch, for the change time of this open file.
+@_cdecl("tbox_file_change_time")
+public func fileChangeTime(_ descriptor: Int) -> Int64 {
+    var info = stat()
+    guard let fd = Int32(exactly: descriptor), fstat(fd, &info) == 0 else { return 0 }
+    return Int64(info.st_ctimespec.tv_sec) &* 10_000_000 &+ Int64(info.st_ctimespec.tv_nsec / 100)
+}
+
 @_cdecl("tbox_permission")
 public func permission() -> Int32 { CGPreflightScreenCaptureAccess() ? 1 : 0 }
 

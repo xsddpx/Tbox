@@ -96,8 +96,7 @@ internal sealed class ImageResultWindow : Window
             Step(older: delta < 0);
             e.Handled = true;
         };
-        Opened += (_, _) => LoadRecent();
-        Closed += (_, _) => { ReleasePicture(); brand.Dispose(); };
+        Closed += (_, _) => { _recentStop?.Cancel(); ReleasePicture(); brand.Dispose(); };
 
         Show(picture);
     }
@@ -136,12 +135,18 @@ internal sealed class ImageResultWindow : Window
     internal string PositionLabel => _position.Text ?? "";
 
     // Recent captures are browsed in the cache's own newest-first order, which is also what the main window lists.
-    private void LoadRecent()
+    private CancellationTokenSource? _recentStop;
+    internal async Task LoadRecentAsync()
     {
         if (Current.CachePath is not { } currentPath) { SetNavigationEnabled(); return; }
         IReadOnlyList<FileInfo> files;
-        try { files = new CaptureCache(_controller.CacheDirectory).GetRecentFiles(int.MaxValue); }
+        using var stop = _recentStop = new CancellationTokenSource();
+        var cache = _controller.Cache;
+        try { files = await Task.Run(() => cache.GetRecentFiles(int.MaxValue, stop.Token), stop.Token); }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { files = []; }
+        finally { _recentStop = null; }
+        if (stop.IsCancellationRequested || !IsVisible || _controller.Cache != cache) return;
         _paths.Clear();
         _paths.AddRange(files.Select(file => file.FullName));
         _index = _paths.FindIndex(path => string.Equals(path, currentPath, StringComparison.OrdinalIgnoreCase));

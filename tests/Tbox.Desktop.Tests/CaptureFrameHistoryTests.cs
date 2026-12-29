@@ -249,6 +249,34 @@ public sealed class CaptureFrameHistoryTests
     }
 
     [AvaloniaFact]
+    public async Task RetryingAnIncompleteIndexDoesNotReparseAlreadyLoadedRecords()
+    {
+        using var folder = new TemporaryFolder();
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3));
+        var root = CaptureFrameStore.Root(folder.Path);
+        var loaded = CaptureFrameStore.Save(root, Frame(display), DateTime.UtcNow.AddSeconds(-1));
+        var missing = CaptureFrameStore.Save(root, Frame(display), DateTime.UtcNow);
+        var path = Path.Combine(missing.Directory, "frame.json");
+        var valid = File.ReadAllBytes(path);
+        File.WriteAllText(path, "{");
+        var history = new CaptureFrameHistory();
+        await history.OpenAsync(folder.Path);
+        Assert.True(history.NeedsIndexRetry);
+        var known = Assert.Single(history.CompatibleWith([display]));
+
+        File.WriteAllBytes(path, valid);
+        File.WriteAllText(Path.Combine(loaded.Directory, "frame.json"), "{");
+        await history.OpenAsync(folder.Path);
+        Assert.False(history.NeedsIndexRetry);
+        Assert.Equal(2, history.Count);
+        Assert.Same(known, history.CompatibleWith([display])[1]);
+        history.Forget(known);
+        await history.OpenAsync(folder.Path);
+        Assert.True(history.NeedsIndexRetry);
+        Assert.Single(history.CompatibleWith([display]));
+    }
+
+    [AvaloniaFact]
     public async Task CompletedRecordsArePreservedAndOnlyAbandonedTemporaryWritesAreRemoved()
     {
         using var folder = new TemporaryFolder();

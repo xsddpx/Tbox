@@ -18,14 +18,31 @@ public sealed class Picture : IDisposable
             lock (_pngGate)
             {
                 if (_png is not null) return _png;
-                using var output = new MemoryStream();
-                Bitmap.Save(output);
-                var encoded = output.ToArray();
+                var encoded = EncodePng();
                 Volatile.Write(ref _png, encoded);
                 return encoded;
             }
         }
     }
+
+    private byte[] EncodePng()
+    {
+        // Captures and bitmap copies already use Skia's native pixel layout. Encoding
+        // the locked pixels avoids growing a second large managed stream before ToArray.
+        if (Bitmap is WriteableBitmap bitmap && bitmap.Format == PixelFormat.Bgra8888 && bitmap.AlphaFormat == AlphaFormat.Premul)
+        {
+            using var pixels = bitmap.Lock();
+            var info = new SkiaSharp.SKImageInfo(pixels.Size.Width, pixels.Size.Height, SkiaSharp.SKColorType.Bgra8888,
+                SkiaSharp.SKAlphaType.Premul);
+            using var pixmap = new SkiaSharp.SKPixmap(info, pixels.Address, pixels.RowBytes);
+            using var png = pixmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            if (png is not null) return png.ToArray();
+        }
+        using var output = new MemoryStream();
+        Bitmap.Save(output);
+        return output.ToArray();
+    }
+
     internal bool HasEncodedPng => Volatile.Read(ref _png) is not null;
     internal void CacheEncodedPng(byte[] png) => Volatile.Write(ref _png, png);
     internal bool IsKnownOpaque { get; private set; }
@@ -43,6 +60,23 @@ public sealed class Picture : IDisposable
     {
         Bitmap = bitmap;
         IsKnownOpaque = isKnownOpaque;
+    }
+
+    // Saving a session can outlive its windows. Keep the encoded bytes or own a private
+    // copy until the worker can encode it, never the live window's bitmap.
+    internal sealed class PngSnapshot : IDisposable
+    {
+        private readonly byte[]? _encoded;
+        private readonly Picture? _copy;
+
+        internal PngSnapshot(Picture picture)
+        {
+            _encoded = Volatile.Read(ref picture._png);
+            if (_encoded is null) _copy = picture.Clone();
+        }
+
+        public byte[] Png => _encoded ?? _copy!.Png;
+        public void Dispose() => _copy?.Dispose();
     }
 
     internal Picture Clone()

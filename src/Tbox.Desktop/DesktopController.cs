@@ -59,6 +59,7 @@ public sealed class DesktopController : IDisposable
     public MainWindow Main { get; set; } = null!;
     public bool IsQuitting { get; private set; }
     public string CacheDirectory => _cache.DirectoryPath;
+    internal CaptureCache Cache => _cache;
     public AppSettings Settings => _settings;
     internal string? SettingsLoadWarning => _settingsStore.LoadWarning;
     public string FolderDirectory => _folders.CurrentDirectory;
@@ -138,7 +139,7 @@ public sealed class DesktopController : IDisposable
             await ApplyKeepAwakeAsync();
             var location = await Task.Run(() => CacheLocation.Prepare(_cache.DirectoryPath,
                 CaptureCachePathPolicy.GetFallbackPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
-            _cache = new CaptureCache(location.Path);
+            _cache = new CaptureCache(location.Path, Platform.FileChangeTimeUtc);
             if (location.IsFallback) Main.SetStatus("首选缓存目录不可写，本次运行使用本地应用数据目录；原设置和已有文件保持不变。");
             Main.Refresh();
             await RestorePinsAfterUpgradeAsync();
@@ -692,7 +693,12 @@ public sealed class DesktopController : IDisposable
     }
 
     // A recent capture opens in the image preview; the preview owns and releases the loaded picture.
-    public async Task OpenCachedAsync(string path) => ShowImageResult(await LoadCachedAsync(path), false);
+    public async Task OpenCachedAsync(string path)
+    {
+        var picture = await LoadCachedAsync(path);
+        var window = DisplayImageResult(picture, false);
+        await window.LoadRecentAsync();
+    }
 
     // The preview reuses this to step between cached captures; the caller owns the returned picture.
     internal Task<Picture> LoadCachedPictureAsync(string path) => LoadCachedAsync(path);
@@ -704,7 +710,14 @@ public sealed class DesktopController : IDisposable
             throw new InvalidOperationException("只能打开截图缓存目录中的图片。");
         // A capture loaded from the cache keeps its path: the preview browses by it and the
         // preview's 复制 / 贴图 / 保存 reuse the existing file instead of caching a second copy.
-        try { return new Picture(await File.ReadAllBytesAsync(full, _stop.Token)) { CachePath = full }; }
+        var cache = _cache;
+        try
+        {
+            var picture = await Task.Run(() => new Picture(cache.ReadCapture(full)) { CachePath = full }, _stop.Token);
+            if (!IsQuitting && cache == _cache) return picture;
+            picture.Dispose();
+            throw new InvalidOperationException("截图缓存目录已变更。");
+        }
         catch (FileNotFoundException) { Main.Refresh(); throw new InvalidOperationException("这张截图已被清理或移动。"); }
     }
 
@@ -727,10 +740,17 @@ public sealed class DesktopController : IDisposable
         finally { _capturing = false; }
     }
 
-    public void ShowImageResult(Picture picture, bool fullScreen)
+    public void ShowImageResult(Picture picture, bool fullScreen) => DisplayImageResult(picture, fullScreen);
+
+    private ImageResultWindow DisplayImageResult(Picture picture, bool fullScreen)
     {
         // The result window owns the picture until it closes, including when the caller was a capture session.
-        try { new ImageResultWindow(this, picture, fullScreen).Show(); }
+        try
+        {
+            var window = new ImageResultWindow(this, picture, fullScreen);
+            window.Show();
+            return window;
+        }
         catch { picture.Dispose(); throw; }
     }
 
@@ -831,7 +851,7 @@ public sealed class DesktopController : IDisposable
     {
         if (!_pinSessionReady || !_pinSessionWrite.IsCompleted) return _pinSessionWrite;
         PinSessionStore.ValidateCount(_pins.Count);
-        var prepared = new List<(SavedPin State, Picture Snapshot)>(_pins.Count);
+        var prepared = new List<(SavedPin State, Picture.PngSnapshot Snapshot)>(_pins.Count);
         try
         {
             foreach (var pin in _pins) prepared.Add(pin.PrepareUpgradeSnapshot());
@@ -1040,7 +1060,7 @@ public sealed class DesktopController : IDisposable
         try { picture.CachePath = await Task.Run(() => cache.SaveAsync(png, _stop.Token), _stop.Token); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _cache = new CaptureCache(CaptureCachePathPolicy.GetFallbackPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
+            _cache = new CaptureCache(CaptureCachePathPolicy.GetFallbackPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), Platform.FileChangeTimeUtc);
             cache = _cache;
             picture.CachePath = await Task.Run(() => cache.SaveAsync(png, _stop.Token), _stop.Token);
             Main.SetStatus("原缓存目录不可写，本次运行使用应用数据目录。");
@@ -1051,31 +1071,40 @@ public sealed class DesktopController : IDisposable
         if (Main.IsVisible) Main.Refresh();
     }
 
-    private static CaptureCache CreateCache(string? path) => new(CaptureCachePathPolicy.Resolve(path,
+    private CaptureCache CreateCache(string? path) => new(CaptureCachePathPolicy.Resolve(path,
         Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
-    internal void UseCacheDirectoryForTests(string path) => _cache = new CaptureCache(path);
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)), Platform.FileChangeTimeUtc);
+    internal void UseCacheDirectoryForTests(string path) => _cache = new CaptureCache(path, Platform.FileChangeTimeUtc);
+
+    private bool _prunePending;
+    private readonly HashSet<string> _recentlySaved = new(StringComparer.OrdinalIgnoreCase);
+    internal Task CachePruning { get; private set; } = Task.CompletedTask;
 
     private void PruneCache(string? extraProtectedPath = null)
     {
-        var cache = _cache;
-        var protectedPaths = _pins
-            .Select(pin => pin.Picture.CachePath ?? "")
-            .Append(extraProtectedPath ?? "")
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .ToArray();
-        _ = Task.Run(() =>
+        if (IsQuitting) return;
+        if (extraProtectedPath is not null) _recentlySaved.Add(extraProtectedPath);
+        _prunePending = true;
+        if (CachePruning.IsCompleted) CachePruning = PruneCacheAsync();
+    }
+
+    // Keep one cleanup worker. Multiple pin closures in the same UI turn need just one scan.
+    private async Task PruneCacheAsync()
+    {
+        await Task.Yield();
+        while (_prunePending && !IsQuitting)
         {
-            try { cache.Prune(protectedPaths); }
+            _prunePending = false;
+            var cache = _cache;
+            var protectedPaths = _pins.Select(pin => pin.Picture.CachePath).OfType<string>().Concat(_recentlySaved).ToArray();
+            _recentlySaved.Clear();
+            try { await Task.Run(() => cache.Prune(protectedPaths)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 AppLog.Write("Cache prune failed: " + e.GetType().Name);
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (!IsQuitting) Main.SetStatus("缓存清理暂时失败，下次启动会重试。");
-                });
+                if (!IsQuitting && cache == _cache) Main.SetStatus("缓存清理暂时失败，下次启动会重试。");
             }
-        });
+        }
     }
 
     private async Task UpdateSettingsAsync(Func<AppSettings, AppSettings> update)

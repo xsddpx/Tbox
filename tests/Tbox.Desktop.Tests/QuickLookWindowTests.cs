@@ -50,6 +50,31 @@ public sealed class QuickLookWindowTests
         scope.Source.Selection = new QuickLookSelection([a], false);
         await scope.ActivateAsync();
         Assert.False(window.IsVisible);
+        Assert.Null(window.CurrentPath);
+        Assert.Equal(0, window.ItemCount);
+    }
+
+    [AvaloniaFact]
+    public async Task DismissDropsLargeFolderAndIgnoresLateSelection()
+    {
+        using var scope = await Scope.CreateAsync();
+        var path = scope.File("selection.txt");
+        scope.Source.Selection = new QuickLookSelection([path], false);
+        scope.Source.Folder = [path, .. Enumerable.Range(0, 10000).Select(i => $"file-{i}.txt")];
+        await scope.ActivateAsync();
+        var window = scope.Controller.QuickLookWindow!;
+        Assert.Equal(10001, window.ItemCount);
+
+        var selection = new TaskCompletionSource<QuickLookSelection?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scope.Source.PendingSelection = selection.Task;
+        var pending = window.ToggleAsync(window.Handle + 1);
+        Assert.False(pending.IsCompleted);
+        window.Dismiss();
+        selection.SetResult(new QuickLookSelection([scope.File("late.txt")], false));
+        await pending;
+        Assert.False(window.IsVisible);
+        Assert.Null(window.CurrentPath);
+        Assert.Equal(0, window.ItemCount);
     }
 
     [AvaloniaFact]

@@ -56,9 +56,18 @@ public sealed class QuickLookAnimationTests
             var image = Assert.IsType<Image>(Assert.Single(Assert.IsType<Panel>(preview.View).Children));
             var first = Assert.IsType<WriteableBitmap>(image.Source);
             Assert.False(preview.Playback.IsCompleted);
+            preview.SetMinimized(true);
+            var changes = 0;
+            image.PropertyChanged += (_, e) => { if (e.Property == Image.SourceProperty) changes++; };
+            await Task.Delay(160);
+            Assert.Equal(0, changes);
+            Assert.Same(first, image.Source);
+            preview.SetMinimized(false);
             for (var i = 0; i < 200 && image.Source == first; i++) await Task.Delay(10);
             Assert.NotNull(image.Source);
             Assert.NotSame(first, image.Source);
+            preview.SetMinimized(true);
+            await Task.Delay(100);
             preview.Dispose();
             await preview.Playback.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Null(image.Source);

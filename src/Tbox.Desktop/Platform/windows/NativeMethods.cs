@@ -6,6 +6,18 @@ namespace Tbox.Desktop.Platform;
 
 internal static partial class NativeMethods
 {
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileBasicInfo
+    {
+        public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime;
+        public uint FileAttributes;
+    }
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
+        int informationClass, out FileBasicInfo info, uint size);
+
     internal const int WmHotkey = 0x0312;
     internal const uint ModAlt = 0x0001;
     internal const uint ModControl = 0x0002;
