@@ -271,9 +271,8 @@ internal sealed class CaptureWindow : Window
         else if (args.Key is Key.D1 or Key.D2) { Editor.ChangeSize(args.Key == Key.D1 ? -1 : 1); args.Handled = true; }
     }
 
-    internal void SetFrame(CapturedDisplay frame, Picture? predecoded = null)
+    internal void SetFrame(CapturedDisplay frame, Picture next)
     {
-        var next = predecoded ?? frame.CreatePicture();
         var previous = Picture; Picture = next; Frame = frame;
         Surface.InvalidateVisual(); previous.Dispose();
     }

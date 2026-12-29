@@ -25,7 +25,7 @@ internal sealed record SshLocalSettings(string Name = "", string Alias = "", boo
 
 internal sealed record SshRemoteDevice(string Id, string Name, string Alias, string Platform, bool Online,
     string? Account = null, string? Session = null, string? Route = null, int? LatencyMs = null,
-    string? LastSeen = null, bool PendingRemoval = false, bool Receive = true);
+    string? LastSeen = null, bool PendingRemoval = false, bool Receive = true, bool LocalAliasReady = true);
 
 internal sealed record SshPageState
 {

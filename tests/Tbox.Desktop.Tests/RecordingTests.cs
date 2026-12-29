@@ -7,6 +7,46 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class RecordingTests
 {
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public async Task SheetExportReusesWorkerBuffersAndKeepsSampleOrderOffTheUiThread()
+    {
+        using var temporary = new TemporaryDirectory();
+        var output = Path.Combine(temporary.Path, "grid.jpg");
+        var times = Enumerable.Range(0, 10).Select(i => TimeSpan.FromSeconds(i)).ToArray();
+        var cell = new VideoSize(64, 48);
+        var buffers = new System.Collections.Concurrent.ConcurrentDictionary<byte[], byte>();
+        await RecordingExporter.WriteSheetAsync(output, cell, times, async (time, buffer, token) =>
+        {
+            Assert.False(Avalonia.Threading.Dispatcher.UIThread.CheckAccess());
+            buffers.TryAdd(buffer, 0);
+            if (time == TimeSpan.Zero) await Task.Delay(10, token);
+            Array.Fill(buffer, (byte)(time.Seconds * 25));
+            for (var i = 3; i < buffer.Length; i += 4) buffer[i] = 255;
+        }, null, CancellationToken.None);
+
+        Assert.InRange(buffers.Count, 1, 3);
+        using var jpg = SkiaSharp.SKBitmap.Decode(output);
+        Assert.Equal(ContactSheetPolicy.SheetSize(cell, 10), new VideoSize(jpg.Width, jpg.Height));
+        var layout = ContactSheetPolicy.Layout(cell, 10);
+        for (var i = 0; i < layout.Count; i++)
+            Assert.InRange((int)jpg.GetPixel(layout[i].X + 32, layout[i].Y + 24).Red, i * 25 - 3, i * 25 + 3);
+    }
+
+    [Fact]
+    public async Task CancelledSheetStopsReadingAndNeverWritesPartialJpeg()
+    {
+        using var temporary = new TemporaryDirectory();
+        using var cts = new CancellationTokenSource();
+        var output = Path.Combine(temporary.Path, "cancelled.jpg");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RecordingExporter.WriteSheetAsync(output,
+            new VideoSize(16, 16), [TimeSpan.Zero, TimeSpan.Zero], (_, _, _) =>
+            {
+                cts.Cancel();
+                return Task.CompletedTask;
+            }, null, cts.Token));
+        Assert.False(File.Exists(output));
+    }
+
     [Fact]
     public void PauseDoesNotAccumulateOutputTimeAndStopFreezesClock()
     {

@@ -19,11 +19,12 @@ internal sealed class CaptureSession
     private (CaptureWindow Window, Point Point, bool Replace)? _pendingDetection;
     private bool _detecting;
     private sealed record FrameState(uint? ActiveDisplay, CaptureSelectionBounds? Selection, bool Detected,
-        IReadOnlyDictionary<uint, (CapturedDisplay Frame, AnnotationDocumentSnapshot Annotations)> Displays);
-    // A saved record is read from disk the first time it is shown; until then only its entry is known.
-    private readonly List<(FrameState? State, CaptureFrameEntry? Entry)> _history = [];
+        IReadOnlyDictionary<uint, AnnotationDocumentSnapshot> Annotations);
+    // Only edits belong to this session. The shared history owns the bounded image cache.
+    private readonly List<(FrameState State, CaptureFrameEntry? Entry)> _history = [];
     private int _historyIndex, _historyTarget;
-    private long _historyRequest;
+    private CancellationTokenSource? _historyLoad;
+    internal Task HistoryNavigation { get; private set; } = Task.CompletedTask;
 
     public CaptureDetectionMode DetectionMode { get; private set; }
     public CaptureSessionState State { get; } = new();
@@ -42,26 +43,22 @@ internal sealed class CaptureSession
         if (Preset is null)
         {
             _history.Add((Snapshot(), null));
+            var empty = new AnnotationDocument().Snapshot();
             foreach (var entry in controller.CaptureFrames.CompatibleWith(displays))
-                _history.Add((entry.Frame is { } frame ? FromFrame(frame) : null, entry));
+            {
+                var annotations = entry.Displays.ToDictionary(d => d.Id,
+                    d => d.Id == entry.ActiveDisplay ? entry.Annotations ?? empty : empty);
+                _history.Add((new FrameState(entry.ActiveDisplay, entry.Selection, false, annotations), entry));
+            }
         }
     }
 
     private FrameState Snapshot() => new(State.ActiveDisplay, State.Selection, State.SelectionWasDetected,
-        _windows.ToDictionary(w => w.Display.Id, w => (w.Frame, w.Editor.Document.Snapshot())));
-
-    private FrameState FromFrame(CaptureFrame saved)
-    {
-        var empty = new AnnotationDocument().Snapshot();
-        var displayStates = saved.Displays.ToDictionary(display => display.Id, display => (display, empty));
-        displayStates[saved.ActiveDisplay] = (displayStates[saved.ActiveDisplay].Item1, saved.Annotations);
-        return new FrameState(saved.ActiveDisplay, saved.Selection, false, displayStates);
-    }
+        _windows.ToDictionary(w => w.Display.Id, w => w.Editor.Document.Snapshot()));
 
     internal void StepHistory(CaptureWindow origin, bool older)
     {
         if (Preset is not null || State.IsComplete || _windows.Any(w => w.Surface.IsDragging)) return;
-        // Steps taken while a saved record is still loading continue from the record being loaded.
         var next = _historyTarget + (older ? 1 : -1);
         if (next < 0 || next >= _history.Count)
         {
@@ -69,120 +66,91 @@ internal sealed class CaptureSession
             return;
         }
         _historyTarget = next;
-        var request = ++_historyRequest;
-        if (_history[next].State is not null) { ShowHistory(origin, next); return; }
-        var entry = _history[next].Entry!;
+        _historyLoad?.Cancel();
+        if (next == _historyIndex) { ShowHistoryHint(origin); return; }
         origin.SetHint("正在读取截图历史…");
-        _controller.Run(async () =>
+        // One reader per session. Repeated keys advance the target without queuing full-screen decodes.
+        if (HistoryNavigation.IsCompleted)
+            _controller.Run(() => HistoryNavigation = NavigateHistoryAsync(origin));
+    }
+
+    private async Task NavigateHistoryAsync(CaptureWindow origin)
+    {
+        while (!State.IsComplete && _historyIndex != _historyTarget)
         {
-            FrameState? state = null;
-            Dictionary<uint, Picture>? predecoded = null;
+            var index = _historyTarget;
+            var (state, entry) = _history[index];
+            var current = entry is null ? _windows.Select(w => w.Display).ToArray() : null;
+            using var load = new CancellationTokenSource();
+            _historyLoad = load;
+            var decoded = new Dictionary<uint, (CapturedDisplay Frame, Picture Picture)>();
             try
             {
-                var loaded = await Task.Run(() => CaptureFrameHistory.Load(entry));
-                if (loaded is not null && _windows.All(w => loaded.Displays.Any(display => display.Id == w.Display.Id)))
+                try
                 {
-                    state = FromFrame(loaded);
-                    // Pre-decode full-screen PNGs off the UI thread so stepping history does not stall rendering.
-                    predecoded = await Task.Run(() =>
+                    await Task.Run(() =>
                     {
-                        var pictures = new Dictionary<uint, Picture>(loaded.Displays.Count);
-                        try
+                        var displays = current ?? CaptureFrameHistory.Load(entry!).Displays;
+                        foreach (var display in displays)
                         {
-                            foreach (var display in loaded.Displays)
-                                pictures[display.Id] = display.CreatePicture();
-                            return pictures;
+                            load.Token.ThrowIfCancellationRequested();
+                            decoded.Add(display.Id, (display, display.CreatePicture()));
                         }
-                        catch
-                        {
-                            foreach (var picture in pictures.Values) picture.Dispose();
-                            throw;
-                        }
-                    });
+                    }, load.Token);
                 }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or InvalidOperationException)
-            {
-                AppLog.Write("Loading capture history failed: " + error.Message);
-            }
-            if (State.IsComplete || _windows.Count == 0)
-            {
-                DisposeAll(predecoded);
-                return;
-            }
-            var index = _history.FindIndex(item => ReferenceEquals(item.Entry, entry));
-            if (index < 0)
-            {
-                DisposeAll(predecoded);
-                return;
-            }
-            if (state is null)
-            {
-                DisposeAll(predecoded);
-                _controller.CaptureFrames.Forget(entry);
-                _history.RemoveAt(index);
-                if (_historyIndex > index) _historyIndex--;
-                if (_historyTarget > index) _historyTarget--;
-                if (request == _historyRequest) { _historyTarget = _historyIndex; origin.SetHint("这条截图历史已损坏或被删除，已跳过"); }
-                return;
-            }
-            _history[index] = (state, entry);
-            if (request != _historyRequest || _windows.Any(w => w.Surface.IsDragging))
-            {
-                DisposeAll(predecoded);
-                if (request == _historyRequest) _historyTarget = _historyIndex;
-                return;
-            }
-            ShowHistory(origin, index, predecoded);
-        });
-    }
-
-    private static void DisposeAll(Dictionary<uint, Picture>? pictures)
-    {
-        if (pictures is null) return;
-        foreach (var picture in pictures.Values) picture.Dispose();
-        pictures.Clear();
-    }
-
-    private void ShowHistory(CaptureWindow origin, int next, Dictionary<uint, Picture>? predecoded = null)
-    {
-        if (_windows.Any(window => !window.CommitEditing()))
-        {
-            DisposeAll(predecoded);
-            _historyTarget = _historyIndex;
-            return;
-        }
-        _history[_historyIndex] = (Snapshot(), _history[_historyIndex].Entry);
-        _historyIndex = _historyTarget = next;
-        var state = _history[next].State!;
-        _pendingDetection = null;
-        try
-        {
-            foreach (var window in _windows)
-            {
-                var saved = state.Displays[window.Display.Id];
-                if (!ReferenceEquals(window.Frame, saved.Frame))
+                catch (OperationCanceledException) when (load.IsCancellationRequested) { continue; }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or InvalidOperationException)
                 {
-                    Picture? picture = null;
-                    if (predecoded is not null && predecoded.Remove(window.Display.Id, out var decoded))
-                        picture = decoded;
-                    window.SetFrame(saved.Frame, picture);
+                    if (load.IsCancellationRequested) continue;
+                    AppLog.Write("Loading capture history failed: " + error.Message);
+                    var unavailable = error is UnauthorizedAccessException ||
+                        error is IOException and not (FileNotFoundException or DirectoryNotFoundException);
+                    if (entry is not null && !unavailable)
+                    {
+                        _controller.CaptureFrames.Forget(entry);
+                        _history.RemoveAt(index);
+                        if (_historyIndex > index) _historyIndex--;
+                        origin.SetHint("这条截图历史已损坏或被删除，已跳过");
+                    }
+                    else origin.SetHint("暂时无法读取画面，请稍后重试");
+                    _historyTarget = _historyIndex;
+                    return;
                 }
-                window.Editor.Restore(saved.Annotations);
-                window.Surface.DetectedSelection = null;
+                if (load.IsCancellationRequested) continue;
+                if (State.IsComplete || _windows.Count == 0) return;
+                if (_windows.Any(w => w.Surface.IsDragging) || _windows.Any(w => !w.CommitEditing()))
+                {
+                    _historyTarget = _historyIndex;
+                    return;
+                }
+                _history[_historyIndex] = (Snapshot(), _history[_historyIndex].Entry);
+                _historyIndex = index;
+                _pendingDetection = null;
+                foreach (var window in _windows)
+                {
+                    var id = window.Display.Id;
+                    var saved = decoded[id];
+                    window.SetFrame(saved.Frame, saved.Picture);
+                    decoded.Remove(id); // The window now owns this picture.
+                    window.Editor.Restore(state.Annotations[id]);
+                    window.Surface.DetectedSelection = null;
+                }
+                State.Select(state.ActiveDisplay ?? origin.Display.Id, state.Selection, state.Detected);
+                foreach (var window in _windows) window.Refresh();
+                var active = _windows.FirstOrDefault(w => w.Display.Id == state.ActiveDisplay) ?? origin;
+                active.Activate(); active.Surface.Focus();
+                ShowHistoryHint(active);
+            }
+            finally
+            {
+                _historyLoad = null;
+                foreach (var unused in decoded.Values) unused.Picture.Dispose();
             }
         }
-        finally
-        {
-            DisposeAll(predecoded);
-        }
-        // Selecting advances the revision so an older asynchronous detection result is discarded.
-        State.Select(state.ActiveDisplay ?? origin.Display.Id, state.Selection, state.Detected);
-        foreach (var window in _windows) window.Refresh();
-        var active = _windows.FirstOrDefault(w => w.Display.Id == state.ActiveDisplay) ?? origin;
-        active.Activate(); active.Surface.Focus();
-        active.SetHint(next == 0 ? "当前截图" : $"截图历史 {next} / {_history.Count - 1} · , 更早  . 更新");
     }
+
+    private void ShowHistoryHint(CaptureWindow window) =>
+        window.SetHint(_historyIndex == 0 ? "当前截图" : $"截图历史 {_historyIndex} / {_history.Count - 1} · , 更早  . 更新");
 
     public void Show()
     {
@@ -342,6 +310,8 @@ internal sealed class CaptureSession
     }
     private void Close()
     {
+        _historyLoad?.Cancel();
+        _history.Clear();
         foreach (var window in _windows) window.Close();
         _windows.Clear();
         _closed();

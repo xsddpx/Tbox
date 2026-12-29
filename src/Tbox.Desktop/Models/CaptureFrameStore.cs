@@ -69,7 +69,8 @@ internal static partial class CaptureFrameStore
                 var file = JsonSerializer.Deserialize<CaptureFrameFile>(File.ReadAllBytes(Path.Combine(directory, MetadataFile)), Options)
                     ?? throw new JsonException();
                 if (file.Version != FormatVersion || file.Displays is not { Length: > 0 } || file.Selection is null || file.Annotations is null ||
-                    file.Displays.All(display => display.Id != file.ActiveDisplay))
+                    file.Displays.All(display => display.Id != file.ActiveDisplay) ||
+                    file.Displays.DistinctBy(display => display.Id).Count() != file.Displays.Length)
                     throw new JsonException("截图历史格式无效。");
                 var annotations = file.Annotations.ToSnapshot();
                 var bytes = new DirectoryInfo(directory).EnumerateFiles().Sum(info => info.Length);
@@ -102,22 +103,36 @@ internal static partial class CaptureFrameStore
     }
 
     // Only folders Tbox itself names are ever deleted from the history folder.
-    public static void DeleteAll(string root)
+    public static int DeleteAll(string root)
     {
-        if (!Directory.Exists(root)) return;
-        foreach (var directory in Directory.EnumerateDirectories(root))
+        string[] remaining;
+        try
         {
-            var name = Path.GetFileName(directory);
-            if (RecordName().IsMatch(name) || TemporaryName().IsMatch(name)) TryDelete(directory);
+            // Directory.Exists also returns false for access failures. Only an absent folder is empty.
+            remaining = Directory.EnumerateDirectories(root).Where(directory =>
+            {
+                var name = Path.GetFileName(directory);
+                return RecordName().IsMatch(name) || TemporaryName().IsMatch(name);
+            }).ToArray();
         }
+        catch (DirectoryNotFoundException) when (!File.Exists(root)) { return 0; }
+        // Retry transient sharing violations together, bounded independently of the number of records.
+        for (var attempt = 0; attempt < 3 && remaining.Length > 0; attempt++)
+        {
+            if (attempt > 0) Thread.Sleep(50 * attempt);
+            remaining = remaining.Where(directory => !TryDelete(directory)).ToArray();
+        }
+        return remaining.Length;
     }
 
-    public static void TryDelete(string directory)
+    public static bool TryDelete(string directory)
     {
-        try { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        try { Directory.Delete(directory, true); return true; }
+        catch (DirectoryNotFoundException) { return true; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             AppLog.Write($"Capture history cleanup failed for {directory}: {error.Message}");
+            return false;
         }
     }
 

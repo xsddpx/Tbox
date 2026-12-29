@@ -11,7 +11,8 @@ public enum ImageOutputFormat
     KeepOriginal,
     Png,
     Jpeg,
-    Webp
+    Webp,
+    Bmp
 }
 
 public enum ImageOutputDestination
@@ -62,58 +63,20 @@ public static class ImageResizePolicy
         if (sourceWidth <= 0 || sourceHeight <= 0)
             throw new ArgumentOutOfRangeException(nameof(sourceWidth), "图片尺寸必须大于 0。");
 
-        var (targetW, targetH) = options.Mode switch
-        {
-            ImageResizeMode.Percentage => CalculatePercentageSize(sourceWidth, sourceHeight, options.Percentage),
-            ImageResizeMode.Dimensions => CalculateDimensionSize(sourceWidth, sourceHeight, options.TargetWidth, options.TargetHeight, options.KeepAspectRatio),
-            _ => (sourceWidth, sourceHeight)
-        };
+        int Limit(int source) => options.OnlyShrink ? Math.Min(source, MaxDimension) : MaxDimension;
+        var width = options.TargetWidth is > 0 ? options.TargetWidth : null;
+        var height = options.TargetHeight is > 0 ? options.TargetHeight : null;
+        if (options.Mode == ImageResizeMode.Dimensions && !options.KeepAspectRatio)
+            return new(Math.Min(width ?? sourceWidth, Limit(sourceWidth)), Math.Min(height ?? sourceHeight, Limit(sourceHeight)));
 
-        if (options.OnlyShrink && targetW >= sourceWidth && targetH >= sourceHeight)
-            return new ImagePixelSize(sourceWidth, sourceHeight);
-
-        return new ImagePixelSize(
-            Math.Clamp(targetW, MinDimension, MaxDimension),
-            Math.Clamp(targetH, MinDimension, MaxDimension));
-    }
-
-    private static (int width, int height) CalculatePercentageSize(int sourceWidth, int sourceHeight, double percentage)
-    {
-        var scale = Math.Clamp(percentage, MinPercentage, MaxPercentage) / 100.0;
-        return (
-            Math.Max(MinDimension, (int)Math.Round(sourceWidth * scale)),
+        // Apply both output limits to a single scale before rounding either side.
+        var requested = options.Mode == ImageResizeMode.Percentage
+            ? Math.Clamp(options.Percentage, MinPercentage, MaxPercentage) / 100.0
+            : width is null && height is null ? 1d
+            : Math.Min((width ?? MaxDimension) / (double)sourceWidth, (height ?? MaxDimension) / (double)sourceHeight);
+        var scale = Math.Min(requested, Math.Min(Limit(sourceWidth) / (double)sourceWidth, Limit(sourceHeight) / (double)sourceHeight));
+        return new(Math.Max(MinDimension, (int)Math.Round(sourceWidth * scale)),
             Math.Max(MinDimension, (int)Math.Round(sourceHeight * scale)));
-    }
-
-    private static (int width, int height) CalculateDimensionSize(
-        int sourceWidth, int sourceHeight, int? targetWidth, int? targetHeight, bool keepAspectRatio)
-    {
-        var w = targetWidth is > 0 ? Math.Clamp(targetWidth.Value, MinDimension, MaxDimension) : (int?)null;
-        var h = targetHeight is > 0 ? Math.Clamp(targetHeight.Value, MinDimension, MaxDimension) : (int?)null;
-
-        if (w is null && h is null) return (sourceWidth, sourceHeight);
-
-        if (!keepAspectRatio)
-        {
-            return (w ?? sourceWidth, h ?? sourceHeight);
-        }
-
-        if (w is not null && h is not null)
-        {
-            var scale = Math.Min(w.Value / (double)sourceWidth, h.Value / (double)sourceHeight);
-            return (
-                Math.Max(MinDimension, (int)Math.Round(sourceWidth * scale)),
-                Math.Max(MinDimension, (int)Math.Round(sourceHeight * scale)));
-        }
-
-        if (w is not null)
-        {
-            var scale = w.Value / (double)sourceWidth;
-            return (w.Value, Math.Max(MinDimension, (int)Math.Round(sourceHeight * scale)));
-        }
-
-        var heightScale = h!.Value / (double)sourceHeight;
-        return (Math.Max(MinDimension, (int)Math.Round(sourceWidth * heightScale)), h.Value);
     }
 
     public static ImageOutputFormat ResolveOutputFormat(string sourcePath, ImageOutputFormat requested)
@@ -125,6 +88,7 @@ public static class ImageResizePolicy
         {
             ".jpg" or ".jpeg" => ImageOutputFormat.Jpeg,
             ".webp" => ImageOutputFormat.Webp,
+            ".bmp" => ImageOutputFormat.Bmp,
             _ => ImageOutputFormat.Png
         };
     }
@@ -134,6 +98,7 @@ public static class ImageResizePolicy
         ImageOutputFormat.Jpeg => sourcePath is not null &&
             Path.GetExtension(sourcePath).Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ? ".jpeg" : ".jpg",
         ImageOutputFormat.Webp => ".webp",
+        ImageOutputFormat.Bmp => ".bmp",
         ImageOutputFormat.Png => ".png",
         _ => ".png"
     };

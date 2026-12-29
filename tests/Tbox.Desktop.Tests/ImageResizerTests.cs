@@ -15,6 +15,139 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class ImageResizerTests
 {
+    // Two synthetic 8x6 frames (half-transparent red, then opaque blue), 200 ms each.
+    private static byte[] AnimatedWebp() => Convert.FromBase64String(
+        "UklGRo4AAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAAcAAAUAAMgAAAJWUDhM" +
+        "FAAAAC8HQAEQBxD9jwIGAILwv20iov8hQU5NRi4AAAAAAAAAAAAHAAAFAADIAAAAVlA4TBUAAAAvB0ABAAdQwOh//wMAQfjfNhHR/xAA");
+
+    [Fact]
+    public async Task MixedBatchNeverFlattensAnimatedWebpAndWritesABitmapToBmp()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-original-");
+        try
+        {
+            var webp = Path.Combine(folder.FullName, "motion.webp");
+            var bmp = Path.Combine(folder.FullName, "still.bmp");
+            File.WriteAllBytes(webp, AnimatedWebp());
+            var pixels = new byte[4 * 4 * 4];
+            for (var i = 0; i < 16; i++) pixels[i * 4 + (i < 8 ? 2 : 0)] = 255;
+            var dib = ClipboardImageDib.Build(pixels, 4, 4);
+            using (var writer = new BinaryWriter(File.Create(bmp)))
+            {
+                writer.Write("BM"u8);
+                writer.Write(14 + dib.Length);
+                writer.Write(0);
+                writer.Write(14 + ClipboardImageDib.HeaderSize);
+                writer.Write(dib);
+            }
+            var results = await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(webp)!, ImageResizer.TryReadItem(bmp)!],
+                new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal));
+            Assert.True(results[0].Succeeded, results[0].ErrorMessage);
+            using var animation = SKCodec.Create(webp);
+            Assert.Equal(2, animation.FrameCount);
+            Assert.Equal((4, 3), (animation.Info.Width, animation.Info.Height));
+            Assert.True(results[1].Succeeded, results[1].ErrorMessage);
+            Assert.Equal(bmp, results[1].OutputPath);
+            using var codec = SKCodec.Create(bmp);
+            Assert.Equal(SKEncodedImageFormat.Bmp, codec.EncodedFormat);
+            using var image = SKBitmap.Decode(bmp);
+            Assert.Equal((2, 2), (image.Width, image.Height));
+            Assert.True(image.GetPixel(0, 0).Red > 200);
+            Assert.True(image.GetPixel(0, 1).Blue > 200);
+            Assert.Empty(folder.GetFiles("*.tmp"));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(90)]
+    [InlineData(100)]
+    public async Task WebpResizingPreservesVariableDelaysLoopCountAndAlpha(int quality)
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-animated-resize-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "animation.webp");
+            var bytes = AnimatedWebp();
+            bytes[42] = 3; // Loop count.
+            bytes[64] = 40;
+            bytes[116] = 170;
+            File.WriteAllBytes(source, bytes);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(source)!],
+                new ImageResizeOptions(OutputFormat: ImageOutputFormat.Webp, Quality: quality)));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+            Assert.Equal(3, File.ReadAllBytes(result.OutputPath!)[42]);
+            using var codec = SKCodec.Create(result.OutputPath);
+            Assert.Equal(2, codec.FrameCount);
+            Assert.Equal(new[] { 40, 170 }, codec.FrameInfo.Select(frame => frame.Duration));
+            using var pixels = new SKBitmap(4, 3, SKColorType.Bgra8888, SKAlphaType.Premul);
+            Assert.Equal(SKCodecResult.Success, codec.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(0)));
+            Assert.InRange((int)pixels.GetPixel(1, 1).Alpha, 127, 129);
+            Assert.True(pixels.GetPixel(1, 1).Red > 240);
+            Assert.Equal(SKCodecResult.Success, codec.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(1)));
+            Assert.Equal(255, pixels.GetPixel(1, 1).Alpha);
+            Assert.True(pixels.GetPixel(1, 1).Blue > 240);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task WebpPartialFramesKeepEarlierPixelsAndRepeatedFrames()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-webp-partial-");
+        try
+        {
+            // Place the second patch to the right of the first, then repeat it twice.
+            var original = AnimatedWebp();
+            original[24] = 15; // 16 x 6 canvas.
+            original[104] = 4; // Start the second 8 x 6 patch at x = 8.
+            byte[] bytes = [.. original, .. original[96..], .. original[96..]];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length - 8);
+            var path = Path.Combine(folder.FullName, "patch.webp");
+            File.WriteAllBytes(path, bytes);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(path)!],
+                new ImageResizeOptions(Quality: 100, Destination: ImageOutputDestination.OverwriteOriginal)));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            using var output = SKCodec.Create(path);
+            Assert.Equal((8, 3, 4), (output.Info.Width, output.Info.Height, output.FrameCount));
+            using var pixels = new SKBitmap(8, 3, SKColorType.Bgra8888, SKAlphaType.Premul);
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.Equal(SKCodecResult.Success, output.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(i)));
+                Assert.InRange((int)pixels.GetPixel(1, 1).Alpha, 127, 129);
+                Assert.True(pixels.GetPixel(1, 1).Red > 240);
+                if (i == 0) Assert.Equal(0, pixels.GetPixel(6, 1).Alpha);
+                else Assert.True(pixels.GetPixel(6, 1).Blue > 240);
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task AnimatedInputCannotBeFlattenedOrPartiallyOverwritten()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-keep-animation-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "motion.webp");
+            var bytes = AnimatedWebp();
+            File.WriteAllBytes(path, bytes);
+            var item = ImageResizer.TryReadItem(path)!;
+            var options = new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal);
+            var rejected = Assert.Single(await ImageResizer.ResizeBatchAsync([item], options with { OutputFormat = ImageOutputFormat.Png }));
+            Assert.False(rejected.Succeeded);
+            Assert.Contains("动图", rejected.ErrorMessage);
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+            File.WriteAllBytes(path, bytes[..^8]);
+            var damaged = Assert.Single(await ImageResizer.ResizeBatchAsync([item], options));
+            Assert.False(damaged.Succeeded);
+            Assert.Equal(bytes[..^8], File.ReadAllBytes(path));
+            Assert.Single(folder.GetFiles());
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public void MultipleExplorerPinsAreOffsetWithinTheWorkArea()
     {
@@ -123,6 +256,87 @@ public sealed class ImageResizerTests
         {
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task OverwritingAnImageUpdatesTheSourceForTheNextResizePreview()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-again-");
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true },
+            new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+        var main = controller.Main = new MainWindow(controller);
+        try
+        {
+            main.Show();
+            main.Navigate(MainPage.ImageResizer);
+            var view = main.ImageResizer;
+            var path = Path.Combine(folder.FullName, "original.png");
+            CreateTestPng(path, 320, 160);
+            await view.AddPathsAsync([path]);
+            main.UpdateLayout();
+            ComboBox Combo(string name) => view.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => AutomationProperties.GetName(box) == name);
+            Combo("保存位置").SelectedIndex = 2;
+            var start = view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "开始缩放"));
+            start.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var confirm = Assert.IsType<ConfirmWindow>(Assert.Single(main.OwnedWindows));
+            Assert.Equal(320, ImageResizer.TryReadItem(path)!.Width);
+            confirm.Close(true);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!start.IsEnabled || !Equals(start.Content, "开始缩放")) await Task.Delay(10, timeout.Token);
+            main.UpdateLayout();
+            var queue = view.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.ItemsSource is IEnumerable<ImageQueueItem>);
+            var current = Assert.Single(queue.Items.OfType<ImageQueueItem>());
+            Assert.Equal(160, current.Width);
+            Assert.Equal(ImageResizer.TryReadItem(path), current);
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "已覆盖 · 再次缩放 160 × 80 → 80 × 40");
+            Combo("缩放比例").SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "160 × 80 → 40 × 20");
+        }
+        finally { main.Close(); folder.Delete(true); }
+    }
+
+    [AvaloniaFact]
+    public async Task LargeQueueOnlyBuildsVisibleRowsAndAppliesCurrentOptionsWhenScrolling()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-scroll-");
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true },
+            new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+        var main = controller.Main = new MainWindow(controller);
+        try
+        {
+            main.Show();
+            main.Navigate(MainPage.ImageResizer);
+            var paths = Enumerable.Range(0, 250).Select(i => Path.Combine(folder.FullName, $"{i:000}.png")).ToArray();
+            CreateTestPng(paths[0], 80, 40);
+            foreach (var path in paths.Skip(1)) File.Copy(paths[0], path);
+            await main.ImageResizer.AddPathsAsync(paths);
+            void Layout() { main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout(); }
+            Layout();
+            var queue = main.ImageResizer.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.ItemCount == paths.Length);
+            Assert.InRange(queue.GetRealizedContainers().Count(), 1, 40);
+            var combo = main.ImageResizer.GetVisualDescendants().OfType<ComboBox>()
+                .Single(c => AutomationProperties.GetName(c) == "缩放比例");
+            combo.SelectedIndex = 5;
+            queue.ScrollIntoView(paths.Length - 1);
+            Layout();
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "249.png");
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "80 × 40 → 160 × 80");
+            var remove = queue.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "移除 249.png");
+            remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Layout();
+            Assert.Equal(249, queue.ItemCount);
+            Assert.DoesNotContain(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "249.png");
+            Assert.InRange(queue.GetRealizedContainers().Count(), 1, 40);
+            TaskToolbarTests.Preview(main, "resize-queue");
+        }
+        finally { main.Close(); folder.Delete(true); }
     }
 
     [AvaloniaFact]

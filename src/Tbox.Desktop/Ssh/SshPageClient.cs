@@ -165,7 +165,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
                     await RefreshAsync();
                     if (_channels?.AliasWarning is { } warning) return warning;
                     var remote = State.Devices.SingleOrDefault(d => d.Id == target.ToString());
-                    if (remote is not { Online: true, Receive: true } || _channels?.HasAlias(target) != true)
+                    if (remote is not { Online: true, Receive: true, LocalAliasReady: true } || _channels?.HasAlias(target) != true)
                         return "该设备暂时不可连接。";
                     await SshOpenSsh.LaunchAsync(remote.Alias, request.Action == SshPageAction.OpenCode);
                     return null;
@@ -309,7 +309,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             Devices = directory.Devices.Where(d => !d.IsLocal).Select(d => new SshRemoteDevice(d.DeviceId.ToString(),
                 d.Name, d.Alias, d.Platform, d.Online, d.LoginName, _channels.IsActive(d.DeviceId) ? "SSH" : null,
                 Route: _network.Route(d.NodeId)?.Path, LatencyMs: _network.Route(d.NodeId)?.Latency,
-                LastSeen: d.LastSeen, Receive: d.HostKey != null && _channels.HasAlias(d.DeviceId))).ToArray()
+                LastSeen: d.LastSeen, Receive: d.HostKey != null, LocalAliasReady: _channels.HasAlias(d.DeviceId))).ToArray()
         };
     }
 

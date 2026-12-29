@@ -158,7 +158,8 @@ public sealed class SshPageTests
         await view.Clipboard.SetTextAsync("unchanged");
         foreach (var blocked in new[]
         {
-            remote with { Receive = false }, remote with { PendingRemoval = true }, remote with { Alias = "-bad" }
+            remote with { Receive = false }, remote with { LocalAliasReady = false },
+            remote with { PendingRemoval = true }, remote with { Alias = "-bad" }
         })
         {
             view.Update(state with { Devices = [blocked] });
@@ -181,7 +182,7 @@ public sealed class SshPageTests
     {
         const string warning = "已暂停从本机发起 SSH 连接。无法读写本机 SSH 配置，请检查文件和权限。";
         var state = SignedIn();
-        var remote = state.Devices[0] with { Receive = false };
+        var remote = state.Devices[0] with { LocalAliasReady = false };
         using var view = new Page(state with
         {
             Local = state.Local with { Receive = true, Account = "owner" },
@@ -189,11 +190,21 @@ public sealed class SshPageTests
             Devices = [remote]
         });
         Assert.True(view.HasText(warning));
+        Assert.True(view.HasText("本机配置异常"));
+        Assert.False(view.HasText("未允许连接"));
+        view.CheckWidth("ssh-local-alias");
         Assert.True(view.HasText("允许连接 · owner"));
         Assert.False(view.HasText("上次同步的设备"));
         Assert.False(view.Find<Button>("连接 书房").IsEnabled);
         Assert.False(view.MenuItem(remote, "用 VS Code 打开").IsEnabled);
         Assert.False(view.MenuItem(remote, "复制 SSH 命令").IsEnabled);
+        view.MenuItem(remote, "设备详情").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        view.CheckWidth("ssh-local-alias-detail");
+        Assert.True(view.HasText("本机 SSH 别名不可用，请检查配置后刷新列表。"));
+        view.Click("关闭");
+        view.Update(state with { Devices = [remote with { Receive = false }] });
+        Assert.True(view.HasText("未允许连接"));
+        Assert.False(view.HasText("本机配置异常"));
         view.Update(state);
         Assert.False(view.HasText(warning));
         Assert.True(view.Find<Button>("连接 书房").IsEnabled);

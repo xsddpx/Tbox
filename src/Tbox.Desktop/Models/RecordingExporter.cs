@@ -45,7 +45,9 @@ public static class RecordingExporter
 
     public static IReadOnlyList<string> FrameArguments(string source, TimeSpan time, VideoSize size) =>
     [
-        "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe", "-ss", Seconds(time), "-i", source, "-map", "0:V:0", "-frames:v", "1", "-an",
+        "-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+        // Several single-frame requests can run together. Avoid a full CPU-sized pool for each decoder.
+        "-threads", "2", "-filter_threads", "2", "-ss", Seconds(time), "-i", source, "-map", "0:V:0", "-frames:v", "1", "-an",
         "-vf", $"scale={size.Width}:{size.Height}:flags=lanczos,format=bgra", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"
     ];
 
@@ -100,83 +102,106 @@ public static class RecordingExporter
         }, cancellationToken);
     }
 
-    private static async Task ExportSheetAsync(string source, string destination, RecordingExportOptions options, IProgress<double>? progress,
+    private static Task ExportSheetAsync(string source, string destination, RecordingExportOptions options, IProgress<double>? progress,
         CancellationToken cancellationToken, VideoConversionSource? media)
     {
         var cell = options.Size;
         var count = ContactSheetPolicy.ValidateCount(options.FrameCount);
         var times = media?.SampleTimes(options.Range, count) ?? ContactSheetPolicy.SampleTimes(options.Range, RecordingFrameRatePolicy.RecordingFrameRate, count);
-        var frames = new byte[times.Count][];
-        var completed = 0;
-        var parallel = new ParallelOptions
-        {
-            MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 3),
-            CancellationToken = cancellationToken
-        };
-        await Parallel.ForEachAsync(Enumerable.Range(0, times.Count), parallel, async (index, ct) =>
-        {
-            frames[index] = await ReadFrameAsync(source, times[index], cell, ct);
-            var done = Interlocked.Increment(ref completed);
-            progress?.Report(done / (count + 1.0));
-        });
-        cancellationToken.ThrowIfCancellationRequested();
-        await File.WriteAllBytesAsync(destination, ComposeSheet(frames, cell), cancellationToken);
+        return WriteSheetAsync(destination, cell, times,
+            (time, buffer, token) => ReadFrameIntoAsync(source, time, cell, buffer, token), progress, cancellationToken);
     }
 
-    internal static byte[] ComposeSheet(IReadOnlyList<byte[]> bgraFrames, VideoSize cell)
+    // Keep allocation, drawing and JPEG compression off the UI thread, even for a synchronous frame reader.
+    internal static Task WriteSheetAsync(string destination, VideoSize cell, IReadOnlyList<TimeSpan> times,
+        Func<TimeSpan, byte[], CancellationToken, Task> readFrame, IProgress<double>? progress, CancellationToken cancellationToken)
+        => Task.Run(async () =>
     {
-        var sheet = ContactSheetPolicy.SheetSize(cell, bgraFrames.Count);
+        var sheet = ContactSheetPolicy.SheetSize(cell, times.Count);
+        var layout = ContactSheetPolicy.Layout(cell, times.Count);
+        var info = new SKImageInfo(cell.Width, cell.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
         using var surface = SKSurface.Create(new SKImageInfo(sheet.Width, sheet.Height, SKColorType.Bgra8888, SKAlphaType.Opaque))
-            ?? throw new InvalidOperationException("无法创建六宫格画布。");
-        var canvas = surface.Canvas; canvas.Clear(SKColors.Black);
+            ?? throw new InvalidOperationException("无法创建宫格画布。");
+        var canvas = surface.Canvas;
+        canvas.Clear(SKColors.Black);
         using var customTypeface = SKTypeface.FromFamilyName("Arial", SKFontStyle.Bold);
         var typeface = customTypeface ?? SKTypeface.Default;
         using var paint = new SKPaint { Color = SKColors.White, IsAntialias = true, Typeface = typeface, TextSize = ContactSheetPolicy.LabelSize };
-        var layout = ContactSheetPolicy.Layout(cell, bgraFrames.Count);
-        var info = new SKImageInfo(cell.Width, cell.Height, SKColorType.Bgra8888, SKAlphaType.Opaque);
-        for (var i = 0; i < layout.Count; i++)
+        var workers = Math.Min(times.Count, Math.Clamp(Environment.ProcessorCount, 1, 3));
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = workers, CancellationToken = cancellationToken };
+        var next = -1;
+        var completed = 0;
+        var drawLock = new object();
+        await Parallel.ForEachAsync(Enumerable.Range(0, workers), parallel, async (_, token) =>
         {
-            unsafe
+            // A worker reuses one raw frame. Only the drawing step needs exclusive access to Skia.
+            var buffer = new byte[checked(info.RowBytes * info.Height)];
+            while (true)
             {
-                fixed (byte* ptr = bgraFrames[i])
+                var i = Interlocked.Increment(ref next);
+                if (i >= times.Count) break;
+                token.ThrowIfCancellationRequested();
+                await readFrame(times[i], buffer, token);
+                lock (drawLock)
                 {
-                    using var pixmap = new SKPixmap(info, (nint)ptr, info.RowBytes);
-                    using var image = SKImage.FromPixels(pixmap) ?? throw new InvalidOperationException("帧数据无效。");
-                    canvas.DrawImage(image, layout[i].X, layout[i].Y);
+                    token.ThrowIfCancellationRequested();
+                    DrawCell(canvas, paint, layout[i], info, buffer);
+                    progress?.Report(++completed / (times.Count + 1.0));
                 }
             }
-            // Align the glyph box's top-left like the AE script's sourceRectAtTime placement.
-            var bounds = new SKRect(); paint.MeasureText(layout[i].Label, ref bounds);
-            canvas.DrawText(layout[i].Label, layout[i].LabelX - bounds.Left, layout[i].LabelY - bounds.Top, paint);
-        }
+        });
+        cancellationToken.ThrowIfCancellationRequested();
         using var snapshot = surface.Snapshot();
-        using var encoded = snapshot.Encode(SKEncodedImageFormat.Jpeg, RecordingExportProfiles.Get(RecordingExportFormat.ContactSheet).Quality!.Value);
-        return encoded.ToArray();
+        using var encoded = snapshot.Encode(SKEncodedImageFormat.Jpeg, RecordingExportProfiles.Get(RecordingExportFormat.ContactSheet).Quality!.Value)
+            ?? throw new InvalidOperationException("无法编码宫格图。");
+        cancellationToken.ThrowIfCancellationRequested();
+        using var file = File.Create(destination);
+        encoded.SaveTo(file);
+        cancellationToken.ThrowIfCancellationRequested();
+    }, cancellationToken);
+
+    private static unsafe void DrawCell(SKCanvas canvas, SKPaint paint, SheetCell cell, SKImageInfo info, byte[] buffer)
+    {
+        fixed (byte* ptr = buffer)
+        {
+            using var pixmap = new SKPixmap(info, (nint)ptr, info.RowBytes);
+            using var image = SKImage.FromPixels(pixmap) ?? throw new InvalidOperationException("帧数据无效。");
+            canvas.DrawImage(image, cell.X, cell.Y);
+        }
+        var bounds = new SKRect(); paint.MeasureText(cell.Label, ref bounds);
+        canvas.DrawText(cell.Label, cell.LabelX - bounds.Left, cell.LabelY - bounds.Top, paint);
     }
 
     internal static async Task<byte[]> ReadFrameAsync(string source, TimeSpan time, VideoSize size, CancellationToken cancellationToken)
+    {
+        var buffer = new byte[checked(size.Width * size.Height * 4)];
+        await ReadFrameIntoAsync(source, time, size, buffer, cancellationToken);
+        return buffer;
+    }
+
+    private static async Task ReadFrameIntoAsync(string source, TimeSpan time, VideoSize size, byte[] buffer, CancellationToken cancellationToken)
     {
         // The writer's final timestamp can land a frame short of the measured duration; step back to the last decodable frame.
         for (var attempt = 0; attempt < 4; attempt++)
         {
             var at = time - TimeSpan.FromSeconds(attempt / (double)RecordingFrameRatePolicy.RecordingFrameRate);
-            if (await TryReadFrameAsync(source, at < TimeSpan.Zero ? TimeSpan.Zero : at, size, cancellationToken) is { } frame) return frame;
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await TryReadFrameAsync(source, at < TimeSpan.Zero ? TimeSpan.Zero : at, size, buffer, cancellationToken)) return;
         }
         throw new InvalidOperationException("截取宫格图画面失败，源素材仍保留。");
     }
 
-    private static async Task<byte[]?> TryReadFrameAsync(string source, TimeSpan time, VideoSize size, CancellationToken cancellationToken)
+    private static async Task<bool> TryReadFrameAsync(string source, TimeSpan time, VideoSize size, byte[] buffer, CancellationToken cancellationToken)
     {
-        var expected = checked(size.Width * size.Height * 4);
-        var buffer = new byte[expected]; var read = 0;
+        var read = 0;
         using var process = Start(FrameArguments(source, time, size));
         await RunAsync(process, async () =>
         {
             var stream = process.StandardOutput.BaseStream;
-            while (read < expected && await stream.ReadAsync(buffer.AsMemory(read), cancellationToken) is var count and > 0) read += count;
+            while (read < buffer.Length && await stream.ReadAsync(buffer.AsMemory(read), cancellationToken) is var count and > 0) read += count;
             await stream.CopyToAsync(Stream.Null, cancellationToken);
         }, cancellationToken);
-        return read == expected ? buffer : null;
+        return read == buffer.Length;
     }
 
     private static Process Start(IReadOnlyList<string> arguments)

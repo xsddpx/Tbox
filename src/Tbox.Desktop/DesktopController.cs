@@ -1245,10 +1245,20 @@ public sealed class DesktopController : IDisposable
 
     public async Task ClearCaptureHistoryAsync()
     {
+        if (CaptureFrames.Root is null) { Main.SetStatus("正在加载截图历史，请稍后再试。"); return; }
         if (!await new ConfirmWindow("清除截图历史？", "清除", "截图时按 , / . 将无法再翻到以前的截图。已保存的截图文件不受影响。",
             destructive: true).ShowDialog<bool>(Main)) return;
-        await CaptureFrames.ClearAsync();
-        Main.SetStatus("已清除截图历史。");
+        try
+        {
+            var remaining = await CaptureFrames.ClearAsync();
+            Main.SetStatus(remaining == 0 ? "已清除截图历史。" :
+                $"还有 {remaining} 条截图历史未完全清除。请关闭占用文件的程序或检查目录权限后，再次点击“清除”。");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            AppLog.Write("Clearing capture history failed: " + error.Message);
+            Main.SetStatus("无法清除截图历史，请检查保存位置和目录权限后重试。");
+        }
     }
 
     public void Quit() => Run(QuitAsync);

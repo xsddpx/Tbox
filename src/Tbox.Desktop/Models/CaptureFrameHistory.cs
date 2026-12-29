@@ -97,6 +97,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         if (string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
         if (_root is not null) _entries = [];
         _root = root;
+        var clears = _clears;
         await _diskLock.WaitAsync();
         try
         {
@@ -108,7 +109,7 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
                 AppLog.Write("Reading capture history failed: " + error.Message);
                 return;
             }
-            if (!string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
             // Captures completed while the folder was read are already in the list.
             var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
             _entries = _entries.Concat(saved.Where(entry => !known.Contains(entry.Directory!)))
@@ -118,15 +119,15 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         finally { _diskLock.Release(); }
     }
 
-    public async Task ClearAsync()
+    public async Task<int> ClearAsync()
     {
         _clears++; _entries = [];
         var root = _root;
-        if (root is null) return;
+        if (root is null) return 0;
         await _diskLock.WaitAsync();
         try
         {
-            await Task.Run(() => CaptureFrameStore.DeleteAll(CaptureFrameStore.Root(root)));
+            return await Task.Run(() => CaptureFrameStore.DeleteAll(CaptureFrameStore.Root(root)));
         }
         finally { _diskLock.Release(); }
     }

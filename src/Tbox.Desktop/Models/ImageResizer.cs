@@ -15,7 +15,8 @@ internal sealed record ImageResizeItemResult(
     string? OutputPath,
     ImagePixelSize? TargetSize,
     bool Succeeded,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    long OutputBytes = 0);
 
 internal sealed record ImageBatchProgress(
     int Completed,
@@ -85,7 +86,6 @@ internal static class ImageResizer
         if (items.Count == 0) return [];
         var results = new ImageResizeItemResult[items.Count];
         var reservedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pathLock = new object();
         var completed = 0;
 
         // Bound concurrency to balance multi-core throughput against Skia bitmap memory usage.
@@ -101,7 +101,7 @@ internal static class ImageResizer
         await Parallel.ForEachAsync(Enumerable.Range(0, items.Count), parallelOptions, (index, ct) =>
         {
             ct.ThrowIfCancellationRequested();
-            var result = ResizeSingle(items[index].SourcePath, options, reservedPaths, pathLock);
+            var result = ResizeSingle(items[index].SourcePath, options, reservedPaths, ct);
             results[index] = result;
             var done = Interlocked.Increment(ref completed);
             progress?.Report(new ImageBatchProgress(done, items.Count, result));
@@ -111,108 +111,85 @@ internal static class ImageResizer
         return results;
     }
 
-    internal static ImageResizeItemResult ResizeSingle(
-        string sourcePath,
-        ImageResizeOptions options,
-        ISet<string>? reservedPaths = null,
-        object? pathLock = null)
+    private static ImageResizeItemResult ResizeSingle(
+        string sourcePath, ImageResizeOptions options, HashSet<string> reservedPaths, CancellationToken token)
     {
         try
         {
-            using var decoded = DecodeOriented(sourcePath);
-            if (decoded is null)
-                return new ImageResizeItemResult(sourcePath, null, null, false, "无法解码图片");
-
-            var targetSize = ImageResizePolicy.CalculateTargetSize(decoded.Width, decoded.Height, options);
             var format = ImageResizePolicy.ResolveOutputFormat(sourcePath, options.OutputFormat);
             string outputPath;
-            if (pathLock is not null)
+            lock (reservedPaths)
             {
-                lock (pathLock)
-                {
-                    outputPath = ImageResizePolicy.ResolveOutputPath(
-                        sourcePath,
-                        options,
-                        candidate => File.Exists(candidate) || (reservedPaths?.Contains(candidate) ?? false));
-                    reservedPaths?.Add(outputPath);
-                }
+                outputPath = ImageResizePolicy.ResolveOutputPath(sourcePath, options,
+                    candidate => File.Exists(candidate) || reservedPaths.Contains(candidate));
+                reservedPaths.Add(outputPath);
             }
-            else
-            {
-                outputPath = ImageResizePolicy.ResolveOutputPath(
-                    sourcePath,
-                    options,
-                    candidate => File.Exists(candidate) || (reservedPaths?.Contains(candidate) ?? false));
-                reservedPaths?.Add(outputPath);
-            }
-
             var outDir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
 
-            SKBitmap? scaled = null;
-            try
-            {
-                var toEncode = decoded;
-                if (decoded.Width != targetSize.Width || decoded.Height != targetSize.Height)
-                {
-                    scaled = ScaleBitmap(decoded, targetSize.Width, targetSize.Height);
-                    if (scaled is null)
-                        return new ImageResizeItemResult(sourcePath, null, targetSize, false, "缩放图片失败");
-                    toEncode = scaled;
-                }
-
-                EncodeToFile(toEncode, outputPath, format, Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality));
-                return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true);
-            }
-            finally
-            {
-                scaled?.Dispose();
-            }
+            var replace = options.Destination == ImageOutputDestination.OverwriteOriginal && outputPath == sourcePath;
+            var (targetSize, bytes) = WriteAtomically(outputPath, replace,
+                file => ResizeToStream(sourcePath, options, format, file, token), token);
+            return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true, OutputBytes: bytes);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             return new ImageResizeItemResult(sourcePath, null, null, false, ex.Message);
         }
     }
 
-    private static SKBitmap? DecodeOriented(string path)
+    private static ImagePixelSize ResizeToStream(string sourcePath, ImageResizeOptions options, ImageOutputFormat format,
+        Stream output, CancellationToken token)
     {
-        using var stream = File.OpenRead(path);
-        using var codec = SKCodec.Create(stream);
-        if (codec is null) return null;
-
-        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        var bitmap = new SKBitmap(info);
-        var pixelPtr = bitmap.GetPixels();
-        if (pixelPtr == nint.Zero || codec.GetPixels(info, pixelPtr) != SKCodecResult.Success)
-        {
-            bitmap.Dispose();
-            return null;
-        }
+        using var input = File.OpenRead(sourcePath);
+        var animation = WebpAnimation.Read(input);
+        input.Position = 0;
+        using var codec = SKCodec.Create(input) ?? throw new InvalidDataException("无法解码图片。");
+        if (animation is not null && format != ImageOutputFormat.Webp)
+            throw new InvalidDataException("动图请选择原格式或 WebP，已保留原文件。");
+        if (animation is null ? codec.FrameCount > 1 :
+            codec.EncodedFormat != SKEncodedImageFormat.Webp || codec.FrameCount != animation.Durations.Count)
+            throw new InvalidDataException("无法完整读取动图，已保留原文件。");
 
         var origin = codec.EncodedOrigin;
-        if (origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default)
-            return bitmap;
-
-        var (w, h) = OrientSize(bitmap.Width, bitmap.Height, origin);
-        SKBitmap? oriented = null;
-        try
+        var (width, height) = OrientSize(codec.Info.Width, codec.Info.Height, origin);
+        var size = ImageResizePolicy.CalculateTargetSize(width, height, options);
+        var quality = Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality);
+        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var decoded = new SKBitmap(info);
+        using var oriented = origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default
+            ? null : new SKBitmap(width, height, info.ColorType, info.AlphaType);
+        using var scaled = size.Width == width && size.Height == height
+            ? null : new SKBitmap(size.Width, size.Height, info.ColorType, info.AlphaType);
+        var frames = animation is null ? null : codec.FrameInfo;
+        SKBitmap FrameAt(int index)
         {
-            oriented = new SKBitmap(new SKImageInfo(w, h, bitmap.ColorType, bitmap.AlphaType));
-            using (var canvas = new SKCanvas(oriented))
+            token.ThrowIfCancellationRequested();
+            // WebP disposes to background or keeps the previous frame. Reuse the composited
+            // source pixels for dependent frames, before orientation and resampling.
+            var prior = index > 0 && frames![index].RequiredFrame >= 0 ? index - 1 : -1;
+            if (prior < 0 && animation is not null) decoded.Erase(SKColors.Transparent);
+            var result = codec.GetPixels(info, decoded.GetPixels(), new SKCodecOptions(index, prior));
+            if (result != SKCodecResult.Success)
+                throw new InvalidDataException($"无法读取第 {index + 1} 帧，已保留原文件。");
+            if (oriented is not null)
             {
-                ApplyOriginTransform(canvas, bitmap.Width, bitmap.Height, origin);
-                canvas.DrawBitmap(bitmap, 0, 0);
+                using var canvas = new SKCanvas(oriented);
+                canvas.Clear(SKColors.Transparent);
+                ApplyOriginTransform(canvas, decoded.Width, decoded.Height, origin);
+                canvas.DrawBitmap(decoded, 0, 0);
             }
-            var result = oriented;
-            oriented = null;
-            return result;
+            var source = oriented ?? decoded;
+            if (scaled is null) return source;
+            if (!source.ScalePixels(scaled, SKFilterQuality.High))
+                throw new InvalidOperationException("缩放图片失败。");
+            return scaled;
         }
-        finally
-        {
-            bitmap.Dispose();
-            oriented?.Dispose();
-        }
+
+        if (animation is null) Encode(FrameAt(0), output, format, quality);
+        else animation.Write(output, size, quality, FrameAt);
+        return size;
     }
 
     private static (int width, int height) OrientSize(int width, int height, SKEncodedOrigin origin) => origin switch
@@ -261,35 +238,77 @@ internal static class ImageResizer
         }
     }
 
-    private static SKBitmap? ScaleBitmap(SKBitmap source, int targetWidth, int targetHeight)
+    private static void Encode(SKBitmap bitmap, Stream file, ImageOutputFormat format, int quality)
     {
-        if (source.Width == targetWidth && source.Height == targetHeight)
-            return source.Copy();
-
-        var info = new SKImageInfo(targetWidth, targetHeight, source.ColorType, source.AlphaType);
-#pragma warning disable CS0618 // SkiaSharp 2.88 keeps SKFilterQuality on SKBitmap.Resize.
-        return source.Resize(info, SKFilterQuality.High);
-#pragma warning restore CS0618
-    }
-
-    private static void EncodeToFile(SKBitmap bitmap, string outputPath, ImageOutputFormat format, int quality)
-    {
+        if (format == ImageOutputFormat.Bmp)
+        {
+            WriteBitmap(bitmap, file);
+            return;
+        }
         var skFormat = format switch
         {
             ImageOutputFormat.Jpeg => SKEncodedImageFormat.Jpeg,
             ImageOutputFormat.Webp => SKEncodedImageFormat.Webp,
-            _ => SKEncodedImageFormat.Png
+            ImageOutputFormat.Png => SKEncodedImageFormat.Png,
+            _ => throw new InvalidDataException("不支持这种图片格式。")
         };
 
         using var image = SKImage.FromBitmap(bitmap) ?? throw new InvalidOperationException("无法创建输出图像。");
         using var data = image.Encode(skFormat, quality) ?? throw new InvalidOperationException("编码输出图像失败。");
+        data.SaveTo(file);
+    }
 
+    // Skia decodes BMP but does not encode it. BITMAPV4HEADER specifies straight alpha and
+    // channel masks, with a negative height so rows can be streamed in their natural order.
+    private static void WriteBitmap(SKBitmap bitmap, Stream file)
+    {
+        const int header = 14 + 108;
+        var bytes = checked(bitmap.Width * bitmap.Height * 4);
+        using var writer = new BinaryWriter(file, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write("BM"u8);
+        writer.Write(header + bytes);
+        writer.Write(0);
+        writer.Write(header);
+        writer.Write(108);
+        writer.Write(bitmap.Width);
+        writer.Write(-bitmap.Height);
+        writer.Write((ushort)1);
+        writer.Write((ushort)32);
+        writer.Write(3); // BI_BITFIELDS
+        writer.Write(bytes);
+        writer.Write(new byte[16]);
+        writer.Write(0x00ff0000);
+        writer.Write(0x0000ff00);
+        writer.Write(0x000000ff);
+        writer.Write(0xff000000u);
+        writer.Write(0x73524742); // sRGB
+        writer.Write(new byte[48]);
+        using var pixels = bitmap.PeekPixels();
+        using var row = new SKBitmap(bitmap.Width, 1, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using var target = row.PeekPixels();
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            if (!pixels.ReadPixels(target, 0, y)) throw new InvalidOperationException("无法读取位图像素。");
+            writer.Write(row.GetPixelSpan());
+        }
+    }
+
+    private static (ImagePixelSize Size, long Bytes) WriteAtomically(string outputPath, bool replace,
+        Func<Stream, ImagePixelSize> encode, CancellationToken token)
+    {
         var tempPath = outputPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
+            ImagePixelSize size;
+            long bytes;
             using (var file = File.Create(tempPath))
-                data.SaveTo(file);
-            File.Move(tempPath, outputPath, overwrite: true);
+            {
+                size = encode(file);
+                bytes = file.Length;
+            }
+            token.ThrowIfCancellationRequested();
+            File.Move(tempPath, outputPath, overwrite: replace);
+            return (size, bytes);
         }
         finally
         {

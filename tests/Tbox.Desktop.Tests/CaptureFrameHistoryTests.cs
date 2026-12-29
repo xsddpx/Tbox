@@ -159,6 +159,46 @@ public sealed class CaptureFrameHistoryTests
     }
 
     [AvaloniaFact]
+    public async Task ClearReportsLockedRecordsAndRetryRemovesThemWithoutDeletingNewCaptures()
+    {
+        if (!OperatingSystem.IsWindows()) return; // Unix allows unlink while a reader has the file open.
+        using var folder = new TemporaryFolder();
+        var history = new CaptureFrameHistory();
+        await history.OpenAsync(folder.Path);
+        var display = new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3));
+        await history.AddAsync(Frame(display));
+        var record = Assert.Single(Directory.GetDirectories(CaptureFrameStore.Root(folder.Path)));
+        await history.AddAsync(Frame(display));
+        using (var locked = File.OpenRead(Path.Combine(record, "display-1.png")))
+        {
+            Assert.Equal(1, await history.ClearAsync());
+            Assert.Single(Directory.GetDirectories(CaptureFrameStore.Root(folder.Path)));
+        }
+        var retry = history.ClearAsync();
+        await history.AddAsync(Frame(display));
+        Assert.Equal(0, await retry);
+        var reopened = new CaptureFrameHistory();
+        await reopened.OpenAsync(folder.Path);
+        Assert.Equal(1, reopened.Count);
+        Assert.False(Directory.Exists(record));
+    }
+
+    [AvaloniaFact]
+    public async Task ClearDuringIndexReadCannotResurrectPreviousHistory()
+    {
+        using var folder = new TemporaryFolder();
+        var history = new CaptureFrameHistory();
+        await history.OpenAsync(folder.Path);
+        await history.AddAsync(Frame(new CapturedDisplay(1, 0, 0, 4, 3, TestPng(4, 3))));
+        var reopened = new CaptureFrameHistory();
+        var opening = reopened.OpenAsync(folder.Path);
+        Assert.Equal(0, await reopened.ClearAsync());
+        await opening;
+        Assert.Equal(0, reopened.Count);
+        Assert.Empty(Directory.GetDirectories(CaptureFrameStore.Root(folder.Path)));
+    }
+
+    [AvaloniaFact]
     public async Task DamagedAndInterruptedRecordsAreRemovedWhenHistoryIsRead()
     {
         using var folder = new TemporaryFolder();
