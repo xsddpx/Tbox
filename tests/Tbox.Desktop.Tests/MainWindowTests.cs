@@ -320,7 +320,7 @@ public sealed class MainWindowTests
                     text => text.IsEffectivelyVisible && text.Text == "尚未配置 SSH 互连服务，暂时无法登录。");
             }
         }
-        // The capture workspace still uses its fixed light theme.
+        Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
         Assert.DoesNotContain(main.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible);
     }
 

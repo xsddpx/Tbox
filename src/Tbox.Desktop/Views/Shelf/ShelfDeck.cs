@@ -25,6 +25,12 @@ internal sealed class ShelfDeck : Panel
         child.Tag = side;
         child.ZIndex = side == 0 ? 3 : 1;
         child.RenderTransform = new MatrixTransform(Matrix.CreateRotation(side * Angle));
+        if (side != 0)
+        {
+            child.Opacity = .82;
+            child.PointerEntered += (_, _) => { if (_offset == 0) child.Opacity = 1; };
+            child.PointerExited += (_, _) => { if (_offset == 0) child.Opacity = .82; };
+        }
         Children.Add(child);
     }
 
@@ -165,14 +171,17 @@ internal sealed class ShelfDeck : Panel
         foreach (var child in Children)
         {
             var side = (int)child.Tag!;
-            var slot = (double)side;
-            if (Children.Count == 2 && side * progress > 0)
-                slot *= 1 - 2 * Math.Min(1, Math.Abs(progress) * 4);
+            // A pair has one neighbour. When swiping towards the empty side, fade it
+            // out, switch slots at zero opacity and reveal it before the crossover.
+            // Never drag it backwards through the centre or show the same item twice.
+            var wrap = Children.Count == 2 ? Math.Clamp(side * progress * 4, 0, 1) : 0;
+            var slot = wrap < .5 ? side : -side;
             var position = slot + progress;
             var distance = Math.Abs(position);
             var depth = Math.Min(1, distance);
             var scale = (1 - .23 * depth) / (side == 0 ? 1 : .77);
-            var x = offset + (slot - side) * spacing;
+            // Mirror the arranged centre. The layout engine already rounded its bounds to pixels.
+            var x = slot == side ? offset : offset + size.Width - 2 * child.Bounds.Center.X;
             var y = (depth - Math.Abs(side)) * width * .77 * 9 / 16 * .035;
             // Reveal the approaching card at the shared edge instead of adding
             // horizontal travel. Both centres track the fingers through the swap.
@@ -186,7 +195,8 @@ internal sealed class ShelfDeck : Panel
             }
             else child.Clip = null;
             child.ZIndex = distance < .5 ? 3 : distance <= 1 ? 2 : 1;
-            child.Opacity = (1 - .18 * depth) * Math.Clamp(2 - distance, 0, 1);
+            child.Opacity = (1 - .18 * depth) * Math.Clamp(2 - distance, 0, 1) * Math.Abs(1 - 2 * wrap);
+            if (side != 0) child.IsHitTestVisible = child.Opacity > 0;
             ((MatrixTransform)child.RenderTransform!).Matrix = Matrix.CreateScale(scale, scale)
                 * Matrix.CreateRotation(Math.Clamp(position, -1, 1) * Angle * (1 - crossing))
                 * Matrix.CreateTranslation(x, y);

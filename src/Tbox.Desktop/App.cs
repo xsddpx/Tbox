@@ -20,7 +20,6 @@ public sealed class App : Application
     {
         Models.MediaRuntime.PrepareEnvironment();
         Styles.Add(DesignTokens.CreateTheme());
-        // The shelf and task surfaces scope their dark theme. Tool workspaces stay light.
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
     }
 
