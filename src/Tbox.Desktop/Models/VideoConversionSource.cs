@@ -85,7 +85,7 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
         file.Write(bitmap.GetPixelSpan());
     }
 
-    private static (VideoSize Size, TimeSpan Duration, TimeSpan[] Frames) DecodeAnimation(string path, string session, CancellationToken token)
+    internal static (VideoSize Size, TimeSpan Duration, TimeSpan[] Frames) DecodeAnimation(string path, string session, CancellationToken token)
     {
         using var codec = SKCodec.Create(path) ?? throw new InvalidDataException("无法读取动图。");
         if (codec.EncodedFormat is not (SKEncodedImageFormat.Gif or SKEncodedImageFormat.Webp))
@@ -113,11 +113,12 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
                 throw new InvalidDataException($"无法读取动图的第 {index + 1} 帧。");
             var relative = $"frames/{index}.tga";
             WriteFrame(System.IO.Path.Combine(session, relative), bitmap);
-            var milliseconds = frames.Length > index && frames[index].Duration > 10 ? frames[index].Duration : 100;
+            // Preview playback can clamp very short delays. Conversion follows the encoded timeline.
+            var milliseconds = frames.Length > index && frames[index].Duration > 0 ? frames[index].Duration : 100;
             times[index] = duration;
             duration += TimeSpan.FromMilliseconds(milliseconds);
             manifest.WriteLine($"file {relative}\noption framerate 1000");
-            if (index == times.Length - 1)
+            if (index == times.Length - 1 && milliseconds > 1)
             {
                 manifest.WriteLine(FormattableString.Invariant($"duration {(milliseconds - 1) / 1000d:0.000}"));
                 manifest.WriteLine($"file {relative}\noption framerate 1000");

@@ -8,6 +8,12 @@ public sealed class SettingsTests
     [Theory]
     [InlineData("{")]
     [InlineData("null")]
+    [InlineData("""{"QuickLook":null}""")]
+    [InlineData("""{"FolderJumpHotkey":null}""")]
+    [InlineData("""{"Hotkeys":{"Pin":{}}}""")]
+    [InlineData("""{"Hotkeys":{"Folder":{"Key":null}}}""")]
+    [InlineData("""{"FavoriteFolders":[null]}""")]
+    [InlineData("""{"RecentFolderJumps":[null]}""")]
     public async Task UnreadableSettingsArePreservedUntilSuccessfullyReloaded(string original)
     {
         var directory = Directory.CreateTempSubdirectory("tbox-settings-");

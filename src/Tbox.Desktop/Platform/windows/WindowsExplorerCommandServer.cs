@@ -123,7 +123,7 @@ internal static class WindowsExplorerCommandServer
             var unk = Marshal.GetIUnknownForObject(command);
             try
             {
-                var hr = Marshal.QueryInterface(unk, ref riid, out ppvObject);
+                var hr = Marshal.QueryInterface(unk, in riid, out ppvObject);
                 return hr == 0 ? 0 : ENoInterface;
             }
             finally
@@ -233,14 +233,17 @@ internal static class WindowsExplorerCommandServer
             if (plan is null) return EFail;
 
             var result = NewFolderWithSelectionPolicy.Execute(plan);
-            if (result.MovedCount <= 0)
+            if (result.MovedCount > 0)
             {
-                AppLog.Write($"NewFolderWithSelection failed: {result.ErrorMessage ?? "no items moved"}");
+                SHChangeNotify(ShcneMkdir, ShcnfPathW | ShcnfFlush, result.TargetFolderPath, 0);
+                SHChangeNotify(ShcneUpdateDir, ShcnfPathW | ShcnfFlush, plan.ParentDirectory, 0);
+            }
+            if (!result.Succeeded)
+            {
+                AppLog.Write($"NewFolderWithSelection: {result.MovedCount} moved, {result.FailedPaths.Count} failed.");
+                MessageBoxW(0, result.FailureMessage(), "Tbox · 用所选项目新建文件夹", 0x30 /* MB_ICONWARNING */);
                 return EFail;
             }
-
-            SHChangeNotify(ShcneMkdir, ShcnfPathW | ShcnfFlush, result.TargetFolderPath, 0);
-            SHChangeNotify(ShcneUpdateDir, ShcnfPathW | ShcnfFlush, plan.ParentDirectory, 0);
             TrySelectAndRenameInExplorer(plan.ParentDirectory, result.TargetFolderPath);
             return SOk;
         }
@@ -554,6 +557,9 @@ internal static class WindowsExplorerCommandServer
 
     [DllImport("ole32.dll")]
     private static extern int CoRevokeClassObject(uint dwRegister);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int MessageBoxW(nint owner, string text, string caption, uint type);
 
     [DllImport("user32.dll")]
     private static extern int GetMessage(out Msg lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);

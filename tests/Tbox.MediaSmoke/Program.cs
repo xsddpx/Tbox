@@ -85,6 +85,29 @@ using (var image = SkiaSharp.SKBitmap.Decode(sheet) ?? throw new InvalidOperatio
     if (Sum(image.GetPixel(4, 4)) > 40 || Sum(image.GetPixel(12 + cell.Width / 2, 12 + cell.Height / 2)) < 120 || !label)
         throw new InvalidOperationException("六宫格版式或画面错误。");
 }
+// A high-frame-rate source must keep its duration when sampled down to a 10 FPS GIF.
+foreach (var delay in new[] { 10, 40 })
+{
+    using var workspace = new RecordingWorkspace(output);
+    var input = Path.Combine(output, $"short-delay-{delay}.webp");
+    using var pixels = new SkiaSharp.SKBitmap(32, 16);
+    using (var stream = File.Create(input))
+        new WebpAnimation(new byte[6], Enumerable.Repeat(delay, 100).ToArray()).Write(stream, new(32, 16), 100, i =>
+        {
+            pixels.Erase(new SkiaSharp.SKColor((byte)(i * 17 % 255), (byte)(i * 93 % 255), (byte)(i * 73 % 255)));
+            return pixels;
+        });
+    var animation = await VideoConversionSource.OpenAsync(input, workspace, CancellationToken.None);
+    var expectedMs = delay * 100;
+    if (animation.Duration.TotalMilliseconds != expectedMs)
+        throw new InvalidOperationException($"WebP 导入时长错误，预期 {expectedMs} 毫秒。");
+    var result = Path.Combine(output, $"short-delay-{delay}.gif");
+    await RecordingExporter.ExportAsync(animation.Path, result,
+        new(RecordingExportFormat.Gif, 10, animation.Size, new(TimeSpan.Zero, animation.Duration)),
+        animation.Size, animation.Duration, null, CancellationToken.None, animation);
+    if (GifFrames(await File.ReadAllBytesAsync(result)) != (expectedMs / 100, expectedMs))
+        throw new InvalidOperationException($"短帧动图转 GIF 后时长错误，预期 {expectedMs} 毫秒。");
+}
 var importedChecks = new List<object>();
 foreach (var input in new[] { source, gif, webp })
 {

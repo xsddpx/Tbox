@@ -48,27 +48,32 @@ internal static partial class CaptureFrameStore
         }
     }
 
-    // Reads every record's metadata, newest first, without touching the images. Unreadable records and
-    // leftovers of an interrupted save are removed; a save still in progress is left alone.
-    public static List<CaptureFrameEntry> LoadIndex(string root)
+    // An index read must never delete a completed record. A lock, malformed metadata or
+    // a newer file format may be recoverable on a later read.
+    public static (List<CaptureFrameEntry> Entries, bool Skipped) LoadIndex(string root)
     {
         var entries = new List<CaptureFrameEntry>();
-        if (!Directory.Exists(root)) return entries;
+        var skipped = false;
+        string[] directories;
+        try { directories = Directory.GetDirectories(root); }
+        catch (DirectoryNotFoundException) { return (entries, false); }
         var interruptedBefore = DateTime.UtcNow - TimeSpan.FromMinutes(10);
-        foreach (var directory in Directory.EnumerateDirectories(root))
+        foreach (var directory in directories)
         {
             var name = Path.GetFileName(directory);
-            if (TemporaryName().IsMatch(name))
-            {
-                if (Directory.GetLastWriteTimeUtc(directory) < interruptedBefore) TryDelete(directory);
-                continue;
-            }
-            if (!RecordName().IsMatch(name)) continue;
             try
             {
+                if (TemporaryName().IsMatch(name))
+                {
+                    if (Directory.GetLastWriteTimeUtc(directory) < interruptedBefore) TryDelete(directory);
+                    continue;
+                }
+                if (!RecordName().IsMatch(name)) continue;
                 var file = JsonSerializer.Deserialize<CaptureFrameFile>(File.ReadAllBytes(Path.Combine(directory, MetadataFile)), Options)
                     ?? throw new JsonException();
                 if (file.Version != FormatVersion || file.Displays is not { Length: > 0 } || file.Selection is null || file.Annotations is null ||
+                    file.CapturedUtc == default || file.Displays.Any(display => display is null) ||
+                    file.Annotations.Commands?.Any(command => command is null) == true ||
                     file.Displays.All(display => display.Id != file.ActiveDisplay) ||
                     file.Displays.DistinctBy(display => display.Id).Count() != file.Displays.Length)
                     throw new JsonException("截图历史格式无效。");
@@ -82,11 +87,11 @@ internal static partial class CaptureFrameStore
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
             {
-                AppLog.Write($"Removing unreadable capture history {name}: {error.Message}");
-                TryDelete(directory);
+                skipped = true;
+                AppLog.Write($"Skipping unreadable capture history {name}: {error.Message}");
             }
         }
-        return entries.OrderByDescending(entry => entry.CapturedUtc).ToList();
+        return (entries, skipped);
     }
 
     public static CaptureFrame Load(CaptureFrameEntry entry)

@@ -144,6 +144,7 @@ public sealed class DesktopController : IDisposable
             await RestorePinsAfterUpgradeAsync();
             PruneCache();
             await CaptureFrames.OpenAsync(_cache.DirectoryPath);
+            if (CaptureFrames.NeedsIndexRetry) Main.SetStatus("部分截图历史暂时无法读取，已保留文件，后续保存截图时会重试。");
             var updatesDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates");
             var macAppRoot = OperatingSystem.IsMacOS()
                 ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."))
@@ -829,6 +830,7 @@ public sealed class DesktopController : IDisposable
     internal Task SavePinsForUpgradeAsync()
     {
         if (!_pinSessionReady || !_pinSessionWrite.IsCompleted) return _pinSessionWrite;
+        PinSessionStore.ValidateCount(_pins.Count);
         var prepared = new List<(SavedPin State, Picture Snapshot)>(_pins.Count);
         try
         {
@@ -1289,10 +1291,11 @@ public sealed class DesktopController : IDisposable
         _installingUpdate = true;
         try
         {
+            // Reject a session that cannot be restored before closing any other active work.
+            await SavePinsForUpgradeAsync();
             if (_recording is { } recording) await recording.CancelAsync();
             foreach (var review in _reviews.ToArray()) await review.RequestCloseAsync(discardUnsaved: true);
             await Main.Converter.RequestCloseAsync(Main, true, () => { });
-            await SavePinsForUpgradeAsync();
             await ReleaseKeepAwakeAsync();
             launchInstaller();
             IsQuitting = true; _shutdown();

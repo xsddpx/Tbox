@@ -54,6 +54,61 @@ public sealed class NewFolderWithSelectionPolicyTests
     }
 
     [Fact]
+    public void StalePlansNeverMergeOrTakeOverAnExistingDirectory()
+    {
+        var root = Directory.CreateTempSubdirectory("tbox-folders-");
+        try
+        {
+            var a = Path.Combine(root.FullName, "a.txt");
+            var b = Path.Combine(root.FullName, "b.txt");
+            File.WriteAllText(a, "first");
+            File.WriteAllText(b, "second");
+            var first = NewFolderWithSelectionPolicy.Plan([a], Directory.Exists, File.Exists, "素材")!;
+            var second = NewFolderWithSelectionPolicy.Plan([b], Directory.Exists, File.Exists, "素材")!;
+            Assert.Equal(first.TargetFolderPath, second.TargetFolderPath);
+            Directory.CreateDirectory(first.TargetFolderPath);
+            var one = NewFolderWithSelectionPolicy.Execute(first);
+            var two = NewFolderWithSelectionPolicy.Execute(second);
+            Assert.True(one.Succeeded && two.Succeeded);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(first.TargetFolderPath));
+            Assert.Equal("素材 (2)", Path.GetFileName(one.TargetFolderPath));
+            Assert.Equal("素材 (3)", Path.GetFileName(two.TargetFolderPath));
+            Assert.Equal("first", File.ReadAllText(Assert.Single(Directory.GetFiles(one.TargetFolderPath))));
+            Assert.Equal("second", File.ReadAllText(Assert.Single(Directory.GetFiles(two.TargetFolderPath))));
+            Assert.Equal(3, root.GetDirectories().Length);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFailedMoveIsReportedEvenWhenAnotherItemMoved(bool partial)
+    {
+        var root = Directory.CreateTempSubdirectory("tbox-partial-");
+        try
+        {
+            var a = Path.Combine(root.FullName, "free.txt");
+            var b = Path.Combine(root.FullName, "locked.txt");
+            File.WriteAllText(a, "first");
+            File.WriteAllText(b, "second");
+            var plan = NewFolderWithSelectionPolicy.Plan(partial ? [a, b] : [b], Directory.Exists, File.Exists)!;
+            using var held = OperatingSystem.IsWindows() ? File.Open(b, FileMode.Open, FileAccess.Read, FileShare.None) : null;
+            if (held is null) File.Delete(b); // A missing item exercises the same path where open files can be moved.
+            var result = NewFolderWithSelectionPolicy.Execute(plan);
+            Assert.False(result.Succeeded);
+            Assert.Equal(partial ? 1 : 0, result.MovedCount);
+            Assert.Equal(b, Assert.Single(result.FailedPaths));
+            Assert.Contains("未能移动 1 项", result.FailureMessage());
+            Assert.Contains("locked.txt", result.FailureMessage());
+            Assert.Equal(partial, Directory.Exists(result.TargetFolderPath));
+            if (partial) Assert.Equal("first", File.ReadAllText(Path.Combine(result.TargetFolderPath, "free.txt")));
+            if (held is not null) Assert.True(File.Exists(b));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
     public void ExecutesMoveForFilesAndSubdirectoriesIntoNewFolder()
     {
         var sandbox = Path.Combine(Path.GetTempPath(), "tbox-newfolder-" + Guid.NewGuid().ToString("N"));
