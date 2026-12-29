@@ -116,11 +116,11 @@ public sealed class ShelfViewTests
         Assert.Contains(minimal, tool => tool.Matches("保存位置"));
     }
 
-    private static bool Scroll(ShelfDeck deck, double x, double y = 0, KeyModifiers keys = KeyModifiers.None)
+    private static bool Scroll(Control target, double x, double y = 0, KeyModifiers keys = KeyModifiers.None)
     {
-        var wheel = new PointerWheelEventArgs(deck, new Pointer(1, PointerType.Mouse, true), TopLevel.GetTopLevel(deck)!,
+        var wheel = new PointerWheelEventArgs(target, new Pointer(1, PointerType.Mouse, true), TopLevel.GetTopLevel(target)!,
             default, 0, new PointerPointProperties(), keys, new Vector(x, y));
-        deck.RaiseEvent(wheel);
+        target.RaiseEvent(wheel);
         return wheel.Handled;
     }
 
@@ -251,6 +251,70 @@ public sealed class ShelfViewTests
             platform.ScrollEnded!(false);
             Assert.All(deck.Children, card => Assert.Null(card.Clip));
             Assert.Equal(0, view.Session.Index);
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(680)]
+    [InlineData(800)]
+    [InlineData(1180)]
+    public async Task TwoCardsTrackTheInputOnBothSidesAndStayOnTheLandingSideAfterWrapping(int width)
+    {
+        var platform = new FakePlatform { CurrentScrollPhase = ScrollPhase.Changed, PrefersReducedMotion = true };
+        await using var scope = new Scope(platform);
+        var main = await ShowAsync(scope);
+        main.Width = width;
+        main.Height = 600;
+        var view = main.Shelf;
+        await view.ImportAsync([Poster(scope, 0), Poster(scope, 1)]);
+        await view.PreviewReady;
+        static double Centre(Control c) =>
+            c.Bounds.Center.X + Assert.IsType<Avalonia.Media.MatrixTransform>(c.RenderTransform).Matrix.M31;
+
+        ShelfDeck Deck()
+        {
+            Layout(main);
+            return Assert.Single(view.GetVisualDescendants().OfType<ShelfDeck>());
+        }
+
+        foreach (var sign in new[] { 1, 1, -1, -1 })
+        {
+            var deck = Deck();
+            var previous = view.Session.Current!;
+            var images = deck.GetVisualDescendants().OfType<Image>().Select(i => i.Source).ToArray();
+            Assert.Equal(2, images.Length);
+            var front = deck.Children.Single(c => (int)c.Tag! == 0);
+            var side = deck.Children.Single(c => (int)c.Tag! != 0);
+            var target = Assert.Single(front.GetVisualDescendants().OfType<Image>());
+            var spacing = Math.Abs(side.Bounds.Center.X - front.Bounds.Center.X);
+            Assert.True(Scroll(target, Math.Sign(side.Bounds.Center.X - front.Bounds.Center.X) * spacing / 8 / 50));
+            Assert.InRange(side.Opacity, 0, .02);
+            platform.ScrollEnded!(true);
+            Assert.Equal(side.Bounds.Center.X, Centre(side), 5);
+            Assert.True(side.Opacity > .8 && side.IsHitTestVisible);
+            var distance = 0;
+            foreach (var increment in new[] { 10, 30, 55, -60, -55, 20, 50, 50, 70 })
+            {
+                distance += increment * sign;
+                Assert.True(Scroll(target, increment * sign / 50d));
+                Assert.Equal(2, deck.Children.Count);
+                Assert.Equal(front.Bounds.Center.X + distance, Centre(front), 5);
+                // The neighbour must stay one slot away, on either side of the moving centre.
+                Assert.InRange(Math.Abs(Centre(side) - Centre(front)), spacing - 1, spacing + 1);
+                if (distance == sign * 10) Assert.Equal(side.Bounds.Center.X + distance, Centre(side), 5);
+                Assert.Equal(previous, view.Session.Current);
+                Assert.Equal(images, deck.GetVisualDescendants().OfType<Image>().Select(i => i.Source));
+                if (width == 800 && distance == 100 && view.Session.Index == 0)
+                    TaskToolbarTests.Preview(main, "shelf-two-cards");
+            }
+            platform.ScrollEnded!(false);
+            await view.PreviewReady;
+            Assert.NotEqual(previous, view.Session.Current);
+            var next = Deck();
+            var neighbour = Find(next, "选中" + previous.Name);
+            Assert.Equal(sign, Math.Sign(neighbour.Bounds.Center.X - next.Bounds.Center.X));
+            Assert.Equal(2, next.Children.Count(child => child.Opacity > 0));
+            Assert.Equal(2, Buttons(next).Count());
         }
     }
 

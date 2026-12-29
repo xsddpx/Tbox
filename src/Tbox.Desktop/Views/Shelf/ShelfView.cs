@@ -37,6 +37,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private string? _draft;
     private Guid? _editing;
     private int _slide;
+    private Guid? _leftOfPair;
     private ShelfDeck? _deck;
     internal ShelfSession Session { get; } = new();
     internal Task PreviewReady { get; private set; } = Task.CompletedTask;
@@ -241,6 +242,8 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         {
             if (!Active || _dragging || Session.Current != current) return;
             Session.Step(direction);
+            // Keep the outgoing card on the side where the swipe left it, even when wrapping.
+            if (Session.Items.Count == 2) _leftOfPair = direction > 0 ? current.Id : Session.Current!.Id;
             Draw();
         });
         deck.PointerWheelChanged += (_, e) =>
@@ -250,11 +253,19 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         var detail = Label(current.Text is { } raw ? Description(current, $"{raw.Length} 个字符") : "读取中…", 12.5, Muted);
         detail.HorizontalAlignment = HorizontalAlignment.Center;
         var count = Session.Items.Count;
-        if (count > 1)
+        if (count != 2) _leftOfPair = null;
+        if (count == 2)
+        {
+            var other = Session.Items[1 - Session.Index];
+            var left = Session.Get(_leftOfPair) ?? Session.Items[0];
+            var side = current == left ? 1 : -1;
+            deck.Place(Card(other, side), side);
+        }
+        else if (count > 2)
         {
             var index = Session.Index;
-            if (count > 2 || index > 0) deck.Place(Card(Session.Items[(index + count - 1) % count], -1), -1);
-            if (count > 2 || index == 0) deck.Place(Card(Session.Items[(index + 1) % count], 1), 1);
+            deck.Place(Card(Session.Items[(index + count - 1) % count], -1), -1);
+            deck.Place(Card(Session.Items[(index + 1) % count], 1), 1);
         }
         var front = Card(current, 0, detail);
         deck.Place(front, 0);
@@ -311,12 +322,6 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         button.Resources["ButtonBackgroundPointerOver"] = ShelfUi.Raised;
         button.Resources["ButtonBackgroundPressed"] = ShelfUi.Canvas;
         if (side == 0) WireDrag(button, item);
-        else
-        {
-            button.Opacity = .82;
-            button.PointerEntered += (_, _) => button.Opacity = 1;
-            button.PointerExited += (_, _) => button.Opacity = .82;
-        }
         return button;
     }
 

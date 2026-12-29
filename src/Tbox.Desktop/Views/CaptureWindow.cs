@@ -16,9 +16,6 @@ namespace Tbox.Desktop.Views;
 
 internal sealed class CaptureWindow : Window
 {
-    private static readonly IBrush ShadeBrush = new SolidColorBrush(Color.FromArgb(115, 0, 0, 0)).ToImmutable();
-    private static readonly IBrush DarkLabelBrush = Brush.Parse("#1A1B22");
-    private static readonly Typeface SizeLabelTypeface = new(Typeface.Default.FontFamily, weight: FontWeight.SemiBold);
     private readonly CaptureSession _session;
     private readonly Border _toolbar;
     private readonly TextBlock _toolbarTipText = Ui.ToolbarLabel("", strong: false);
@@ -32,7 +29,11 @@ internal sealed class CaptureWindow : Window
     private readonly StackPanel _hintKeys = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly TextBlock _hintText = new() { Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _modeConfirmation;
-    private readonly TextBlock _modePrompt = new() { Foreground = Brushes.White };
+    private readonly TextBlock _modePrompt = new()
+    {
+        Foreground = Brush.Parse(DesignTokens.Text), FontSize = DesignTokens.Body,
+        FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
+    };
     private CaptureAction _pendingMode;
     public CapturedDisplay Display { get; }
     public Picture Picture { get; private set; }
@@ -92,8 +93,8 @@ internal sealed class CaptureWindow : Window
             Child = new StackPanel { Spacing = 12, Children =
             {
                 _modePrompt,
-                Ui.Row(Ui.Primary("丢弃标注并继续", () => { DismissConfirmation(); Editor.Reset(); session.Finish(this, _pendingMode); }),
-                    Ui.Button("保留标注", DismissConfirmation))
+                Ui.Row(Ui.Button("保留标注", DismissConfirmation),
+                    Ui.Destructive("丢弃标注并继续", () => { DismissConfirmation(); Editor.Reset(); session.Finish(this, _pendingMode); }))
             } }
         };
         overlay.Children.Add(_modeConfirmation);
@@ -149,6 +150,11 @@ internal sealed class CaptureWindow : Window
         }
 
         _annotationToolbar = new AnnotationToolbar(Editor, _text.Commit);
+        foreach (var popup in new[] { _annotationToolbar.PropertiesPopup, _annotationToolbar.MorePopup })
+        {
+            popup.Opened += (_, _) => Surface.InvalidateVisual();
+            popup.Closed += (_, _) => Surface.InvalidateVisual();
+        }
         _annotationToolbar.Complete(
             [
                 AnnotationToolbar.IconButton(IconKind.Pin, $"贴图 · {ShortcutLabels.Command}T", () => _session.Finish(this, CaptureAction.Pin)),
@@ -197,6 +203,41 @@ internal sealed class CaptureWindow : Window
         _hint.IsVisible = placed.Y >= _hint.DesiredSize.Height + 6;
     }
 
+    // All three layers use the same display coordinates. Keep the tag out of the selected pixels when possible.
+    internal Rect SizeLabelBounds(Rect selection, double width)
+    {
+        const int height = 22, gap = 8;
+        var work = new Rect(0, _topInset, Surface.Bounds.Width, Math.Max(0, Surface.Bounds.Height - _topInset));
+        if (work.Width < width || work.Height < height) return default;
+        var x = Math.Clamp(selection.Left, 0, work.Right - width);
+        var y = Math.Clamp(selection.Top + gap, work.Top, work.Bottom - height);
+        var popup = _annotationToolbar switch
+        {
+            { PropertiesPopup.IsOpen: true } tools => tools.PropertiesSurface,
+            { MorePopup.IsOpen: true } tools => tools.MorePopup.Child,
+            _ => null
+        };
+        var popupBounds = popup?.TranslatePoint(default, Surface) is { } origin ? new Rect(origin, popup.Bounds.Size) : default;
+        bool Fits(Rect tag) => work.Contains(tag) &&
+            (!_toolbar.IsVisible || !tag.Intersects(_toolbar.Bounds)) &&
+            (!_hint.IsVisible || !tag.Intersects(_hint.Bounds)) && !tag.Intersects(popupBounds);
+
+        ReadOnlySpan<Rect> candidates =
+        [
+            new(x, selection.Top - height - 4, width, height),
+            new(x, selection.Bottom + gap, width, height),
+            new(selection.Right + gap, y, width, height),
+            new(selection.Left - width - gap, y, width, height),
+            new(x, y, width, height),
+            new(x, selection.Bottom - height - gap, width, height),
+            new(x, _hint.Bounds.Bottom + gap, width, height),
+            new(x, work.Bottom - height, width, height)
+        ];
+        foreach (var tag in candidates)
+            if (Fits(tag)) return tag;
+        return default;
+    }
+
     // The hint chip: a sentence plus key caps, centred at the top. Mode messages replace the default text.
     public void SetHint(string message) { _hintMessage = message; Refresh(); }
 
@@ -234,11 +275,12 @@ internal sealed class CaptureWindow : Window
         if (!CommitEditing()) return;
         if (Editor.Document.Commands.Count == 0) { _session.Finish(this, action); return; }
         _pendingMode = action;
-        _modePrompt.Text = (action == CaptureAction.Record ? "录屏" : "长截图") + "使用原始画面，是否丢弃本次标注？";
+        _modePrompt.Text = (action == CaptureAction.Record ? "录屏" : "长截图") + "会丢弃本次标注，继续吗？";
+        _modeConfirmation.MaxWidth = Math.Max(1, Surface.Bounds.Width - 16);
+        _modeConfirmation.IsVisible = true;
         _modeConfirmation.Measure(Size.Infinity);
         Canvas.SetLeft(_modeConfirmation, Math.Max(0, (Surface.Bounds.Width - _modeConfirmation.DesiredSize.Width) / 2));
-        Canvas.SetTop(_modeConfirmation, Math.Max(0, (Surface.Bounds.Height - _modeConfirmation.DesiredSize.Height) / 2));
-        _modeConfirmation.IsVisible = true;
+        Canvas.SetTop(_modeConfirmation, _topInset + Math.Max(0, (Surface.Bounds.Height - _topInset - _modeConfirmation.DesiredSize.Height) / 2));
         _toolbar.IsEnabled = false; Surface.IsEnabled = false;
     }
 
@@ -381,9 +423,10 @@ internal sealed class CaptureSurface : Control
         var label = new FormattedText($"{region.Width} × {region.Height}", CultureInfo.InvariantCulture,
             FlowDirection.LeftToRight, SizeLabelTypeface, 12,
             _session.Preset == CaptureAction.Long ? DarkLabelBrush : Brushes.White);
-        var labelPoint = new Point(r.Left, r.Top >= 28 ? r.Top - 26 : r.Top + 8);
-        context.DrawRectangle(mode, null, new RoundedRect(new Rect(labelPoint.X, labelPoint.Y, label.Width + 14, 22), 5));
-        context.DrawText(label, labelPoint + new Vector(7, 3));
+        var tag = _window.SizeLabelBounds(r, Math.Ceiling(label.Width) + 14);
+        if (tag.Width <= 0) return;
+        context.DrawRectangle(mode, null, new RoundedRect(tag, 5));
+        context.DrawText(label, tag.TopLeft + new Vector(7, 3));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

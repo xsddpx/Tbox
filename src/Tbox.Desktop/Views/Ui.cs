@@ -47,6 +47,18 @@ internal static class Ui
         button.Classes.Add("accent"); button.FontWeight = FontWeight.SemiBold;
         return button;
     }
+    public static Button Destructive(string text, Action action)
+    {
+        var button = Button(text, action);
+        button.FontWeight = FontWeight.SemiBold;
+        foreach (var (state, color) in new[] { ("", DesignTokens.Danger), ("PointerOver", "#C42F37"), ("Pressed", "#AE2830") })
+        {
+            button.Resources["ButtonBackground" + state] = Brush.Parse(color);
+            button.Resources["ButtonForeground" + state] = Brushes.White;
+            button.Resources["ButtonBorderBrush" + state] = Brush.Parse(color);
+        }
+        return button;
+    }
     // Borderless text button used for secondary links such as "打开文件夹" or "退出".
     public static Button Link(string text, Action action, string? tooltip = null, bool accent = true)
     {
@@ -407,10 +419,35 @@ internal static class Ui
         using var asset = AssetLoader.Open(new Uri("avares://Tbox.Desktop/Assets/StoreLogo.png"));
         return new Bitmap(asset);
     }
-    // Extends a result window under the title bar so the strip, header and sheet sit on one tinted surface.
-    public static void ExtendIntoTitleBar(Window window)
+    public static void ConfigureResultWindow(Window window, string title, int width, int height, int minWidth, int minHeight)
     {
+        Configure(window, title, width, height);
+        window.MinWidth = minWidth; window.MinHeight = minHeight;
         window.ExtendClientAreaToDecorationsHint = true; window.ExtendClientAreaTitleBarHeightHint = 34;
+        window.Opened += FitOnFirstOpen;
+
+        void FitOnFirstOpen(object? sender, EventArgs e)
+        {
+            window.Opened -= FitOnFirstOpen;
+            if ((window.Screens.ScreenFromWindow(window) ?? window.Screens.Primary) is { } screen)
+                FitResultWindow(window, screen.WorkingArea, screen.Scaling);
+        }
+    }
+
+    // The OS centres the requested size even when its caption and bottom actions would be off screen.
+    internal static void FitResultWindow(Window window, PixelRect work, double scaling)
+    {
+        if (window.WindowState != WindowState.Normal || work.Width <= 0 || work.Height <= 0 || scaling <= 0) return;
+        const int margin = 16;
+        var width = Math.Min(window.Width, Math.Max(1, Math.Floor(work.Width / scaling) - 2 * margin));
+        var height = Math.Min(window.Height, Math.Max(1, Math.Floor(work.Height / scaling) - 2 * margin));
+        if (width == window.Width && height == window.Height) return;
+        window.MinWidth = Math.Min(window.MinWidth, width);
+        window.MinHeight = Math.Min(window.MinHeight, height);
+        window.Width = width;
+        window.Height = height;
+        window.Position = new PixelPoint(work.X + (int)((work.Width - width * scaling) / 2),
+            work.Y + (int)((work.Height - height * scaling) / 2));
     }
 
     public static Border WindowDragRegion(Control? content = null)

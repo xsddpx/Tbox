@@ -529,7 +529,6 @@ public sealed class ImageResizerTests
 
         using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
         var main = controller.Main = new MainWindow(controller);
-        main.RequestedThemeVariant = ThemeVariant.Light;
         main.Show();
         try
         {
@@ -541,6 +540,7 @@ public sealed class ImageResizerTests
             Dispatcher.UIThread.RunJobs();
             main.UpdateLayout();
 
+            Assert.Equal(ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
             var texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
             Assert.Contains("共 1 张图片", texts);
             Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 150 × 75"));

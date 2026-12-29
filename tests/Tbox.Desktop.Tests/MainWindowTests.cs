@@ -320,7 +320,7 @@ public sealed class MainWindowTests
                     text => text.IsEffectivelyVisible && text.Text == "尚未配置 SSH 互连服务，暂时无法登录。");
             }
         }
-        // The capture workspace still uses its fixed light theme.
+        Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
         Assert.DoesNotContain(main.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible);
     }
 
@@ -735,16 +735,27 @@ public sealed class MainWindowTests
     [AvaloniaFact]
     public async Task ClipboardPinAppearsBeforeCacheEncodingAndGetsItsProtectedCachePathAfterwards()
     {
-        using var scope = new Scope(new FakePlatform { HasScreenPermission = true });
+        // A one-pixel image may finish encoding before the caller gets the Task back.
+        // Observe the window at the moment it opens, independent of worker scheduling.
+        bool? encodedAtOpen = null;
+        using var scope = new Scope(new FakePlatform
+        {
+            HasScreenPermission = true,
+            FloatingWindowPreparing = window =>
+            {
+                if (window is PinnedWindow pin) pin.Opened += (_, _) => encodedAtOpen = pin.Picture.HasEncodedPng;
+            }
+        });
         using var picture = Picture.FromPixels([10, 20, 30, 255], 1, 1);
         var operation = scope.Controller.PinPictureAsync(picture);
         var pin = Assert.Single(scope.Lifetime.Windows.OfType<PinnedWindow>());
         Assert.True(pin.IsVisible);
-        Assert.False(pin.Picture.HasEncodedPng);
+        Assert.False(encodedAtOpen);
         await operation;
+        Assert.True(pin.Picture.HasEncodedPng);
         Assert.NotNull(pin.Picture.CachePath);
         Assert.Equal(picture.CachePath, pin.Picture.CachePath);
-        Assert.True(File.Exists(pin.Picture.CachePath));
+        Assert.Equal(picture.Png, await File.ReadAllBytesAsync(pin.Picture.CachePath));
     }
 
     [AvaloniaFact]

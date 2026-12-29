@@ -4,7 +4,11 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Tbox.Core;
@@ -18,6 +22,55 @@ namespace Tbox.Desktop.Tests;
 // "上一张" is the older capture (position + 1); "下一张" is the newer one (position - 1).
 public sealed class ImagePreviewTests
 {
+    [AvaloniaFact]
+    public async Task FullScreenLongCaptureScrollsTheImageButCopiesEveryPixelRow()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var cache = new Cache();
+        using var scope = new Scope(cache.Directory);
+        var size = new PixelSize(1024, 4096);
+        using var target = new RenderTargetBitmap(size);
+        using (var context = target.CreateDrawingContext())
+        {
+            context.FillRectangle(Brushes.White, new Rect(0, 0, size.Width, size.Height));
+            for (int y = 24; y < size.Height; y += 80)
+                context.FillRectangle(Brush.Parse("#E4E6ED"), new Rect(32, y, 480 + y % 360, 32));
+            context.FillRectangle(Ui.Blue, new Rect(0, 0, size.Width, 24));
+            context.FillRectangle(Ui.RecordRed, new Rect(0, size.Height - 24, size.Width, 24));
+        }
+        using var stream = new MemoryStream();
+        target.Save(stream);
+        scope.Controller.ShowImageResult(new Picture(stream.ToArray()), true);
+        var window = Assert.Single(scope.Lifetime.Windows.OfType<ImageResultWindow>());
+        Layout(window);
+        var viewer = Assert.Single(window.GetVisualDescendants().OfType<ScrollViewer>());
+        var image = Assert.Single(viewer.GetVisualDescendants().OfType<Image>());
+        Assert.True(image.Bounds.Width <= viewer.Viewport.Width && image.Bounds.Height > viewer.Viewport.Height);
+        Assert.InRange(Math.Abs(image.Bounds.Height - 4 * image.Bounds.Width), 0, 4);
+        var copy = Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == "复制");
+        var actionPosition = copy.TranslatePoint(default, window)!.Value;
+        await Press(window, Key.PageDown);
+        Assert.True(viewer.Offset.Y > 0);
+        await Press(window, Key.Home);
+        Assert.Equal(0, viewer.Offset.Y);
+        await Press(window, Key.End);
+        Assert.Equal(viewer.Extent.Height - viewer.Viewport.Height, viewer.Offset.Y, 1);
+        Assert.Equal(actionPosition, copy.TranslatePoint(default, window)!.Value);
+        Preview(window, "long-result-bottom");
+        Click(copy);
+        bool Copied() => window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "已复制，可直接粘贴。");
+        for (var i = 0; i < 200 && !Copied(); i++)
+            await Task.Delay(10);
+        Assert.True(Copied());
+        using var copied = await window.Clipboard!.TryGetBitmapAsync();
+        Assert.NotNull(copied);
+        Assert.Equal(size, copied.PixelSize);
+        using var result = Picture.FromBitmap(copied);
+        Assert.True(window.Current.GetPixels().AsSpan().SequenceEqual(result.GetPixels()));
+        Click(Assert.Single(window.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == "关闭预览 · Esc"));
+        Assert.False(window.IsVisible);
+    }
+
     [AvaloniaFact]
     public async Task PreviewStepsThroughOlderAndNewerCachesWithKeysButtonsAndTheWheel()
     {
