@@ -105,8 +105,11 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
         try
         {
             if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
+            // A single locked or damaged record should not force every intact annotation
+            // history to be read and rebuilt after each subsequent capture.
+            var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
             (List<CaptureFrameEntry> Entries, bool Skipped) index;
-            try { index = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root))); }
+            try { index = await Task.Run(() => CaptureFrameStore.LoadIndex(CaptureFrameStore.Root(root), known)); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 if (clears == _clears && string.Equals(root, _root, StringComparison.OrdinalIgnoreCase))
@@ -115,10 +118,9 @@ internal sealed class CaptureFrameHistory(Func<DateTime>? utcNow = null)
                 return;
             }
             if (clears != _clears || !string.Equals(root, _root, StringComparison.OrdinalIgnoreCase)) return;
-            NeedsIndexRetry = index.Skipped;
-            // Captures completed while the folder was read are already in the list.
-            var known = _entries.Select(entry => entry.Directory).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            _entries = _entries.Concat(index.Entries.Where(entry => !known.Contains(entry.Directory!)))
+            NeedsIndexRetry |= index.Skipped;
+            // Saves wait for the same disk lock. Entries added during the read are still in memory.
+            _entries = _entries.Concat(index.Entries)
                 .OrderByDescending(entry => entry.CapturedUtc).ToList();
             await PruneCoreAsync();
         }

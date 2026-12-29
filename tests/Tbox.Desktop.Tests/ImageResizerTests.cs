@@ -15,6 +15,71 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class ImageResizerTests
 {
+    [Theory]
+    [InlineData(1920, 1080, 50, false, 1)]
+    [InlineData(3840, 2160, 50, false, 1)]
+    [InlineData(6000, 4000, 50, false, 2)]
+    [InlineData(6000, 4000, 50, true, 4)]
+    [InlineData(4096, 4096, 100, false, 1)]
+    [InlineData(4096, 4096, 200, false, 4)]
+    [InlineData(16384, 16384, 10, false, 4)]
+    public void ResizeConcurrencyAccountsForSourceOrientationAndTarget(int width, int height, int percentage,
+        bool oriented, int expected)
+    {
+        var item = new ImageQueueItem("image.png", "image.png", width, height, 1024, oriented);
+        Assert.Equal(expected, ImageResizer.RequiredSlots(item, new(Percentage: percentage)));
+    }
+
+    [Fact]
+    public async Task MixedSizeQueueCompletesInInputOrderAndCanCancelWhileWaitingForMemory()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-budget-");
+        try
+        {
+            var items = Enumerable.Range(0, 12).Select(index =>
+            {
+                var path = Path.Combine(folder.FullName, $"{index}.png");
+                CreateTestPng(path, 64, 48);
+                // Simulate a large source replaced by a smaller one after adding it to the queue.
+                var item = ImageResizer.TryReadItem(path)!;
+                return index % 2 == 0 ? item with { Width = 12000, Height = 8000 } : item;
+            }).ToArray();
+            using var stop = new CancellationTokenSource();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ImageResizer.ResizeBatchAsync(items, new(),
+                new CancelBatch(stop), stop.Token).WaitAsync(TimeSpan.FromSeconds(10)));
+            Assert.Empty(Directory.EnumerateFiles(folder.FullName, "*.tmp", SearchOption.AllDirectories));
+            var results = await ImageResizer.ResizeBatchAsync(items, new()).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(items.Select(item => item.SourcePath), results.Select(result => result.SourcePath));
+            Assert.All(results, result =>
+            {
+                Assert.True(result.Succeeded, result.ErrorMessage);
+                Assert.Equal(new ImagePixelSize(32, 24), result.TargetSize);
+            });
+        }
+        finally { folder.Delete(true); }
+    }
+
+    private sealed class CancelBatch(CancellationTokenSource stop) : IProgress<ImageBatchProgress>
+    {
+        public void Report(ImageBatchProgress value) => stop.Cancel();
+    }
+
+    [Fact]
+    public void FolderCollectionDoesNotRevisitAParentThroughALink()
+    {
+        if (OperatingSystem.IsWindows()) return; // A symlink requires developer mode or an elevated test process.
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-link-");
+        try
+        {
+            var nested = folder.CreateSubdirectory("nested");
+            var image = Path.Combine(nested.FullName, "sample.png");
+            CreateTestPng(image, 2, 2);
+            Directory.CreateSymbolicLink(Path.Combine(nested.FullName, "parent"), folder.FullName);
+            Assert.Equal(image, Assert.Single(ImageResizer.CollectImageFiles([folder.FullName])));
+        }
+        finally { folder.Delete(true); }
+    }
+
     // Two synthetic 8x6 frames (half-transparent red, then opaque blue), 200 ms each.
     private static byte[] AnimatedWebp() => Convert.FromBase64String(
         "UklGRo4AAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAAcAAAUAAMgAAAJWUDhM" +

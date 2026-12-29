@@ -19,6 +19,22 @@ namespace Tbox.Desktop.Tests.Ssh;
 public sealed class SshPageTests
 {
     [AvaloniaFact]
+    public void EquivalentBackgroundRefreshPreservesControlsButAChangedDeviceIsUpdated()
+    {
+        using var view = new Page(SignedIn());
+        var connect = view.Find<Button>("连接 书房");
+        view.Update(SignedIn());
+        Assert.Same(connect, view.Find<Button>("连接 书房"));
+        var updated = SignedIn();
+        view.Update(updated with { Devices = updated.Devices.Select(d => d.Id == "office" ? d with { Online = false } : d).ToArray() });
+        Assert.False(view.Find<Button>("连接 书房").IsEnabled);
+        view.Update(SignedIn() with { Online = false });
+        Assert.False(view.Find<Button>("连接 书房").IsEnabled);
+        view.Update(SignedIn());
+        Assert.True(view.Find<Button>("连接 书房").IsEnabled);
+    }
+
+    [AvaloniaFact]
     public void LoginAndDeviceFieldsCenterTheEmptyCaretAndTypedText()
     {
         static void CheckLine(TextBox input)

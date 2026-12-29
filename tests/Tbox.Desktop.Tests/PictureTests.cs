@@ -81,6 +81,47 @@ public sealed class PictureTests
     }
 
     [AvaloniaFact]
+    public void EncodingLockedCapturePixelsMatchesSavedPixelsWithAndWithoutTransparency()
+    {
+        var pixels = new byte[127 * 53 * 4];
+        new Random(25).NextBytes(pixels);
+        using var raw = Picture.FromPixels(pixels, 127, 53);
+        using var transparent = raw.Clone();
+        for (var i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        using var opaque = Picture.FromPixels(pixels, 127, 53, opaque: true);
+        foreach (var picture in new[] { transparent, opaque })
+        {
+            using var expected = new MemoryStream();
+            picture.Bitmap.Save(expected);
+            using var baseline = new Picture(expected.ToArray());
+            using var decoded = new Picture(picture.Png);
+            Assert.Equal(baseline.GetPixels(), decoded.GetPixels());
+            Assert.Same(picture.Png, picture.Png);
+        }
+    }
+
+    [AvaloniaFact]
+    public void EncodedSnapshotNeedsNoBitmapCopyAndSurvivesClosingThePin()
+    {
+        var source = Picture.FromPixels([10, 20, 30, 255], 1, 1);
+        var png = source.Png;
+        using var snapshot = new Picture.PngSnapshot(source);
+        source.Dispose();
+        Assert.Same(png, snapshot.Png);
+    }
+
+    [AvaloniaFact]
+    public async Task UnencodedSnapshotCanEncodeOnAWorkerAfterClosingThePin()
+    {
+        var source = Picture.FromPixels([10, 20, 30, 255], 1, 1);
+        using var snapshot = new Picture.PngSnapshot(source);
+        Assert.False(source.HasEncodedPng);
+        source.Dispose();
+        using var restored = new Picture(await Task.Run(() => snapshot.Png));
+        Assert.Equal(new byte[] { 10, 20, 30, 255 }, restored.GetPixels());
+    }
+
+    [AvaloniaFact]
     public void PixelCloneSurvivesSourceDisposalAndDoesNotEncodeEitherImage()
     {
         var source = Picture.FromPixels([10, 20, 30, 255], 1, 1);

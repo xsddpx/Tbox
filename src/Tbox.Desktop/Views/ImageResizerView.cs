@@ -763,7 +763,7 @@ internal sealed class ImageResizerView : UserControl
                     var item = _items[i];
                     if (_results.TryGetValue(item.SourcePath, out var result) && result.Succeeded &&
                         result.OutputPath == item.SourcePath && result.TargetSize is { } size)
-                        _items[i] = item with { Width = size.Width, Height = size.Height, FileSizeBytes = result.OutputBytes };
+                        _items[i] = item with { Width = size.Width, Height = size.Height, FileSizeBytes = result.OutputBytes, NeedsOrientation = false };
                 }
             }
             UpdateActionState();

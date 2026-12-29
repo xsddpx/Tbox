@@ -84,6 +84,8 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly Border _thumbnailFrame = new() { Height = 72, MinWidth = 96, CornerRadius = new CornerRadius(4), ClipToBounds = true, Background = Brush.Parse("#2A2B33") };
     private readonly TextBlock _thumbnailLabel = new() { FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center };
     internal Popup ThumbnailPopup { get; }
+    internal bool PlaybackTimerRunning => _timer.IsEnabled;
+    internal Task PlaybackInitialization => _initialization;
     internal int LoadedThumbnails => _track.Ticks.Count(_thumbnails.ContainsKey);
     private Task _saveTask = Task.CompletedTask;
     private Task _initialization = Task.CompletedTask;
@@ -214,7 +216,13 @@ internal sealed class VideoConversionEditor : UserControl
 
     internal void Pause()
     {
-        if (!_closing && _player?.IsPlaying == true) _player.SetPause(true);
+        if (_closing) return;
+        // Play() opens the decoder asynchronously. A page switch can arrive before
+        // IsPlaying becomes true, or while a replay is waiting for Stop to finish.
+        _resumeFrom = null;
+        if (_player is { } player && (_timer.IsEnabled || player.IsPlaying)) player.SetPause(true);
+        _timer.Stop();
+        SetPlayIcon(false);
     }
 
     private static Control InRow(Control control, int row) { Grid.SetRow(control, row); return control; }
@@ -376,10 +384,8 @@ internal sealed class VideoConversionEditor : UserControl
     private void Seek(TimeSpan time)
     {
         if (_closing) return;
-        _resumeFrom = null;
+        Pause();
         _scrubPosition = time;
-        if (_player?.IsPlaying == true) _player.SetPause(true);
-        _timer.Stop();
         _track.Position = time;
         UpdateTime(time);
         if (_hasFfmpeg)
@@ -514,9 +520,10 @@ internal sealed class VideoConversionEditor : UserControl
             if (_closing) return;
             _media = new LibVLCSharp.Shared.Media(_engine, _mediaSource.Path, FromType.FromPath);
             _player = new MediaPlayer(_engine); _video.MediaPlayer = _player;
-            _player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() => _status.Text = "回放失败，源素材保留，可尝试保存后用系统播放器打开。");
+            _player.EncounteredError += (_, _) => Dispatcher.UIThread.Post(PlaybackFailed);
             _player.Media = _media;
-            _play.IsEnabled = true; _timer.Start(); _status.Text = "";
+            // Start() already shows the first still. Poll VLC only after a playback request.
+            _play.IsEnabled = true; _status.Text = "";
         }
         catch (Exception error)
         {
@@ -525,14 +532,21 @@ internal sealed class VideoConversionEditor : UserControl
         }
     }
 
-    private async Task TogglePlaybackAsync()
+    private void PlaybackFailed()
+    {
+        if (_closing) return;
+        _resumeFrom = null;
+        _timer.Stop();
+        SetPlayIcon(false);
+        _status.Text = "回放失败，源素材保留，可尝试保存后用系统播放器打开。";
+    }
+
+    internal async Task TogglePlaybackAsync()
     {
         if (_closing || !_restartTask.IsCompleted || _player is not { } player) return;
         if (_resumeFrom is not null || player.IsPlaying && _scrubPosition is null)
         {
-            _resumeFrom = null;
-            player.SetPause(true);
-            _timer.Stop();
+            Pause();
         }
         else
         {
@@ -549,10 +563,9 @@ internal sealed class VideoConversionEditor : UserControl
                 await _restartTask;
                 if (_closing || _resumeFrom is null) return;
             }
-            player.Play();
+            if (!player.Play()) { PlaybackFailed(); return; }
             _timer.Start();
         }
-        UpdatePlayback();
     }
 
     private void UpdatePlayback()
@@ -560,6 +573,10 @@ internal sealed class VideoConversionEditor : UserControl
         if (_closing || !_restartTask.IsCompleted || _player is not { } player) return;
         if (_mediaSource.IsRecording && player.Length > 0 && Math.Abs(player.Length - _track.Duration.TotalMilliseconds) > 1)
         { _track.Duration = TimeSpan.FromMilliseconds(player.Length); UpdateRange(); }
+        // A short clip may already have ended before the first dispatch. Do not keep
+        // polling a finished player for a seek that can no longer take place.
+        if (player.State == VLCState.Error) { PlaybackFailed(); return; }
+        if (player.State == VLCState.Ended && _resumeFrom is not null) _resumeFrom = _scrubPosition = null;
         if (_resumeFrom is { } target)
         {
             if (!player.IsPlaying || !player.IsSeekable) return;
@@ -575,14 +592,18 @@ internal sealed class VideoConversionEditor : UserControl
             else _track.Position = now;
         }
         UpdateTime(_track.Position);
-        var showPause = player.IsPlaying && _scrubPosition is null;
+        SetPlayIcon(player.IsPlaying && _scrubPosition is null);
+        if (_resumeFrom is null && player.State is VLCState.Paused or VLCState.Ended or VLCState.Stopped or VLCState.Error)
+            _timer.Stop();
+    }
+
+    private void SetPlayIcon(bool showPause)
+    {
         if (_lastPlayIconPaused != showPause)
         {
             _lastPlayIconPaused = showPause;
             _play.Content = showPause ? _pauseIcon : _playIcon;
         }
-        if (_resumeFrom is null && player.State is VLCState.Paused or VLCState.Ended or VLCState.Stopped or VLCState.Error)
-            _timer.Stop();
     }
 
     private static readonly IBrush PlayIconBrush = Brush.Parse("#1A1B22");

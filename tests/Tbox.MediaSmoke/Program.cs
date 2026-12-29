@@ -126,6 +126,14 @@ foreach (var (delays, colors) in new[]
             return pixels;
         });
     var animation = await VideoConversionSource.OpenAsync(input, workspace, CancellationToken.None);
+    if (delays.Length == 2)
+    {
+        var slow = Path.Combine(output, "short-1fps.gif");
+        await RecordingExporter.ExportAsync(animation.Path, slow, new(RecordingExportFormat.Gif, 1, animation.Size,
+            new(TimeSpan.Zero, animation.Duration)), animation.Size, animation.Duration, null, default, animation);
+        if (GifFrames(await File.ReadAllBytesAsync(slow)).Frames != 1)
+            throw new InvalidOperationException("低帧率导出超短动画时缺少有效画面。");
+    }
     var result = Path.ChangeExtension(input, ".gif");
     await RecordingExporter.ExportAsync(animation.Path, result,
         new(RecordingExportFormat.Gif, 10, animation.Size, new(TimeSpan.Zero, animation.Duration)),
@@ -140,6 +148,45 @@ foreach (var (delays, colors) in new[]
             throw new InvalidOperationException($"{delays.Length} 帧动图导出的 GIF 第 {i + 1} 帧颜色错误。");
     }
 }
+// A cut can start inside a long frame. Retain the part before the next timestamp and ignore later colors.
+using (var workspace = new RecordingWorkspace(output))
+{
+    var input = Path.Combine(output, "long-frames.webp");
+    using var pixels = new SkiaSharp.SKBitmap(48, 24);
+    var colors = new[] { SkiaSharp.SKColors.Red, SkiaSharp.SKColors.Blue, SkiaSharp.SKColors.Yellow };
+    using (var stream = File.Create(input))
+        new WebpAnimation(new byte[6], [400, 400, 400]).Write(stream, new(48, 24), 100, i =>
+        {
+            pixels.Erase(colors[i]);
+            return pixels;
+        });
+    var animation = await VideoConversionSource.OpenAsync(input, workspace, CancellationToken.None);
+    var result = Path.ChangeExtension(input, ".gif");
+    var options = new RecordingExportOptions(RecordingExportFormat.Gif, 10, animation.Size,
+        new(TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(730)));
+    await RecordingExporter.ExportAsync(animation.Path, result, options, animation.Size, animation.Duration, null, default, animation);
+    using var codec = SkiaSharp.SKCodec.Create(result);
+    if (codec.FrameCount != 6) throw new InvalidOperationException("裁剪跨帧时 GIF 帧数错误。");
+    for (var i = 0; i < 6; i++)
+        if (codec.GetPixels(pixels.Info, pixels.GetPixels(), new SkiaSharp.SKCodecOptions(i, -1)) != SkiaSharp.SKCodecResult.Success ||
+            pixels.GetPixel(24, 12) != colors[i / 3])
+            throw new InvalidOperationException($"裁剪跨帧时 GIF 第 {i + 1} 帧颜色错误。");
+
+    using var cancel = new CancellationTokenSource();
+    var cancelled = Path.Combine(workspace.SessionDirectory, "cancelled.gif");
+    try
+    {
+        await RecordingExporter.ExportAsync(animation.Path, cancelled, options, animation.Size, animation.Duration,
+            new CancelAtFirstProgress(cancel), cancel.Token, animation);
+        throw new InvalidOperationException("取消导出 GIF 后仍然成功。");
+    }
+    catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+    if (File.Exists(cancelled) || Directory.EnumerateFiles(workspace.SessionDirectory, ".tbox-palette-*").Any() || !File.Exists(animation.Path))
+        throw new InvalidOperationException("取消导出 GIF 后未清理临时文件或丢失原始素材。");
+}
+if (Directory.EnumerateFiles(output, ".tbox-palette-*").Any())
+    throw new InvalidOperationException("成功导出 GIF 后遗留临时调色板。");
+
 var importedChecks = new List<object>();
 foreach (var input in new[] { source, gif, webp })
 {
@@ -218,4 +265,9 @@ static async Task<(int Width, int Height, int Frames)> Probe(string path)
     if (process.ExitCode != 0 || !size.Success) throw new InvalidOperationException("无法解码导出结果：" + await log);
     int width = int.Parse(size.Groups[1].Value), height = int.Parse(size.Groups[2].Value);
     return (width, height, (int)(bytes / (width * height * 4L)));
+}
+
+sealed class CancelAtFirstProgress(CancellationTokenSource cancellation) : IProgress<double>
+{
+    public void Report(double value) => cancellation.Cancel();
 }

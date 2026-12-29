@@ -68,6 +68,8 @@ public sealed record RecognitionResult(string Text, IReadOnlyList<RecognizedLine
 // Platform code owns permission prompts and all interaction with the operating system.
 public interface IPlatformServices : IDisposable
 {
+    // Metadata change time is distinct from last write time, which a replacement can preserve.
+    DateTime? FileChangeTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => null;
     bool HasScreenPermission { get; }
     bool RequestScreenPermission();
     void OpenScreenPermissionSettings();

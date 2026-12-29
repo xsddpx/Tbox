@@ -105,7 +105,7 @@ public sealed class PinnedWindow : Window
         };
     }
 
-    internal (SavedPin State, Picture Snapshot) PrepareUpgradeSnapshot()
+    internal (SavedPin State, Picture.PngSnapshot Snapshot) PrepareUpgradeSnapshot()
     {
         if (!_text.Commit()) throw new InvalidOperationException(AnnotationTextEditor.OverflowMessage);
         Editor.FinishPolyline();
@@ -115,7 +115,7 @@ public sealed class PinnedWindow : Window
         var bounds = ReadZoomGeometry(handle, _controller.Platform.DesktopUnitsPerDip(handle));
         var state = new SavedPin(bounds, _pixelsPerUnit, _zoomScale, Region,
             AnnotationSnapshotData.From(Editor.Document.Snapshot()), IsVisible, Picture.CachePath);
-        return (state, Picture.Clone());
+        return (state, new Picture.PngSnapshot(Picture));
     }
 
     internal PinSessionImage SnapshotForUpgrade()

@@ -20,7 +20,8 @@ internal sealed class FakeQuickLook : IQuickLookSource
     public void Stop() => Activated = null;
     public bool Paused { set => IsPaused = value; }
     public nint PreviewWindow { set { } }
-    public Task<QuickLookSelection?> ReadSelectionAsync(nint window, CancellationToken cancellationToken) => Task.FromResult(Selection);
+    public Task<QuickLookSelection?>? PendingSelection { get; set; }
+    public Task<QuickLookSelection?> ReadSelectionAsync(nint window, CancellationToken cancellationToken) => PendingSelection ?? Task.FromResult(Selection);
     public Task<IReadOnlyList<string>> ReadFolderAsync(nint window, CancellationToken cancellationToken) => Task.FromResult(Folder);
     public QuickLookMonitor MonitorOf(nint window) => new(new DesktopPlacement(0, 0, 1920, 1080), 1);
     public void BringToForeground(nint window) { }

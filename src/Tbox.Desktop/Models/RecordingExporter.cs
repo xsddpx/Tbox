@@ -12,22 +12,42 @@ public static class RecordingExporter
 
     private static string Seconds(TimeSpan value) => value.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
 
-    public static IReadOnlyList<string> Arguments(string source, string destination, RecordingExportOptions options, bool recording = true)
+    private static List<string> InputArguments(string source, RecordingExportOptions options)
     {
         var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-protocol_whitelist", "file,pipe" };
-        // Input seeking keeps long recordings fast; -t then bounds the decoded length.
         if (options.Range.Start > TimeSpan.Zero) args.AddRange(["-ss", Seconds(options.Range.Start)]);
-        args.AddRange(["-i", source, "-t", Seconds(options.Range.Length)]);
+        if (options.Format == RecordingExportFormat.Gif)
+        {
+            // Preserve a frame that spans the start of a cut. The fps filter samples from time zero.
+            if (options.Range.Start > TimeSpan.Zero) args.Add("-noaccurate_seek");
+            args.AddRange(["-threads", "4", "-filter_threads", "4", "-filter_complex_threads", "4"]);
+        }
+        args.AddRange(["-i", source]);
+        return args;
+    }
+
+    internal static (IReadOnlyList<string> Analyze, IReadOnlyList<string> Encode) GifArguments(
+        string source, string destination, string palette, RecordingExportOptions options)
+    {
+        // A split feeds paletteuse the whole video while it waits for the last frame of palettegen.
+        // Instead both passes sample the same bounded interval. QTRLE preserves the 16x16 palette including alpha.
+        var frames = Math.Max(1, Math.Round(options.Range.Length.TotalSeconds * options.FramesPerSecond, MidpointRounding.AwayFromZero));
+        var filter = FormattableString.Invariant($"fps={options.FramesPerSecond}:start_time=0:eof_action=pass,trim=end_frame={frames:0},scale={options.Size.Width}:{options.Size.Height}:flags=lanczos");
+        var input = InputArguments(source, options);
+        return (
+            [.. input, "-an", "-map", "0:V:0", "-vf", $"{filter},palettegen=stats_mode=full", "-c:v", "qtrle", "-pix_fmt", "argb", palette],
+            [.. input, "-i", palette, "-an", "-filter_complex", $"[0:V:0]{filter}[base];[base][1:V:0]paletteuse=dither=sierra2_4a[out]",
+                "-loop", "0", "-map", "[out]", "-progress", "pipe:1", "-nostats", destination]);
+    }
+
+    private static IReadOnlyList<string> VideoArguments(string source, string destination, RecordingExportOptions options, bool recording)
+    {
+        var args = InputArguments(source, options);
+        args.AddRange(["-t", Seconds(options.Range.Length)]);
         var scale = $"scale={options.Size.Width}:{options.Size.Height}:flags=lanczos";
         var fps = "fps=" + options.FramesPerSecond.ToString(CultureInfo.InvariantCulture);
         switch (options.Format)
         {
-            case RecordingExportFormat.Gif:
-                // Include colors that appear only in the final sampled frame.
-                args.AddRange(["-an", "-filter_complex", $"[0:V:0]{fps},{scale},split[base][palette_source];[palette_source]palettegen=stats_mode=full[palette];" +
-                    "[base][palette]paletteuse=dither=sierra2_4a[out]", "-loop", "0"]);
-                args.AddRange(["-map", "[out]"]);
-                break;
             case RecordingExportFormat.WebP:
                 args.AddRange(["-map", "0:V:0", "-an", "-vf", $"{fps},{scale}", "-c:v", "libwebp_anim", "-quality", "80", "-loop", "0"]);
                 break;
@@ -39,7 +59,7 @@ public static class RecordingExporter
                 args.AddRange(["-b:v", bitrate.ToString(CultureInfo.InvariantCulture), "-g", (options.FramesPerSecond * 2).ToString(CultureInfo.InvariantCulture),
                     "-map", "0:a:0?", "-c:a", recording ? "copy" : "aac", "-movflags", "+faststart"]);
                 break;
-            default: throw new ArgumentOutOfRangeException(nameof(options), "宫格图通过逐帧截取生成。");
+            default: throw new ArgumentOutOfRangeException(nameof(options));
         }
         args.AddRange(["-progress", "pipe:1", "-nostats", destination]); return args;
     }
@@ -92,14 +112,40 @@ public static class RecordingExporter
     private static async Task TranscodeAsync(string source, string destination, RecordingExportOptions options, IProgress<double>? progress,
         CancellationToken cancellationToken, bool recording)
     {
-        var length = options.Range.Length;
-        using var process = Start(Arguments(source, destination, options, recording));
+        cancellationToken.ThrowIfCancellationRequested();
+        if (options.Format != RecordingExportFormat.Gif)
+        {
+            await EncodeAsync(VideoArguments(source, destination, options, recording), options.Range.Length, progress, 0, cancellationToken);
+            return;
+        }
+
+        var palette = Path.Combine(Path.GetDirectoryName(destination)!, $".tbox-palette-{Guid.NewGuid():N}.mov");
+        try
+        {
+            var (analyze, encode) = GifArguments(source, destination, palette, options);
+            using (var process = Start(analyze))
+                await RunAsync(process, () => process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, cancellationToken), cancellationToken);
+            progress?.Report(.4);
+            cancellationToken.ThrowIfCancellationRequested();
+            await EncodeAsync(encode, options.Range.Length, progress, .4, cancellationToken);
+        }
+        finally
+        {
+            try { File.Delete(palette); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task EncodeAsync(IReadOnlyList<string> arguments, TimeSpan length, IProgress<double>? progress, double start,
+        CancellationToken cancellationToken)
+    {
+        using var process = Start(arguments);
         await RunAsync(process, async () =>
         {
             while (await process.StandardOutput.ReadLineAsync(cancellationToken) is { } line)
                 if (line.StartsWith("out_time_us=", StringComparison.Ordinal) && length > TimeSpan.Zero &&
                     long.TryParse(line.AsSpan(12), NumberStyles.Integer, CultureInfo.InvariantCulture, out var micros))
-                    progress?.Report(Math.Clamp(micros / (length.TotalMilliseconds * 1000), 0, .99));
+                    progress?.Report(start + (1 - start) * Math.Clamp(micros / (length.TotalMilliseconds * 1000), 0, .99));
         }, cancellationToken);
     }
 

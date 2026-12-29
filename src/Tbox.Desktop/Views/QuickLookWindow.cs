@@ -97,9 +97,19 @@ internal sealed class QuickLookWindow : Window
         // A focused button clicks on that release, so it must never reach one.
         AddHandler(KeyUpEvent, (_, e) => { if (e.Key == Key.Space && !_dialogOpen) e.Handled = true; }, RoutingStrategies.Tunnel);
         Opened += (_, _) => KeepCaptionButtonsUnfocused();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && _preview is QuickLookImage image)
+                image.SetMinimized(WindowState == WindowState.Minimized);
+        };
         Deactivated += (_, _) =>
         {
-            if (_controller.Settings.QuickLook.CloseAfterLosingFocus && !_dialogOpen && IsVisible) Dispatcher.UIThread.Post(Dismiss);
+            if (!_controller.Settings.QuickLook.CloseAfterLosingFocus || _dialogOpen || !IsVisible) return;
+            var revision = _revision;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (revision == _revision && !IsActive && !_dialogOpen) Dismiss();
+            });
         };
         Closing += (_, e) =>
         {
@@ -108,9 +118,7 @@ internal sealed class QuickLookWindow : Window
         };
         Closed += (_, _) =>
         {
-            CancelAndDispose(ref _folderRead);
-            CancelAndDispose(ref _loading);
-            ClearPreview();
+            ReleaseSelection();
             var cleanup = _videoCleanup;
             var engineTask = _engineTask;
             var engine = _engine;
@@ -150,11 +158,13 @@ internal sealed class QuickLookWindow : Window
     // Peek's Toggle: a second activation switches to a newly selected single file, otherwise closes.
     internal async Task ToggleAsync(nint foreground)
     {
-        if (_toggling) return;
+        if (_toggling || _dialogOpen || _controller.IsQuitting) return;
+        var revision = _revision;
         _toggling = true;
         try
         {
             var selection = foreground == Handle ? null : await _source.ReadSelectionAsync(foreground, CancellationToken.None);
+            if (revision != _revision || _dialogOpen || _controller.IsQuitting) return;
             // A minimized window (Show desktop, the minimize button) counts as closed, so the key opens it again.
             var open = IsVisible && WindowState != WindowState.Minimized;
             AppLog.Write($"QuickLook toggle: open={open} state={WindowState} items={selection?.Items.Count ?? 0}");
@@ -245,7 +255,9 @@ internal sealed class QuickLookWindow : Window
             for (var attempt = 0; ; attempt++)
             {
                 preview = Fallback(preview, context);
-                Place(monitor, await preview.MeasureAsync(token), preview.EffectivePixels);
+                var fallbackSize = await preview.MeasureAsync(token);
+                if (revision != _revision) return;
+                Place(monitor, fallbackSize, preview.EffectivePixels);
                 try { await preview.LoadAsync(token); break; }
                 catch (Exception next) when (next is not OperationCanceledException)
                 {
@@ -283,6 +295,7 @@ internal sealed class QuickLookWindow : Window
         try
         {
             await next.MeasureAsync(token);
+            if (revision != _revision) return;
             await next.LoadAsync(token);
         }
         catch (Exception error) when (error is not OperationCanceledException)
@@ -373,11 +386,21 @@ internal sealed class QuickLookWindow : Window
 
     internal void Dismiss()
     {
-        CancelAndDispose(ref _folderRead); CancelAndDispose(ref _loading); _revision++;
-        // Hiding releases the preview so the file is not held open.
-        ClearPreview();
+        ReleaseSelection();
         CloseInfoBar(keepOpen: true);
         if (IsVisible) Hide();
+        UpdateTitle();
+    }
+
+    private void ReleaseSelection()
+    {
+        _revision++;
+        CancelAndDispose(ref _folderRead);
+        CancelAndDispose(ref _loading);
+        ClearPreview();
+        // The window is reused for the entire session. Drop even the list capacity of a large folder.
+        _items = new QuickLookNavigator([]);
+        _source.PreviewWindow = 0;
     }
 
     private void ClearPreview()
@@ -491,6 +514,7 @@ internal sealed class QuickLookWindow : Window
         if (_items.Current is not { } path) return;
         // Peek means to skip folders here; only files are deleted.
         if (!File.Exists(path)) return;
+        var revision = _revision;
         _dialogOpen = true;
         try
         {
@@ -501,11 +525,15 @@ internal sealed class QuickLookWindow : Window
                 if (!answer) return;
                 if (dialog.DontAskAgain) await _controller.SetQuickLookAsync(_controller.Settings.QuickLook with { ConfirmFileDelete = false });
             }
+            if (revision != _revision) return;
+            revision = ++_revision;
             _loading?.Cancel(); ClearPreview();
             try { await _videoCleanup.WaitAsync(TimeSpan.FromSeconds(5)); }
             catch (TimeoutException) { }
             catch (Exception cleanupError) { AppLog.Write("QuickLook video cleanup before delete: " + cleanupError.GetType().Name); }
+            if (revision != _revision) return;
             var (deleted, error) = await _source.DeleteAsync(path, Handle);
+            if (revision != _revision) return;
             if (!deleted)
             {
                 if (error is not null) ShowInfoBar($"无法删除“{Path.GetFileName(path)}”。 {error}");

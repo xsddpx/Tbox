@@ -183,6 +183,22 @@ public sealed class ImagePreviewTests
         preview.Render(window); preview.Save(Path.Combine(directory, name + ".png"));
     }
 
+    [AvaloniaFact]
+    public async Task ReplacedFileCannotBeOpenedFromAStaleRecentThumbnail()
+    {
+        using var cache = new Cache();
+        using var scope = new Scope(cache.Directory);
+        var path = Assert.Single(await cache.FilesAsync(1));
+        var saved = File.GetLastWriteTimeUtc(path);
+        var bytes = File.ReadAllBytes(path);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(path, bytes);
+        File.SetLastWriteTimeUtc(path, saved);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => scope.Controller.OpenCachedAsync(path));
+        Assert.Empty(scope.Lifetime.Windows.OfType<ImageResultWindow>());
+        Assert.Equal(bytes, File.ReadAllBytes(path));
+    }
+
     private sealed class Cache : IDisposable
     {
         public string Directory { get; } = Path.Combine(Path.GetTempPath(), "tbox-preview-" + Guid.NewGuid().ToString("N"));

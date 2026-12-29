@@ -50,7 +50,7 @@ internal static partial class CaptureFrameStore
 
     // An index read must never delete a completed record. A lock, malformed metadata or
     // a newer file format may be recoverable on a later read.
-    public static (List<CaptureFrameEntry> Entries, bool Skipped) LoadIndex(string root)
+    public static (List<CaptureFrameEntry> Entries, bool Skipped) LoadIndex(string root, IReadOnlySet<string>? known = null)
     {
         var entries = new List<CaptureFrameEntry>();
         var skipped = false;
@@ -68,8 +68,9 @@ internal static partial class CaptureFrameStore
                     if (Directory.GetLastWriteTimeUtc(directory) < interruptedBefore) TryDelete(directory);
                     continue;
                 }
-                if (!RecordName().IsMatch(name)) continue;
-                var file = JsonSerializer.Deserialize<CaptureFrameFile>(File.ReadAllBytes(Path.Combine(directory, MetadataFile)), Options)
+                if (!RecordName().IsMatch(name) || known?.Contains(directory) == true) continue;
+                using var metadata = File.OpenRead(Path.Combine(directory, MetadataFile));
+                var file = JsonSerializer.Deserialize<CaptureFrameFile>(metadata, Options)
                     ?? throw new JsonException();
                 if (file.Version != FormatVersion || file.Displays is not { Length: > 0 } || file.Selection is null || file.Annotations is null ||
                     file.CapturedUtc == default || file.Displays.Any(display => display is null) ||

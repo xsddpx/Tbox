@@ -88,6 +88,7 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
     private readonly Image _image = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private Bitmap? _still;
     private CancellationTokenSource? _playbackStop;
+    private TaskCompletionSource? _resume;
     internal Task Playback { get; private set; } = Task.CompletedTask;
     private (int Width, int Height) _pixels;
     private bool _systemCodec;
@@ -100,9 +101,13 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
         if (await Context.Source.ReadImageSizeAsync(Path, cancellationToken) is { } size) { _pixels = size; _systemCodec = true; }
         else
         {
-            using var codec = SKCodec.Create(Path) ?? throw new InvalidDataException("无法读取图片。");
-            _pixels = (codec.Info.Width, codec.Info.Height);
+            _pixels = await Task.Run(() =>
+            {
+                using var codec = SKCodec.Create(Path) ?? throw new InvalidDataException("无法读取图片。");
+                return (codec.Info.Width, codec.Info.Height);
+            }, cancellationToken);
         }
+        cancellationToken.ThrowIfCancellationRequested();
         // Peek shows images at most at 100%: their pixels divided by the display scale.
         _image.MaxWidth = _pixels.Width / Context.Scale; _image.MaxHeight = _pixels.Height / Context.Scale;
         View = new Panel { Children = { _image } };
@@ -150,6 +155,16 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
         _image.Source = bitmap;
     }
 
+    internal void SetMinimized(bool minimized)
+    {
+        if (minimized) _resume ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        else
+        {
+            _resume?.TrySetResult();
+            _resume = null;
+        }
+    }
+
     private async Task PlayAsync(QuickLookAnimation animation, CancellationTokenSource stop)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -160,6 +175,12 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
             var frame = animation.First;
             while (!token.IsCancellationRequested)
             {
+                while (_resume is { } resume)
+                {
+                    await resume.Task.WaitAsync(token);
+                    token.ThrowIfCancellationRequested();
+                    due = clock.Elapsed;
+                }
                 _image.Source = frame.Bitmap;
                 due += frame.Duration;
                 frame = await animation.NextAsync(token);

@@ -20,6 +20,13 @@ public sealed class WindowsPlatformServices : IPlatformServices
 {
     private readonly SemaphoreSlim _recognitionLock = new(1, 1);
     private WindowsHotkeys? _hotkeys;
+    public DateTime? FileChangeTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+    {
+        if (!NativeMethods.GetFileInformationByHandleEx(handle, 0, out var info, (uint)Marshal.SizeOf<NativeMethods.FileBasicInfo>())
+            || info.ChangeTime <= 0 || info.ChangeTime > DateTime.MaxValue.Ticks - DateTime.FromFileTimeUtc(0).Ticks) return null;
+        return DateTime.FromFileTimeUtc(info.ChangeTime);
+    }
+
     public bool HasScreenPermission => true;
     public bool SupportsNewFolderWithSelection => true;
     public IWindowTopmost CreateWindowTopmost() => new WindowsWindowTopmost();

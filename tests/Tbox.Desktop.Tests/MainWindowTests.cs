@@ -739,6 +739,29 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
+    public async Task ClosingSeveralPinsSharesOneCleanupAndShutdownDoesNotStartAnother()
+    {
+        var scope = new Scope(new FakePlatform { HasScreenPermission = true });
+        var controller = scope.Controller;
+        Task cleanup;
+        using (scope)
+        {
+            using var picture = Picture.FromPixels([10, 20, 30, 255], 1, 1);
+            for (var i = 0; i < 3; i++) await controller.PinPictureAsync(picture);
+            await controller.CachePruning;
+            var pins = scope.Lifetime.Windows.OfType<PinnedWindow>().ToArray();
+            Assert.Equal(3, pins.Length);
+            pins[0].Close();
+            cleanup = controller.CachePruning;
+            Assert.False(cleanup.IsCompleted);
+            pins[1].Close();
+            Assert.Same(cleanup, controller.CachePruning);
+            await cleanup;
+        }
+        Assert.Same(cleanup, controller.CachePruning);
+    }
+
+    [AvaloniaFact]
     public void EmptyCacheExplainsWhereCapturesWillAppear()
     {
         var directory = Path.Combine(Path.GetTempPath(), "tbox-main-empty-" + Guid.NewGuid().ToString("N"));

@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
 
 namespace Tbox.Core;
 
@@ -10,12 +12,15 @@ public sealed class CaptureCache
     public static readonly TimeSpan DefaultMaximumAge = TimeSpan.FromDays(30);
 
     private readonly Func<DateTime> _getLocalNow;
+    private readonly Func<SafeFileHandle, DateTime?>? _changeTimeUtc;
+    private readonly ConcurrentDictionary<string, DateTime> _verified = new(StringComparer.Ordinal);
 
     public string DirectoryPath { get; }
 
-    public CaptureCache(string directoryPath)
+    public CaptureCache(string directoryPath, Func<SafeFileHandle, DateTime?>? changeTimeUtc = null)
         : this(directoryPath, () => DateTime.Now)
     {
+        _changeTimeUtc = changeTimeUtc;
     }
 
     internal CaptureCache(string directoryPath, Func<DateTime> getLocalNow)
@@ -95,15 +100,34 @@ public sealed class CaptureCache
 
     public string? GetLatestFilePath() => GetRecentFiles(1).FirstOrDefault()?.FullName;
 
-    public IReadOnlyList<FileInfo> GetRecentFiles(int count)
+    public IReadOnlyList<FileInfo> GetRecentFiles(int count, CancellationToken cancellationToken = default)
     {
         if (count < 1) throw new ArgumentOutOfRangeException(nameof(count));
         return ManagedFiles()
             .OrderByDescending(item => item.LastWriteUtc)
             .ThenByDescending(item => item.Info.Name, StringComparer.Ordinal)
+            .Where(item => MatchesReceipt(item, cancellationToken))
+            .DistinctBy(item => item.Info.FullName, StringComparer.Ordinal)
             .Take(count)
             .Select(item => item.Info)
             .ToList();
+    }
+
+    // A thumbnail may remain visible after another application replaced its file.
+    // Validate the bytes actually returned to preview, copy and pin.
+    public byte[] ReadCapture(string filePath)
+    {
+        var path = ValidateCacheFilePath(filePath);
+        var candidates = ManagedFiles().Where(item => item.Info.FullName == path).ToArray();
+        if (candidates.Length == 0) throw new FileNotFoundException("截图已被移动或替换。", path);
+        using var stream = File.OpenRead(path);
+        if (stream.Length != candidates[0].Length || stream.Length > Array.MaxLength)
+            throw new FileNotFoundException("截图内容已改变。", path);
+        var png = GC.AllocateUninitializedArray<byte>((int)stream.Length);
+        stream.ReadExactly(png);
+        var digest = Convert.ToHexString(SHA256.HashData(png));
+        if (!candidates.Any(item => item.Digest == digest)) throw new FileNotFoundException("截图内容已改变。", path);
+        return png;
     }
 
     // A separate, empty receipt per capture keeps the original PNG and path unchanged. Keeping
@@ -146,6 +170,31 @@ public sealed class CaptureCache
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
         }
         return files;
+    }
+
+    private bool MatchesReceipt(ManagedFile capture, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            using var input = File.OpenRead(capture.Info.FullName);
+            if (input.Length != capture.Length) return false;
+            // Limit reuse to stable high-resolution file versions. The receipt name also
+            // includes the path, length, write time and expected digest. Reads and deletes
+            // always verify their own bytes independently of this directory-listing cache.
+            var changed = _changeTimeUtc?.Invoke(input.SafeFileHandle);
+            var reusable = changed is { } stamp && stamp.Ticks % TimeSpan.TicksPerSecond != 0 &&
+                stamp < DateTime.UtcNow.AddSeconds(-2);
+            if (reusable && _verified.TryGetValue(capture.Receipt.Name, out var known) && known == changed) return true;
+            if (Convert.ToHexString(SHA256.HashData(input)) != capture.Digest) return false;
+            if (reusable && _changeTimeUtc!(input.SafeFileHandle) == changed)
+            {
+                if (_verified.Count >= DefaultMaximumFileCount * 2) _verified.Clear();
+                _verified[capture.Receipt.Name] = changed!.Value;
+            }
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static bool DeleteIfUnchanged(ManagedFile capture)
@@ -193,9 +242,15 @@ public sealed class CaptureCache
             var timeOrder = b.LastWriteUtc.CompareTo(a.LastWriteUtc);
             return timeOrder != 0 ? timeOrder : StringComparer.Ordinal.Compare(b.Info.Name, a.Info.Name);
         });
+        // When the directory is over quota, a same-size replacement must never displace
+        // an older capture. Under quota only expired candidates need a content check.
+        var retainedBytes = entries.Sum(entry => entry.Length);
+        if (entries.Count > maximumFileCount || retainedBytes > maximumTotalBytes)
+        {
+            entries.RemoveAll(entry => !MatchesReceipt(entry));
+            retainedBytes = entries.Sum(entry => entry.Length);
+        }
         var retainedCount = entries.Count;
-        long retainedBytes = 0;
-        foreach (var entry in entries) retainedBytes += entry.Length;
         var cutoff = DateTime.UtcNow - (maximumAge ?? DefaultMaximumAge);
         var removed = 0;
 

@@ -159,6 +159,50 @@ public sealed class CaptureCacheTests
     }
 
     [Fact]
+    public async Task LookupRechecksAChangedFileVersionAndNeverTrustsAListingForReadsOrDeletes()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var stamp = new DateTime(2020, 1, 1, 0, 0, 0, 123, DateTimeKind.Utc);
+            var cache = new CaptureCache(directory, _ => stamp);
+            var path = await cache.SaveAsync(new byte[] { 1, 2, 3 });
+            Assert.Equal(path, cache.GetLatestFilePath());
+            Assert.Equal(new byte[] { 1, 2, 3 }, cache.ReadCapture(path));
+            var modified = File.GetLastWriteTimeUtc(path);
+            File.WriteAllBytes(path, [7, 8, 9]);
+            File.SetLastWriteTimeUtc(path, modified);
+            Assert.Throws<FileNotFoundException>(() => cache.ReadCapture(path));
+            stamp = stamp.AddTicks(1);
+            Assert.Null(cache.GetLatestFilePath());
+            Assert.False(cache.Delete(path));
+            Assert.Equal(new byte[] { 7, 8, 9 }, File.ReadAllBytes(path));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public async Task SameSizeAndTimestampReplacementNeverAppearsOrDisplacesAnOlderCapture()
+    {
+        var directory = CreateTemporaryDirectory();
+        try
+        {
+            var cache = new CaptureCache(directory);
+            var first = await cache.SaveAsync(new byte[] { 1, 2, 3 });
+            var changed = await cache.SaveAsync(new byte[] { 4, 5, 6 });
+            var saved = File.GetLastWriteTimeUtc(changed);
+            File.WriteAllBytes(changed, [9, 8, 7]);
+            File.SetLastWriteTimeUtc(changed, saved);
+
+            Assert.Equal(first, new CaptureCache(directory).GetLatestFilePath());
+            Assert.Equal(0, cache.Prune(maximumFileCount: 1, maximumTotalBytes: 3));
+            Assert.Equal(first, Assert.Single(cache.GetRecentFiles(2)).FullName);
+            Assert.Equal(new byte[] { 9, 8, 7 }, File.ReadAllBytes(changed));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
     public async Task PruneHonorsLimitsAndKeepsProtectedCaptures()
     {
         var directory = CreateTemporaryDirectory();

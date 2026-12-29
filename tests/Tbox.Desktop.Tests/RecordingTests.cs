@@ -1,3 +1,4 @@
+using Avalonia.LogicalTree;
 using Tbox.Core;
 using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
@@ -7,6 +8,78 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class RecordingTests
 {
+#if WINDOWS
+    // The Windows test payload carries LibVLC. Decode into a private buffer and never open a native video window.
+    [Avalonia.Headless.XUnit.AvaloniaFact]
+    public async Task PlaybackStopsOnImmediatePageSwitchAndWhenAClipEndsBeforeTheFirstTick()
+    {
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "assets", "media-test", "fixture.mp4")))
+            repository = repository.Parent;
+        var path = Path.Combine(Assert.IsType<DirectoryInfo>(repository).FullName, "assets", "media-test", "fixture.mp4");
+        using var temp = new TemporaryDirectory();
+        using var controller = new DesktopController(new FakePlatform(), () => { }, Path.Combine(temp.Path, "settings.json"));
+        var duration = TimeSpan.FromSeconds(2);
+        var source = new VideoConversionSource(path, "fixture.mp4", new(320, 240), duration, 10, false, false);
+        var editor = new Views.VideoConversionEditor(controller, new RecordingWorkspace(temp.Path), source, () => { }, () => Task.CompletedTask);
+        var buffer = System.Runtime.InteropServices.Marshal.AllocHGlobal(320 * 240 * 4);
+        using var ended = new ManualResetEventSlim();
+        try
+        {
+            editor.Start();
+            await editor.PlaybackInitialization;
+            var player = Assert.Single(editor.GetLogicalDescendants().OfType<LibVLCSharp.Avalonia.VideoView>()).MediaPlayer;
+            Assert.NotNull(player);
+            player.SetVideoFormat("RV32", 320, 240, 320 * 4);
+            player.SetVideoCallbacks((_, planes) =>
+            {
+                System.Runtime.InteropServices.Marshal.WriteIntPtr(planes, buffer);
+                return IntPtr.Zero;
+            }, null, (_, _) => { });
+            player.EndReached += (_, _) => ended.Set();
+            await editor.TogglePlaybackAsync();
+            Assert.True(editor.PlaybackTimerRunning);
+            editor.Pause();
+            Assert.False(editor.PlaybackTimerRunning);
+            for (var i = 0; i < 100 && player.State != LibVLCSharp.Shared.VLCState.Paused; i++) await Task.Delay(20);
+            Assert.Equal(LibVLCSharp.Shared.VLCState.Paused, player.State);
+
+            await editor.TogglePlaybackAsync();
+            // Deliberately hold this UI turn until the decoder reaches the end.
+            Assert.True(ended.Wait(TimeSpan.FromSeconds(10)));
+            for (var i = 0; i < 100 && editor.PlaybackTimerRunning; i++) await Task.Delay(20);
+            Assert.False(editor.PlaybackTimerRunning);
+            Assert.Equal(duration, editor.Track.Position);
+        }
+        finally
+        {
+            await editor.ReleaseAsync(() => { });
+            System.Runtime.InteropServices.Marshal.FreeHGlobal(buffer);
+        }
+    }
+#endif
+
+    [Theory]
+    [InlineData(0, 200, 1, 1)]
+    [InlineData(120, 730, 10, 6)]
+    [InlineData(500, 1500, 15, 15)]
+    [InlineData(0, 650, 10, 7)]
+    public void GifUsesIndependentPassesWithIdenticalBoundedSampling(int start, int end, int fps, int frames)
+    {
+        var options = new RecordingExportOptions(RecordingExportFormat.Gif, fps, new(960, 540),
+            new(TimeSpan.FromMilliseconds(start), TimeSpan.FromMilliseconds(end)));
+        var (analyze, encode) = RecordingExporter.GifArguments("clip.mp4", "result.gif", "palette.mov", options);
+        var filter = Assert.Single(analyze, arg => arg.Contains("palettegen=", StringComparison.Ordinal));
+        var sampling = filter.Split(",palettegen=")[0];
+        Assert.Contains($"trim=end_frame={frames},", sampling);
+        Assert.Contains("palettegen=stats_mode=full", filter);
+        Assert.Contains(encode, arg => arg.Contains(sampling, StringComparison.Ordinal) && arg.Contains("paletteuse=", StringComparison.Ordinal));
+        Assert.DoesNotContain(analyze.Concat(encode), arg => arg.Contains("split[", StringComparison.Ordinal));
+        Assert.Equal("palette.mov", analyze[^1]);
+        Assert.Contains("palette.mov", encode);
+        Assert.Equal("result.gif", encode[^1]);
+    }
+
     [Fact]
     public void ImportPreservesShortAndMixedWebpFrameDelays()
     {
