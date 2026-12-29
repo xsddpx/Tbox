@@ -39,13 +39,10 @@ jobs:
   windows-media:
     uses: ./.github/workflows/windows-media.yml
 
-  test:
+  test-windows:
+    name: test (windows-latest)
     needs: windows-media
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-26]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,27 +51,21 @@ jobs:
         with:
           go-version-file: src/Tbox.SshNetwork/go.mod
           cache-dependency-path: src/Tbox.SshNetwork/go.sum
-      - name: Verify and install the macOS ARM64 SDK
-        if: runner.os == 'macOS'
-        run: bash scripts/ci-setup-macos-dotnet.sh
       - uses: actions/setup-dotnet@v4
-        if: runner.os != 'macOS'
         with:
           global-json-file: global.json
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
-        if: runner.os == 'Windows'
         with:
           name: windows-media-runtime
           path: TEMP/media-runtime/windows
       - name: Build cold and test Windows file dialogs
-        if: runner.os == 'Windows'
         timeout-minutes: 5
         run: ./scripts/test-windows-folders.ps1
       - name: Preserve Windows folder integration result
-        if: runner.os == 'Windows' && always()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-folder-verification
@@ -88,10 +79,50 @@ jobs:
       - name: Test SSH overlay helper
         working-directory: src/Tbox.SshNetwork
         run: go test -mod=readonly ./...
+      - name: Test Windows playback and exports
+        run: dotnet run --project tests/Tbox.MediaSmoke/Tbox.MediaSmoke.csproj -c Release -- assets/media-test/fixture.mp4 TEMP/media-smoke TEMP/media-runtime/windows/bin/ffmpeg.exe
+      - name: Test Windows package safeguards
+        shell: powershell
+        run: ./tests/windows/test-package-policy.ps1
+      # The package verifier runs both shared test suites before publishing its isolated payload.
+      - name: Test shared core and desktop and validate Windows MSIX
+        timeout-minutes: 15
+        shell: powershell
+        run: ./scripts/package-desktop-windows.ps1 -VerifyOnly
+      - name: Preserve Windows package verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package-verification
+          path: |
+            TEMP/windows-package/**/verification.json
+            TEMP/windows-package/**/media/result.json
+          if-no-files-found: ignore
+
+  test-macos:
+    name: test (macos-26)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: src/Tbox.SshNetwork/go.mod
+          cache-dependency-path: src/Tbox.SshNetwork/go.sum
+      - name: Verify and install the macOS ARM64 SDK
+        run: bash scripts/ci-setup-macos-dotnet.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release transaction safeguards
+        run: python -m unittest discover -s tests/release -v
+      - name: Test SSH overlay helper
+        working-directory: src/Tbox.SshNetwork
+        run: go test -mod=readonly ./...
       - name: Test shared core
         run: dotnet test tests/Tbox.Core.Tests/Tbox.Core.Tests.csproj -c Release
       - name: Build pinned OpenSSH receiver
-        if: runner.os == 'macOS'
         timeout-minutes: 12
         run: bash scripts/prepare-macos-openssh.sh
       - name: Test shared desktop
@@ -100,47 +131,21 @@ jobs:
           dotnet test tests/Tbox.Desktop.Tests/Tbox.Desktop.Tests.csproj -c Release
           --logger "console;verbosity=normal"
           --blame-hang --blame-hang-timeout 90s --blame-hang-dump-type none
-      - name: Test Windows playback and exports
-        if: runner.os == 'Windows'
-        run: dotnet run --project tests/Tbox.MediaSmoke/Tbox.MediaSmoke.csproj -c Release -- assets/media-test/fixture.mp4 TEMP/media-smoke TEMP/media-runtime/windows/bin/ffmpeg.exe
-      - name: Test Windows package safeguards
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./tests/windows/test-package-policy.ps1
-      - name: Validate shared Windows MSIX payload
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: ./scripts/package-desktop-windows.ps1 -VerifyOnly
-      - name: Preserve Windows package verification reports
-        if: runner.os == 'Windows' && always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-package-verification
-          path: |
-            TEMP/windows-package/**/verification.json
-            TEMP/windows-package/**/media/result.json
-          if-no-files-found: ignore
       - name: Prepare macOS media dependencies
-        if: runner.os == 'macOS'
         shell: bash
         run: |
           command -v pkg-config || brew install pkgconf
           bash scripts/prepare-macos-media.sh
       - name: Test macOS playback and exports
-        if: runner.os == 'macOS'
         run: dotnet run --project tests/Tbox.MediaSmoke/Tbox.MediaSmoke.csproj -c Release -- assets/media-test/fixture.mp4 TEMP/media-smoke TEMP/media-runtime/FFmpeg/bin/ffmpeg TEMP/media-runtime/VLC
       - name: Test macOS folder panel ownership and compile system bridge
-        if: runner.os == 'macOS'
         shell: bash
         run: bash tests/macos/test-folder-panel-policy.sh
       - name: Test macOS local install destination
-        if: runner.os == 'macOS'
         run: bash tests/macos/test-install-destination.sh
       - name: Test macOS signing safeguards
-        if: runner.os == 'macOS'
         run: bash tests/macos/test-signing-policy.sh
       - name: Test macOS global shortcut conflicts across processes
-        if: runner.os == 'macOS'
         timeout-minutes: 2
         run: bash tests/macos/test-hotkey-registration.sh
 

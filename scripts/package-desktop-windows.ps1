@@ -50,7 +50,11 @@ try {
     try {
         Invoke-Checked python @('scripts/verify-windows-media.py')
         Invoke-Checked dotnet @('test', 'tests/Tbox.Core.Tests/Tbox.Core.Tests.csproj', '-c', 'Release')
-        Invoke-Checked dotnet @('test', 'tests/Tbox.Desktop.Tests/Tbox.Desktop.Tests.csproj', '-c', 'Release')
+        $desktopTests = @('test', 'tests/Tbox.Desktop.Tests/Tbox.Desktop.Tests.csproj', '-c', 'Release')
+        if ($VerifyOnly) {
+            $desktopTests += @('--logger', 'console;verbosity=normal', '--blame-hang', '--blame-hang-timeout', '90s', '--blame-hang-dump-type', 'none')
+        }
+        Invoke-Checked dotnet $desktopTests
         Invoke-Checked dotnet @('run', '--project', 'tests/Tbox.ClipboardSmoke/Tbox.ClipboardSmoke.csproj', '-c', 'Release')
         Invoke-Checked dotnet @('publish', $project, '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
             '-p:TboxWindows=true', '-p:PublishSingleFile=false', '-p:DebugType=None', '-p:DebugSymbols=false', '-o', $layout)
