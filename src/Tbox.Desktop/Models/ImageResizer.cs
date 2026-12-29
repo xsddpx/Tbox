@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using SkiaSharp;
 using Tbox.Core;
 
@@ -143,6 +144,8 @@ internal static class ImageResizer
         Stream output, CancellationToken token)
     {
         using var input = File.OpenRead(sourcePath);
+        RejectAnimatedPng(input);
+        input.Position = 0;
         var animation = WebpAnimation.Read(input);
         input.Position = 0;
         using var codec = SKCodec.Create(input) ?? throw new InvalidDataException("无法解码图片。");
@@ -192,6 +195,27 @@ internal static class ImageResizer
         return size;
     }
 
+    // Skia can report zero frames for APNG and successfully decode only the default image.
+    // acTL is a top-level PNG chunk preceding the first IDAT, never a substring of pixel data.
+    private static void RejectAnimatedPng(Stream input)
+    {
+        Span<byte> header = stackalloc byte[8];
+        if (input.Length < 8) return;
+        input.ReadExactly(header);
+        if (header[0] != 137 || !header[1..].SequenceEqual("PNG\r\n\u001a\n"u8)) return;
+        while (input.Position < input.Length)
+        {
+            input.ReadExactly(header);
+            var type = header[4..];
+            if (type.SequenceEqual("acTL"u8))
+                throw new InvalidDataException("暂不支持缩放动画 PNG，已保留原文件。");
+            if (type.SequenceEqual("IDAT"u8) || type.SequenceEqual("IEND"u8)) return;
+            var next = input.Position + BinaryPrimitives.ReadUInt32BigEndian(header) + 4L;
+            if (next > input.Length) throw new InvalidDataException("PNG 数据不完整，已保留原文件。");
+            input.Position = next;
+        }
+    }
+
     private static (int width, int height) OrientSize(int width, int height, SKEncodedOrigin origin) => origin switch
     {
         SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or SKEncodedOrigin.RightBottom or SKEncodedOrigin.LeftBottom
@@ -229,7 +253,6 @@ internal static class ImageResizer
                 canvas.Translate(h, w);
                 canvas.RotateDegrees(90);
                 canvas.Scale(-1, 1);
-                canvas.Translate(-w, 0);
                 break;
             case SKEncodedOrigin.LeftBottom:
                 canvas.Translate(0, w);

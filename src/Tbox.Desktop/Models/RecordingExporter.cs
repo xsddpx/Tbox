@@ -246,20 +246,11 @@ public static class RecordingExporter
     public static async Task SaveAtomicallyAsync(string source, string destination, CancellationToken cancellationToken)
     {
         if (Path.GetFullPath(source) == Path.GetFullPath(destination)) return;
-        var temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(destination))!, ".tbox-save-" + Guid.NewGuid().ToString("N"));
-        try
+        await AtomicFile.WriteAsync(destination, async (output, token) =>
         {
-            await using (var input = File.OpenRead(source))
-            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-                await input.CopyToAsync(output, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, destination, true);
-        }
-        finally
-        {
-            try { if (File.Exists(temporary)) File.Delete(temporary); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
-        }
+            await using var input = File.OpenRead(source);
+            await input.CopyToAsync(output, token);
+        }, cancellationToken);
     }
 
     private static void Kill(Process process)

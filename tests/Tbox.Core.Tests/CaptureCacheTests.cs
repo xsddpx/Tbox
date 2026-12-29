@@ -108,32 +108,54 @@ public sealed class CaptureCacheTests
     }
 
     [Fact]
-    public void LatestAndPruneUseFileTimesAcrossLegacyAndReadableNames()
+    public async Task OnlyRegisteredScreenshotsAppearAndExpireInAMixedFolder()
     {
         var directory = CreateTemporaryDirectory();
         try
         {
             var cache = new CaptureCache(directory);
-            var legacyPath = Path.Combine(directory, "202607131425300000000-deadbeef.png");
-            var readablePath = Path.Combine(directory, "2026-07-13_14-26-30.png");
-            File.WriteAllBytes(legacyPath, [1]);
-            File.WriteAllBytes(readablePath, [2]);
-            var now = DateTime.UtcNow;
-            File.SetLastWriteTimeUtc(legacyPath, now.AddMinutes(-2));
-            File.SetLastWriteTimeUtc(readablePath, now.AddMinutes(-1));
-
-            Assert.Equal(readablePath, cache.GetLatestFilePath());
-
-            var removed = cache.Prune(maximumFileCount: 1, maximumTotalBytes: 100);
-
-            Assert.Equal(1, removed);
-            Assert.False(File.Exists(legacyPath));
-            Assert.True(File.Exists(readablePath));
+            var names = new[] { "artwork-logo.png", "202607131425300000000-deadbeef.png", "2026-07-13_14-26-30.png" };
+            foreach (var name in names)
+            {
+                var path = Path.Combine(directory, name);
+                await File.WriteAllBytesAsync(path, [1, 2, 3, 4]);
+                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-40));
+                Assert.False(cache.Delete(path));
+            }
+            for (var i = 0; i < 200; i++)
+                File.WriteAllBytes(Path.Combine(directory, $"design-{i}.png"), [7]);
+            var capture = await cache.SaveAsync(new byte[] { 1, 2 });
+            var reopened = new CaptureCache(directory);
+            Assert.Equal(capture, Assert.Single(reopened.GetRecentFiles(4)).FullName);
+            Assert.Equal(0, reopened.Prune(maximumTotalBytes: 2));
+            Assert.Equal(1, reopened.Prune(maximumAge: TimeSpan.FromSeconds(-1)));
+            Assert.False(File.Exists(capture));
+            Assert.Equal(203, Directory.EnumerateFiles(directory, "*.png").Count());
+            foreach (var name in names)
+                Assert.Equal(new byte[] { 1, 2, 3, 4 }, File.ReadAllBytes(Path.Combine(directory, name)));
         }
-        finally
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReplacementAtTheSamePathIsNeverPrunedEvenWhenItsTimeAndSizeMatch(bool explicitDelete)
+    {
+        var directory = CreateTemporaryDirectory();
+        try
         {
-            Directory.Delete(directory, recursive: true);
+            var cache = new CaptureCache(directory);
+            var path = await cache.SaveAsync(new byte[] { 1, 2, 3 });
+            var saved = File.GetLastWriteTimeUtc(path);
+            await File.WriteAllBytesAsync(path, [9, 8, 7]);
+            File.SetLastWriteTimeUtc(path, saved);
+            if (explicitDelete) Assert.False(cache.Delete(path));
+            else Assert.Equal(0, cache.Prune(maximumTotalBytes: 1));
+            Assert.Equal(new byte[] { 9, 8, 7 }, File.ReadAllBytes(path));
+            Assert.Null(cache.GetLatestFilePath());
         }
+        finally { Directory.Delete(directory, true); }
     }
 
     [Fact]

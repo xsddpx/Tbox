@@ -584,10 +584,8 @@ public sealed class MainWindowTests
             var paths = new List<string>();
             for (var index = 0; index < 6; index++)
             {
-                var path = Path.Combine(directory, $"2026-11-08_12-00-0{index}.png");
-                using (var picture = DesktopController.RenderText($"capture {index}")) await File.WriteAllBytesAsync(path, picture.Png);
-                File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddMinutes(index - 10));
-                paths.Add(path);
+                using var picture = DesktopController.RenderText($"capture {index}");
+                paths.Add(await new CaptureCache(directory).SaveAsync(picture.Png));
             }
             var main = scope.Controller.Main;
             scope.Controller.ShowMain(); Layout(main);
@@ -612,20 +610,20 @@ public sealed class MainWindowTests
     }
 
     [AvaloniaFact]
-    public void RecentCapturesReuseOnlyUnchangedThumbnailsAndRecoverFromUnreadableFiles()
+    public async Task RecentCapturesReuseOnlyUnchangedThumbnailsAndRecoverFromUnreadableFiles()
     {
         var directory = Directory.CreateTempSubdirectory("tbox-recent-");
         try
         {
             using var scope = new Scope(new FakePlatform(), directory.FullName);
             var main = scope.Controller.Main;
-            var now = DateTime.UtcNow.AddHours(-1);
-            var paths = Enumerable.Range(0, 5).Select(i => Path.Combine(directory.FullName, $"capture-{i}.png")).ToArray();
-            void Write(int index, int minute, byte red)
+            var cache = new CaptureCache(directory.FullName);
+            var paths = new string[5];
+            async Task Write(int index, byte red)
             {
                 using var picture = Picture.FromPixels([0, 0, red, 255], 1, 1);
-                File.WriteAllBytes(paths[index], picture.Png);
-                File.SetLastWriteTimeUtc(paths[index], now.AddMinutes(minute));
+                if (paths[index] is { } previous) File.Delete(previous);
+                paths[index] = await cache.SaveAsync(picture.Png);
             }
             Bitmap[] Refresh()
             {
@@ -636,25 +634,26 @@ public sealed class MainWindowTests
                     .Select(image => Assert.IsType<Bitmap>(image.Source)).ToArray();
             }
 
-            for (var i = 0; i < 4; i++) Write(i, i, (byte)i);
+            for (var i = 0; i < 4; i++) await Write(i, (byte)i);
             scope.Controller.ShowMain();
             var initial = Refresh();
             Assert.Equal(4, initial.Length);
-            Write(4, 4, 4);
+            await Write(4, 4);
             var shifted = Refresh();
             Assert.Equal(paths.Skip(1).Reverse(), main.RecentPaths);
             Assert.Equal(initial.Take(3), shifted.Skip(1));
 
-            Write(4, 5, 99);
+            await Write(4, 99);
             var replaced = Refresh();
             Assert.NotSame(shifted[0], replaced[0]);
             Assert.Equal(shifted.Skip(1), replaced.Skip(1));
             using (var replacement = Picture.FromBitmap(replaced[0]))
                 Assert.Equal((byte)99, replacement.GetPixels()[2]);
 
-            File.WriteAllBytes(paths[4], [1, 2, 3]);
+            File.Delete(paths[4]);
+            paths[4] = await cache.SaveAsync(new byte[] { 1, 2, 3 });
             Assert.Equal(replaced.Skip(1), Refresh());
-            Write(4, 6, 42);
+            await Write(4, 42);
             Assert.Equal(4, Refresh().Length);
             File.Delete(paths[4]);
             var afterDelete = Refresh();

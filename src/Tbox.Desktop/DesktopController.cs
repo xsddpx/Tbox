@@ -959,11 +959,9 @@ public sealed class DesktopController : IDisposable
             DefaultExtension = "png", FileTypeChoices = [FilePickerFileTypes.ImagePng], ShowOverwritePrompt = true
         });
         if (file is null) return false;
-        await using (var output = await file.OpenWriteAsync())
-        {
-            output.SetLength(0);
-            await output.WriteAsync(picture.Png, _stop.Token);
-        }
+        if (file.TryGetLocalPath() is not { } path) throw new InvalidOperationException("请选择本机可写入的文件位置。");
+        var png = picture.Png;
+        await AtomicFile.WriteAsync(path, (output, token) => output.WriteAsync(png, token).AsTask(), _stop.Token);
         Main.SetStatus("图片已保存。");
         return true;
     }
