@@ -19,7 +19,6 @@ public sealed partial class MainWindow
 {
     internal ShelfView Shelf { get; }
     internal ShelfToolPicker Tools { get; }
-    private readonly ThemeVariantScope _surfaceTheme = new();
     private readonly Border _workSurface = new() { ClipToBounds = true };
     private readonly ToggleSwitch _privacySwitch = Switch("隐藏素材预览");
     private readonly ToggleSwitch _playSwitch = Switch("自动播放素材预览");
@@ -107,8 +106,7 @@ public sealed partial class MainWindow
         _tasks.Margin = new Thickness(0, 0, 6, 0);
         _tasks.Spacing = 2;
         DockPanel.SetDock(header, Dock.Top);
-        _surfaceTheme.Child = _body;
-        _workSurface.Child = _surfaceTheme;
+        _workSurface.Child = _body;
         Content = new Grid
         {
             Background = ShelfUi.Canvas,
@@ -135,11 +133,10 @@ public sealed partial class MainWindow
         _back.IsVisible = !shelf;
         _allTools.IsEnabled = !tools;
         _preferences.IsVisible = !shelf;
-        _workSurface.Background = shelf || tools ? ShelfUi.Canvas : Brush.Parse("#FCFDFE");
+        _workSurface.Background = ShelfUi.Canvas;
         _workSurface.CornerRadius = new CornerRadius(shelf || tools ? 0 : 14);
         _workSurface.Margin = shelf || tools ? default : new Thickness(10, 3, 10, 10);
-        _surfaceTheme.RequestedThemeVariant = shelf || tools ? ThemeVariant.Dark : ThemeVariant.Light;
-        _body.Foreground = shelf || tools ? ShelfUi.Text : Strong;
+        _body.Foreground = ShelfUi.Text;
     }
 
     private void RefreshShell()

@@ -111,7 +111,7 @@ internal sealed class ShelfToolPicker : UserControl
                 var favorite = favorites.Contains(tool);
                 var star = Button((favorite ? "取消收藏" : "收藏") + tool.Title, IconKind.Star,
                     () => _controller.Run(() => _controller.ToggleFavoriteToolAsync(tool.Action)), false);
-                star.Content = Glyph(IconKind.Star, 15, favorite ? Lime : Muted);
+                star.Content = Glyph(favorite ? IconKind.Favorite : IconKind.Star, 15, favorite ? Lime : Muted);
                 var entry = new SurfaceButton(tool.Title, () => Execute(tool))
                 {
                     Padding = new Thickness(9, 9, 0, 9),

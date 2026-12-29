@@ -82,7 +82,7 @@ internal sealed class ImageResultWindow : Window
         var counter = new Border
         {
             CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 0), MinWidth = 48, Margin = new Thickness(0, 0, 4, 0),
-            VerticalAlignment = VerticalAlignment.Center, Background = Brush.Parse("#F4F3F8"), Child = _position
+            VerticalAlignment = VerticalAlignment.Center, Background = Brush.Parse(DesignTokens.Raised), Child = _position
         };
         var add = Ui.IconButton(IconKind.Stack, "加入暂存台", () => controller.Run(AddToShelfAsync));
         add.IsVisible = shelfItem is null;
@@ -272,9 +272,9 @@ internal sealed class ImageResultWindow : Window
     {
         var tile = new DrawingGroup { Children =
         {
-            new GeometryDrawing { Brush = Brush.Parse("#F8F7FB"), Geometry = new RectangleGeometry(new Rect(0, 0, 16, 16)) },
-            new GeometryDrawing { Brush = Brush.Parse("#EFEEF4"), Geometry = new RectangleGeometry(new Rect(0, 0, 8, 8)) },
-            new GeometryDrawing { Brush = Brush.Parse("#EFEEF4"), Geometry = new RectangleGeometry(new Rect(8, 8, 8, 8)) }
+            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Canvas), Geometry = new RectangleGeometry(new Rect(0, 0, 16, 16)) },
+            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(0, 0, 8, 8)) },
+            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(8, 8, 8, 8)) }
         } };
         return new DrawingBrush(tile) { TileMode = TileMode.Tile, DestinationRect = new RelativeRect(0, 0, 16, 16, RelativeUnit.Absolute),
             Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };

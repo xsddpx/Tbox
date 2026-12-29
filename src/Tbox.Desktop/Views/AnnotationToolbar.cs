@@ -28,6 +28,9 @@ public sealed class AnnotationToolbar : Border
     private readonly AnnotationEditor _editor;
     private readonly Dictionary<AnnotationTool, Button> _tools = [];
     private readonly StackPanel _row = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly StackPanel _drawing = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly StackPanel _outputs = new() { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly Border _divider = Ui.ToolbarDivider();
     private readonly StackPanel _actions = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     private readonly StackPanel _menu = new() { Spacing = 2 };
     private readonly Button _undo, _redo, _more;
@@ -50,13 +53,13 @@ public sealed class AnnotationToolbar : Border
         foreach (var (tool, icon, name) in Specs)
         {
             var button = IconButton(icon, name, () => { if (prepare()) editor.Select(editor.Tool == tool ? null : tool); });
-            _tools.Add(tool, button); _row.Children.Add(button);
+            _tools.Add(tool, button); _drawing.Children.Add(button);
         }
-        _row.Children.Add(Ui.ToolbarDivider());
+        _row.Children.Add(_drawing); _row.Children.Add(_divider); _row.Children.Add(_outputs);
         _undo = IconButton(IconKind.Undo, $"撤销 · {ShortcutLabels.Command}Z", editor.Undo);
-        _row.Children.Add(_undo); _row.Children.Add(Ui.ToolbarDivider());
+        _outputs.Children.Add(_undo); _outputs.Children.Add(Ui.ToolbarDivider());
         _more = IconButton(IconKind.More, "更多操作", OpenMore);
-        _actions.Children.Add(_more); _row.Children.Add(_actions);
+        _actions.Children.Add(_more); _outputs.Children.Add(_actions);
         _redo = MenuButton(IconKind.Redo, $"重做 · {ShortcutLabels.Command}{(OperatingSystem.IsMacOS() ? "⇧Z" : "Y")}", editor.Redo);
         _menu.Children.Add(_redo);
         Child = new Grid { Children = { _row, PropertiesPopup, MorePopup } };
@@ -72,7 +75,25 @@ public sealed class AnnotationToolbar : Border
     {
         foreach (var button in outputs) _actions.Children.Insert(_actions.Children.Count - 1, button);
         foreach (var (icon, name, action) in modes) _menu.Children.Insert(_menu.Children.Count - 1, MenuButton(icon, name, action));
-        _row.Children.Add(Ui.ToolbarDivider()); _row.Children.Add(finish);
+        _outputs.Children.Add(Ui.ToolbarDivider()); _outputs.Children.Add(finish);
+    }
+
+    // Keep a single line whenever it fits. A narrow display (including high DPI)
+    // gets two complete groups, with the same hit sizes and keyboard order.
+    internal void FitWidth(double available)
+    {
+        if (available <= 0 || MaxWidth == available) return;
+        MaxWidth = available;
+        _drawing.Spacing = available < 330 ? 0 : 2;
+        _drawing.Measure(Size.Infinity);
+        _outputs.Measure(Size.Infinity);
+        _divider.IsVisible = true;
+        _divider.Measure(Size.Infinity);
+        var width = _drawing.DesiredSize.Width + _outputs.DesiredSize.Width + _divider.DesiredSize.Width +
+            _row.Spacing * 2 + Padding.Left + Padding.Right + BorderThickness.Left + BorderThickness.Right;
+        _divider.IsVisible = width <= available;
+        _row.Orientation = _divider.IsVisible ? Orientation.Horizontal : Orientation.Vertical;
+        if (_propertyTool is { } tool) { BuildProperties(tool); UpdateProperties(); }
     }
 
     private Popup CreatePopup(Control content) => new()
@@ -136,7 +157,6 @@ public sealed class AnnotationToolbar : Border
     private void Refresh()
     {
         _undo.IsEnabled = _editor.Document.CanUndo; _redo.IsEnabled = _editor.Document.CanRedo;
-        _undo.Opacity = _undo.IsEnabled ? 1 : .35; _redo.Opacity = _redo.IsEnabled ? 1 : .35;
         if (_propertyTool != _editor.Tool)
         {
             // Drawing/size changes must not replace hover resources or restart transitions.
@@ -182,7 +202,10 @@ public sealed class AnnotationToolbar : Border
             }
             row.Children.Add(colors);
         }
-        row.Children.Add(Ui.ToolbarDivider());
+        var first = row;
+        if (MaxWidth < 470 && _swatches.Count > 0)
+            row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        else row.Children.Add(Ui.ToolbarDivider());
         var sizeName = tool switch { AnnotationTool.Text => "字号", AnnotationTool.Number => "序号大小",
             AnnotationTool.Mosaic => "颗粒大小", AnnotationTool.Eraser => "擦除范围", _ => "线宽" };
         row.Children.Add(Label(sizeName));
@@ -196,7 +219,8 @@ public sealed class AnnotationToolbar : Border
         row.Children.Add(_increase);
         row.Children.Add(Ui.ToolbarDivider());
         row.Children.Add(IconButton(IconKind.Close, "收起属性 · Esc", () => DismissPopover()));
-        PropertiesSurface.Child = row;
+        PropertiesSurface.Child = first == row ? row :
+            new StackPanel { Spacing = 4, Children = { first, row } };
     }
 
     private void UpdateProperties()

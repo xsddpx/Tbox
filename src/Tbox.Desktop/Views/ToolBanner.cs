@@ -16,7 +16,7 @@ internal sealed class ToolBanner : Border
     public ToolBanner(IconKind icon, string title, string detail, Control? action = null, Control? status = null)
     {
         Title = new TextBlock { Text = title, FontSize = DesignTokens.PageTitle, FontWeight = FontWeight.SemiBold,
-            Foreground = Brush.Parse("#161B22"), TextWrapping = TextWrapping.Wrap };
+            Foreground = Brush.Parse(DesignTokens.Text), TextWrapping = TextWrapping.Wrap };
         Detail = Ui.Description(detail);
         Detail.TextWrapping = TextWrapping.Wrap;
         Detail.MaxLines = 3; Detail.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -25,7 +25,7 @@ internal sealed class ToolBanner : Border
         copy.Children.Add(Title); copy.Children.Add(Detail);
         var chip = Ui.IconChip(icon, ToolTone.Grey, 44, 24);
         chip.VerticalAlignment = VerticalAlignment.Center;
-        chip.Background = Brush.Parse("#DFE6EF");
+        chip.Background = Brush.Parse(DesignTokens.Raised);
         _layout = new Grid { Margin = new Thickness(18, 16), ColumnDefinitions = new("Auto,*,Auto"),
             RowDefinitions = new("Auto,Auto"), ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center,
             Children = { chip, Ui.Column(copy, 1) } };
@@ -36,8 +36,8 @@ internal sealed class ToolBanner : Border
             _layout.Children.Add(Ui.Column(action, 2));
         }
         CornerRadius = new(14); ClipToBounds = true; MinHeight = 112;
-        Background = Brush.Parse("#F0F3F7");
-        Child = new Panel { Children = { new Rings { IsHitTestVisible = false }, _layout } };
+        Background = Brush.Parse(DesignTokens.Surface);
+        Child = new Panel { Children = { new ShelfBackdrop { IsHitTestVisible = false, Opacity = .52 }, _layout } };
     }
 
     protected override Size MeasureOverride(Size available)
@@ -51,19 +51,5 @@ internal sealed class ToolBanner : Border
             _layout.RowSpacing = stacked ? 10 : 0;
         }
         return base.MeasureOverride(available);
-    }
-
-    private sealed class Rings : Control
-    {
-        private static readonly IBrush Tint = Brush.Parse("#5069A0B9");
-        private static readonly IPen Edge = new Pen(Brush.Parse("#6091A5BB"), 1);
-        public override void Render(DrawingContext context)
-        {
-            var center = new Point(Bounds.Width * .83, -24);
-            using var opacity = context.PushOpacity(.17);
-            context.DrawEllipse(Tint, null, center, 114, 114);
-            context.DrawEllipse(null, Edge, center, 126, 126);
-            context.DrawEllipse(null, Edge, center, 144, 144);
-        }
     }
 }

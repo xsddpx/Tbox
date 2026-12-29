@@ -81,9 +81,10 @@ internal sealed class FakePlatform : IPlatformServices
     public void MoveWindow(nint handle, DesktopPlacement placement) => WindowPlaced?.Invoke(placement, true);
     public void MoveToPointer(nint handle) { }
     public DesktopPlacement GetWindowPlacement(nint handle) => WindowPlacementOverride ?? new(0, 0, 800, 600);
-    public DesktopPlacement GetWorkArea(nint handle) => new(0, 0, 1600, 1000);
+    public DesktopPlacement WorkArea { get; init; } = new(0, 0, 1600, 1000);
+    public DesktopPlacement GetWorkArea(nint handle) => WorkArea;
     public DesktopPlacement GetWorkAreaFor(DesktopPlacement region) =>
-        SecondaryWorkArea is { } second && region.Left + region.Width / 2 >= second.Left ? second : new(0, 0, 1600, 1000);
+        SecondaryWorkArea is { } second && region.Left + region.Width / 2 >= second.Left ? second : WorkArea;
     public double DesktopUnitsPerDip(nint handle) => 1;
     public double DisplayTopSafeInset { get; set; }
     public double GetDisplayTopSafeInset(uint displayId) => DisplayTopSafeInset;

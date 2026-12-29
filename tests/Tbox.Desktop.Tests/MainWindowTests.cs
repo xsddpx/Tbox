@@ -415,6 +415,13 @@ public sealed class MainWindowTests
             bar.SetOpenFolders(paths);
             bar.Show();
             Layout(bar);
+            Assert.Equal(Avalonia.Styling.ThemeVariant.Dark, bar.ActualThemeVariant);
+            foreach (var label in new[] { "收藏", "最近" })
+            {
+                var tab = Assert.Single(bar.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == label);
+                Assert.Contains(tab.GetVisualDescendants(), c => c is LineIcon);
+            }
+            TaskToolbarTests.Preview(bar, hotkeyEnabled ? "jump-bar-shortcut" : "jump-bar");
             var icon = Assert.Single(bar.GetVisualDescendants().OfType<Image>(), image => AutomationProperties.GetName(image) == "Tbox");
             using var official = Ui.Brand();
             using var expected = new MemoryStream();

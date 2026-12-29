@@ -61,7 +61,7 @@ internal sealed class UpdateCard : StackPanel
             new Image { Source = _logo, Width = 52, Height = 52, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center },
             Ui.Column(text, 1), Ui.Column(actions, 2)
         } };
-        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse("#F7F6FB"),
+        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse(DesignTokens.Surface),
             Margin = new Thickness(0, 10, 0, 0), IsVisible = false,
             Child = new ScrollViewer { Content = _notesText, MaxHeight = 180 } };
         Children.Add(Ui.Hero(layout, minHeight: 0));

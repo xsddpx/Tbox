@@ -63,8 +63,8 @@ public sealed class OcrWindow : Window
         Ui.ExtendIntoTitleBar(this);
         var brand = Ui.Brand();
 
-        // Source: a dark canvas so any screenshot reads clearly against the white sheet.
-        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = Brush.Parse("#2A2B33"), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
+        // Separate the source canvas from the editable result.
+        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = Brush.Parse(DesignTokens.Raised), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
         var source = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10, Children = { _sourceLabel, canvas } };
         Grid.SetRow(canvas, 1);
         _sourceCard = new Border { Padding = new Thickness(16), Child = source, IsVisible = false };
@@ -137,7 +137,7 @@ public sealed class OcrWindow : Window
         {
             new Border { Child = Ui.IconChip(IconKind.Ocr, ToolTone.Grey, 40, 20), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) },
             new TextBlock { Text = "未识别到文字", FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = Brush.Parse("#5F6270"), HorizontalAlignment = HorizontalAlignment.Center }
+            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = Brush.Parse(DesignTokens.Hint), HorizontalAlignment = HorizontalAlignment.Center }
         }
     };
 
@@ -317,8 +317,7 @@ public sealed class OcrWindow : Window
 
 internal sealed class LogicalLineGutter : Control
 {
-    private static readonly IBrush LightSecondary = Brush.Parse(DesignTokens.Colors(false).SecondaryText);
-    private static readonly IBrush DarkSecondary = Brush.Parse(DesignTokens.Colors(true).SecondaryText);
+    private static readonly IBrush Secondary = Brush.Parse(DesignTokens.Hint);
     private readonly TextBox _editor;
     private TextPresenter? _presenter;
     private IReadOnlyList<int> _lineStarts = [0];
@@ -343,7 +342,7 @@ internal sealed class LogicalLineGutter : Control
             _lineStarts = OcrLineNumberPolicy.GetLogicalLineStarts(currentText);
         }
         var typeface = new Typeface(_editor.FontFamily);
-        var brush = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark ? DarkSecondary : LightSecondary;
+        var brush = Secondary;
         for (var i = 0; i < _lineStarts.Count; i++)
         {
             var rect = presenter.TextLayout.HitTestTextPosition(_lineStarts[i]);

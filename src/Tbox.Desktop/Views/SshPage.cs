@@ -97,7 +97,7 @@ internal sealed partial class SshPage : UserControl
     {
         var chip = Ui.IconChip(IconKind.Ssh, ToolTone.Grey, 56, 30);
         chip.CornerRadius = new(16);
-        chip.Background = Brush.Parse("#DFE6EF");
+        chip.Background = Brush.Parse(DesignTokens.Raised);
         var heading = Strong("连接我的电脑", 19);
         heading.Margin = new(0, 4, 0, 0);
         var description = Ui.Description(!_state.SupportsReceive
@@ -146,7 +146,7 @@ internal sealed partial class SshPage : UserControl
         if (!_state.Online)
         {
             var warning = Ui.Note("控制服务暂时不可用。保留已有直连，暂停新连接和中继。");
-            warning.Background = Brush.Parse("#FFF3DF");
+            warning.Background = Brush.Parse(DesignTokens.WarningSurface);
             panel.Children.Add(warning);
         }
 
@@ -212,7 +212,7 @@ internal sealed partial class SshPage : UserControl
     {
         var chip = Ui.IconChip(d.Platform.StartsWith("Windows", StringComparison.OrdinalIgnoreCase)
             ? IconKind.Display : IconKind.Laptop, ToolTone.Grey, 38, 22);
-        chip.Background = Brush.Parse("#EFF3F7");
+        chip.Background = Brush.Parse(DesignTokens.Surface);
         chip.Opacity = d.Online ? 1 : .68;
         return chip;
     }
@@ -303,7 +303,7 @@ internal sealed partial class SshPage : UserControl
 
     private static StackPanel Status(string text, bool enabled, bool warn = false)
     {
-        var status = Ui.Status(text, warn ? DesignTokens.AttentionDot : enabled ? DesignTokens.Ready : "#9FA8B3");
+        var status = Ui.Status(text, warn ? DesignTokens.AttentionDot : enabled ? DesignTokens.Ready : DesignTokens.Hint);
         ((TextBlock)status.Children[1]).Foreground = Brush.Parse(DesignTokens.Hint);
         return status;
     }

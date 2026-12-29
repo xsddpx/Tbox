@@ -1,7 +1,6 @@
 ﻿using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
-using Avalonia.Styling;
 
 namespace Tbox.Desktop.Views;
 
@@ -11,7 +10,7 @@ internal enum IconKind
     Rectangle, Ellipse, Line, Polyline, Arrow, Number, Pen, Highlighter, Mosaic, Text, Eraser,
     Undo, Redo, Save, Close, Check, FullScreen, Play, Pause, Stop, Minus, Plus, More, Update, Help, Keyboard, Theme, Startup, Bell, Info, Warn, Sliders, Image, Speaker, Mute,
     QuickLook, OpenFile, Unpin, File,
-    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Left, Collapse, Expand, FolderAdd
+    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Favorite, History, Left, Collapse, Expand, FolderAdd
 }
 
 // 24-unit line icons drawn with one stroke weight. Filled glyphs (record dot, play, stop) set Fill.
@@ -24,7 +23,7 @@ internal sealed class LineIcon : Control
     public LineIcon(IconKind kind, bool accent = false, IBrush? brush = null)
     {
         Width = Height = 20; _accent = accent; _brush = brush;
-        _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause;
+        _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause or IconKind.Favorite;
         _geometry = Geometry.Parse(kind switch
         {
             IconKind.Stack => "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17",
@@ -32,7 +31,8 @@ internal sealed class LineIcon : Control
             IconKind.Cut => "M8 6A3 3 0 1 1 2 6A3 3 0 1 1 8 6 M8 18A3 3 0 1 1 2 18A3 3 0 1 1 8 18 M7 8L20 20 M7 16L20 4",
             IconKind.Convert => "M4 12Q4 4 12 4H18 M15 1L18 4L15 7 M20 12Q20 20 12 20H6 M9 17L6 20L9 23 M10 9L15 12L10 15Z",
             IconKind.Search => "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21",
-            IconKind.Star => "M12 2.5L15 8.5L21.5 9.5L16.8 14.1L18 21L12 17.8L6 21L7.2 14.1L2.5 9.5L9 8.5Z",
+            IconKind.History => "M3 4V10H9 M3.4 10A9 9 0 1 1 5 18 M12 7V12L16 14",
+            IconKind.Star or IconKind.Favorite => "M12 2.5L15 8.5L21.5 9.5L16.8 14.1L18 21L12 17.8L6 21L7.2 14.1L2.5 9.5L9 8.5Z",
             IconKind.Left => "M15 5L8 12L15 19",
             IconKind.Collapse => "M5 5H19 M5 10L12 17L19 10",
             IconKind.Expand => "M5 19H19 M5 14L12 7L19 14",
@@ -105,13 +105,12 @@ internal sealed class LineIcon : Control
             IconKind.Laptop => "M5 6 H19 V16 H5 Z M2.5 19 H21.5",
             _ => "M9 5 L16 12 L9 19"
         });
-        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
     // Lets an active control tint its icon without rebuilding it.
     public IBrush? Stroke { get => _brush; set { _brush = value; InvalidateVisual(); } }
     public override void Render(DrawingContext context)
     {
-        var colors = DesignTokens.Colors(ActualThemeVariant == ThemeVariant.Dark);
+        var colors = DesignTokens.Palette;
         var brush = _brush ?? Brush.Parse(_accent ? colors.Accent : colors.SecondaryText);
         using (context.PushTransform(Matrix.CreateScale(Bounds.Width / 24, Bounds.Height / 24)))
             context.DrawGeometry(_filled ? brush : null, new Pen(brush, 1.7, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), _geometry);

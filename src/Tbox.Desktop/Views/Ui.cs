@@ -78,11 +78,34 @@ internal static class Ui
     // Icon button for the dark task surfaces: capture, pin, long capture and recording toolbars.
     public static Button ToolbarButton(IconKind icon, string tooltip, Action action, IBrush? brush = null)
     {
+        if (icon == IconKind.Copy) return ToolbarCopy(tooltip, action);
         var button = TaskButton(tooltip, action);
         button.Content = new LineIcon(icon, brush: brush ?? ToolbarText) { Width = 18, Height = 18 };
         if (brush is not null) button.Classes.Add("tinted");
         return button;
     }
+    private static Button ToolbarCopy(string tooltip, Action action)
+    {
+        var button = TaskButton(tooltip, action);
+        var ink = Brush.Parse(DesignTokens.OnAccent);
+        button.Width = 66;
+        button.Content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new LineIcon(IconKind.Copy, brush: ink) { Width = 18, Height = 18 },
+                new TextBlock { Text = "复制", Foreground = ink, FontSize = 13, FontWeight = FontWeight.SemiBold,
+                    VerticalAlignment = VerticalAlignment.Center }
+            }
+        };
+        button.Background = Brush.Parse(DesignTokens.Accent);
+        button.Resources["ButtonBackgroundDisabled"] = button.Background;
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.AccentHover);
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.AccentPressed);
+        return button;
+    }
+
     public static Button ToolbarButton(string glyph, string tooltip, Action action)
     {
         var button = TaskButton(tooltip, action);
@@ -93,7 +116,7 @@ internal static class Ui
     {
         var button = Button(tooltip, action, tooltip);
         button.Width = 30; button.Height = 32; button.MinWidth = 30; button.MinHeight = 32;
-        button.Padding = new Thickness(0); button.CornerRadius = new CornerRadius(7);
+        button.Padding = new Thickness(0); button.CornerRadius = new CornerRadius(DesignTokens.ControlRadius);
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
         button.VerticalContentAlignment = VerticalAlignment.Center;
         button.Background = Brushes.Transparent; button.BorderThickness = default; button.Foreground = ToolbarText;
@@ -102,6 +125,11 @@ internal static class Ui
         button.Resources["ButtonForegroundPointerOver"] = ToolbarText;
         button.Resources["ButtonForegroundPressed"] = ToolbarText;
         button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
+        button.PropertyChanged += (_, change) =>
+        {
+            if (change.Property == InputElement.IsEffectivelyEnabledProperty)
+                button.Opacity = button.IsEffectivelyEnabled ? 1 : .45;
+        };
         return button;
     }
     // Dark rounded surface shared by every task toolbar.
@@ -125,19 +153,21 @@ internal static class Ui
         }
         return ToolbarSurface(row);
     }
-    // The only text a toolbar shows: size, timer, frame rate and "开始录制".
+    // Non-interactive reading on compact toolbars.
     public static TextBlock ToolbarLabel(string text, bool strong = true) => new()
     {
         Text = text, FontSize = strong ? 12 : 13, FontWeight = strong ? FontWeight.SemiBold : FontWeight.Normal,
         Foreground = Brush.Parse(DesignTokens.TaskSecondaryText), Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center
     };
-    // Tick a toolbar icon white while its item is selected (light surface).
+    // A selected drawing tool keeps its foreground stable while hovered or pressed.
     public static void SetToolbarSelected(Button button, bool selected)
     {
+        if (button.Classes.Contains("selected") == selected) return;
         button.Classes.Set("selected", selected);
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(selected ? DesignTokens.SelectedPressed : DesignTokens.TaskBorder);
         button.Background = selected ? Brush.Parse(DesignTokens.TaskSelected) : Brushes.Transparent;
-        button.Resources["ButtonBackgroundPointerOver"] = selected ? Brush.Parse(DesignTokens.TaskSelected) : Brush.Parse(DesignTokens.TaskHover);
-        if (button.Content is LineIcon icon && !button.Classes.Contains("tinted")) icon.Stroke = selected ? Brush.Parse(DesignTokens.TaskBackground) : ToolbarText;
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(selected ? DesignTokens.SelectedHover : DesignTokens.TaskHover);
+        if (button.Content is LineIcon icon && !button.Classes.Contains("tinted")) icon.Stroke = selected ? Brush.Parse(DesignTokens.Accent) : ToolbarText;
     }
     // Dark segmented choice used by the recording frame rate.
     public static Border ToolbarSegmented(IReadOnlyList<string> options, int selected, out Func<int> current, out Action<bool> enable)
@@ -149,9 +179,9 @@ internal static class Ui
             for (var i = 0; i < buttons.Count; i++)
             {
                 var on = i == index;
-                buttons[i].Background = on ? Brush.Parse("#454552") : Brushes.Transparent;
+                buttons[i].Background = on ? Brush.Parse(DesignTokens.Raised) : Brushes.Transparent;
                 buttons[i].Foreground = on ? Brushes.White : Brush.Parse(DesignTokens.TaskSecondaryText);
-                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brush.Parse("#454552") : Brush.Parse("#3A3A46");
+                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brush.Parse(DesignTokens.Raised) : Brush.Parse(DesignTokens.Hover);
             }
         }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -164,7 +194,7 @@ internal static class Ui
             AutomationProperties.SetName(button, $"{options[i]} 帧每秒");
             ToolTip.SetTip(button, $"{options[i]} 帧每秒");
             foreach (var state in new[] { "PointerOver", "Pressed" }) button.Resources["ButtonForeground" + state] = Brushes.White;
-            button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#454552");
+            button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Raised);
             button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
             button.Click += (_, _) => { index = position; Paint(); };
             buttons.Add(button); row.Children.Add(button);
@@ -185,7 +215,7 @@ internal static class Ui
             new LineIcon(IconKind.Record, brush: Brushes.White) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
             new TextBlock { Text = "开始录制", FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }
         } };
-        button.Height = 30; button.MinHeight = 30; button.Padding = new Thickness(12, 0); button.Margin = new Thickness(2, 0);
+        button.Height = 32; button.MinHeight = 32; button.Padding = new Thickness(12, 0); button.Margin = new Thickness(2, 0);
         foreach (var (state, color) in new[] { ("", DesignTokens.Recording), ("PointerOver", "#D63C41"), ("Pressed", "#BF3439"), ("Disabled", DesignTokens.Recording) })
         {
             button.Resources["ButtonBackground" + state] = Brush.Parse(color);
@@ -245,7 +275,7 @@ internal static class Ui
         return card;
     }
 
-    // Keyboard shortcut cap: 20 px tall, one cap per key. On a filled accent button it turns translucent white.
+    // Key caps on filled actions use the same dark ink as the label.
     public static Border Key(string text, bool onAccent = false) => Themed(new Border
     {
         CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 0), Height = 20, MinWidth = 20, VerticalAlignment = VerticalAlignment.Center,
@@ -253,8 +283,8 @@ internal static class Ui
             HorizontalAlignment = HorizontalAlignment.Center }
     }, (b, c) =>
     {
-        b.Background = onAccent ? new SolidColorBrush(Colors.White, .22) : new SolidColorBrush(Color.Parse("#101220"), .06);
-        ((TextBlock)b.Child!).Foreground = onAccent ? Brushes.White : Brush.Parse(c.SecondaryText);
+        b.Background = onAccent ? new SolidColorBrush(Color.Parse(DesignTokens.OnAccent), .13) : Brush.Parse(DesignTokens.Raised);
+        ((TextBlock)b.Child!).Foreground = onAccent ? Brush.Parse(DesignTokens.OnAccent) : Brush.Parse(c.SecondaryText);
     });
 
     // Page building blocks from spec ③: grey group title, 46 px rows with hairlines, dot statuses, notes and the warning bar.
@@ -278,7 +308,7 @@ internal static class Ui
     }
     public static TextBlock Description(string text) => new()
     {
-        Text = text, FontSize = DesignTokens.Description, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#5F6270")
+        Text = text, FontSize = DesignTokens.Description, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Hint)
     };
     // Coloured dot plus a word: 可用, 冲突, 未授权.
     public static StackPanel Status(string text, string color)
@@ -292,7 +322,7 @@ internal static class Ui
     }
     public static Border Note(string text) => new()
     {
-        CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse("#F7F6FB"),
+        CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse(DesignTokens.Surface),
         Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children =
         {
             new LineIcon(IconKind.Info, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) },
@@ -304,14 +334,14 @@ internal static class Ui
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children =
         {
-            new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#1A1B22") },
-            new TextBlock { Text = detail, FontSize = DesignTokens.Caption, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse("#6B5A3A") }
+            new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Text) },
+            new TextBlock { Text = detail, FontSize = DesignTokens.Caption, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Attention) }
         } };
         action.MinHeight = 30; action.Height = 30; action.Padding = new Thickness(12, 0);
         return new Border
         {
-            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Background = Brush.Parse("#FFF6E6"),
-            BorderBrush = Brush.Parse("#F6E2B8"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Background = Brush.Parse(DesignTokens.WarningSurface),
+            BorderBrush = Brush.Parse(DesignTokens.WarningBorder), BorderThickness = new Thickness(1),
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Children =
             {
                 new LineIcon(icon, brush: Brush.Parse(DesignTokens.Attention)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
@@ -325,18 +355,18 @@ internal static class Ui
         return new Border
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(size >= 40 ? 12 : 8),
-            Background = Brush.Parse("#E7EBEF"),
-            Child = new LineIcon(icon, brush: Brush.Parse("#38424E")) { Width = glyph, Height = glyph, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Background = Brush.Parse(DesignTokens.Surface),
+            Child = new LineIcon(icon, brush: Brush.Parse(DesignTokens.Text)) { Width = glyph, Height = glyph, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
     }
     public static T Column<T>(T control, int column) where T : Control { Grid.SetColumn(control, column); return control; }
 
-    // Result windows (spec ④) share the main window's structure: tinted window → header → white sheet → bottom bar.
+    // Result windows use the same lifted surface as tool pages.
     public static Grid ResultHeader(IconKind icon, ToolTone tone, string title, TextBlock subtitle, Control? trailing = null, bool trimTitle = false)
     {
         subtitle.FontSize = DesignTokens.Caption; subtitle.LineHeight = 16;
         var titleText = new TextBlock { Text = title, FontSize = DesignTokens.SectionTitle, LineHeight = 22,
-            FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse("#1A1B22"),
+            FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Text),
             TextTrimming = trimTitle ? TextTrimming.CharacterEllipsis : TextTrimming.None };
         if (trimTitle) ToolTip.SetTip(titleText, title);
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleText, subtitle } };
@@ -347,8 +377,8 @@ internal static class Ui
     }
     public static Border Sheet(Control content) => new()
     {
-        Child = content, Background = Brushes.White, CornerRadius = new CornerRadius(DesignTokens.PanelRadius), Margin = new Thickness(12, 0, 12, 0),
-        ClipToBounds = true, BoxShadow = BoxShadows.Parse("0 0 0 1 #0D101220, 0 10 30 0 #0F101220")
+        Child = content, Background = Brush.Parse(DesignTokens.Surface), CornerRadius = new CornerRadius(DesignTokens.PanelRadius), Margin = new Thickness(12, 0, 12, 0),
+        ClipToBounds = true, BoxShadow = BoxShadows.Parse("0 0 0 1 #1CFFFFFF, 0 10 30 0 #26000000")
     };
     // Bottom bar: status on the left, buttons on the right with the primary one last.
     public static Grid ResultBar(Control status, params Control[] actions)
@@ -368,7 +398,7 @@ internal static class Ui
                 VerticalAlignment = VerticalAlignment.Center, Children =
                 {
                     new Image { Source = brand, Width = 16, Height = 16 },
-                    new TextBlock { Text = title, FontSize = 12, Foreground = Brush.Parse("#3B3D49"), VerticalAlignment = VerticalAlignment.Center }
+                    new TextBlock { Text = title, FontSize = 12, Foreground = Brush.Parse(DesignTokens.Text), VerticalAlignment = VerticalAlignment.Center }
                 } }
         }
     };
@@ -424,7 +454,7 @@ internal static class Ui
         return region;
     }
 
-    // 2–4 mutually exclusive choices (spec ②). The selected segment is a raised white chip.
+    // 2–4 mutually exclusive choices (spec ②). The selected segment is raised.
     public static Border Segmented(IReadOnlyList<string> options, int selected, Action<int> changed, out Func<int> current, out Action<bool> enable, bool equalWidth = false)
     {
         var buttons = new List<Button>();
@@ -435,12 +465,14 @@ internal static class Ui
             for (var i = 0; i < buttons.Count; i++)
             {
                 var on = i == index;
-                chips[i].Background = on ? Brushes.White : Brushes.Transparent;
+                chips[i].Background = on ? Brush.Parse(DesignTokens.Hover) : Brushes.Transparent;
                 chips[i].BoxShadow = on ? BoxShadows.Parse("0 1 2 0 #1A101220, 0 0 0 1 #0A101220") : default;
                 buttons[i].FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-                buttons[i].Foreground = Brush.Parse(on ? "#1A1B22" : "#5F6270");
+                buttons[i].Foreground = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.Hint);
+                buttons[i].Resources["ButtonForegroundPointerOver"] = buttons[i].Foreground;
+                buttons[i].Resources["ButtonForegroundPressed"] = buttons[i].Foreground;
                 buttons[i].Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
-                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brushes.Transparent : new SolidColorBrush(Colors.White, .6);
+                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brushes.Transparent : Brush.Parse(DesignTokens.Raised);
             }
         }
         Panel row = equalWidth
@@ -455,14 +487,13 @@ internal static class Ui
                 CornerRadius = new CornerRadius(7), BorderThickness = default, Background = Brushes.Transparent, VerticalContentAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(button, options[i]);
             button.Resources["ButtonBackgroundPressed"] = Brushes.Transparent;
-            foreach (var state in new[] { "PointerOver", "Pressed" }) button.Resources["ButtonForeground" + state] = Brush.Parse("#1A1B22");
             button.Click += (_, _) => { if (index == position) return; index = position; Paint(); changed(position); };
             var chip = new Border { CornerRadius = new CornerRadius(7), Child = button };
             buttons.Add(button); chips.Add(chip); row.Children.Add(chip);
         }
         Paint();
         current = () => index;
-        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(9), Background = Brush.Parse("#E7EBEF"), Child = row,
+        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(9), Background = Brush.Parse(DesignTokens.Surface), Child = row,
             VerticalAlignment = VerticalAlignment.Center };
         enable = on => { surface.IsEnabled = on; surface.Opacity = on ? 1 : .5; };
         return surface;
@@ -472,11 +503,12 @@ internal static class Ui
     public static Border Hero(Control content, double minHeight = 112) => new()
     {
         MinHeight = minHeight, CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 18), ClipToBounds = true,
-        Background = Brush.Parse("#F0F3F6"), Child = content
+        Background = Brush.Parse(DesignTokens.Surface), Child = content
     };
 
     public static void Configure(Window window, string title, int width, int height)
     {
+        window.RequestedThemeVariant = ThemeVariant.Dark;
         window.Title = title;
         window.Width = width;
         window.Height = height;
@@ -488,15 +520,14 @@ internal static class Ui
     public static TextBlock Caption(string text) =>
         Themed(Text(text, DesignTokens.Caption), (b, c) => b.Foreground = Brush.Parse(c.SecondaryText));
 
-    // Applies theme colors now and again whenever the control's effective theme changes.
     public static T Themed<T>(T control, Action<T, ThemeColors> apply) where T : Control
     {
-        void Update() => apply(control, DesignTokens.Colors(control.ActualThemeVariant == ThemeVariant.Dark));
-        control.ActualThemeVariantChanged += (_, _) => Update(); Update(); return control;
+        apply(control, DesignTokens.Palette);
+        return control;
     }
 }
 
-// A button drawn as a surface (sidebar item, feature card, thumbnail) rather than as a standard push button.
+// A surface button hosts a complete feature card or thumbnail.
 internal sealed class SurfaceButton : Button
 {
     protected override Type StyleKeyOverride => typeof(Button);

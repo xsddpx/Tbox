@@ -272,12 +272,10 @@ public sealed class SettingsTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SharedPaletteKeepsTextAndActionIconsReadable(bool dark)
+    [Fact]
+    public void SharedPaletteKeepsTextAndActionIconsReadable()
     {
-        var c = DesignTokens.Colors(dark);
+        var c = DesignTokens.Palette;
         foreach (var background in new[] { c.Background, c.Surface, c.SecondarySurface })
         {
             Assert.True(Contrast(c.Text, background) >= 4.5);

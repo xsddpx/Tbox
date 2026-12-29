@@ -246,7 +246,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
     private static Border Pane(string label, Control editor, Control trailing)
     {
         var title = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(10, 8, 10, 0), Children = { Ui.Description(label), Ui.Column(trailing, 1) } };
-        return new Border { BorderBrush = Brush.Parse("#E7E3EF"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
+        return new Border { BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
             Child = new StackPanel { Children = { title, editor } } };
     }
     private static TextBlock ModelLabel(string? text) => new() { Text = text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };

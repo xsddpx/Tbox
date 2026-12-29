@@ -25,8 +25,8 @@ internal sealed class ImageResizerView : UserControl
     private static readonly double[] PercentagePresets = [25, 50, 75, 125, 150, 200];
     private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
 
-    private static readonly IBrush RowBackground = Brush.Parse("#F7F9FB");
-    private static readonly IBrush RowBorder = Brush.Parse("#E6ECF2");
+    private static readonly IBrush RowBackground = Brush.Parse(DesignTokens.Raised);
+    private static readonly IBrush RowBorder = Brush.Parse(DesignTokens.Border);
     private static readonly IBrush HintBrush = Brush.Parse(DesignTokens.Hint);
     private static readonly IBrush ReadyBrush = Brush.Parse(DesignTokens.Ready);
     private static readonly IBrush ErrorBrush = Brush.Parse(DesignTokens.Error);
@@ -81,7 +81,7 @@ internal sealed class ImageResizerView : UserControl
     {
         _controller = controller;
 
-        var title = Ui.Text("图片缩放", 25);
+        var title = Ui.Text("图片缩放", DesignTokens.PageTitle);
         title.FontWeight = FontWeight.SemiBold;
         title.VerticalAlignment = VerticalAlignment.Center;
 
@@ -103,8 +103,8 @@ internal sealed class ImageResizerView : UserControl
         // Empty dropzone (left card)
         _dropSurface = new Rectangle
         {
-            Fill = Brush.Parse("#F7FAFF"),
-            Stroke = Brush.Parse("#AEBED0"),
+            Fill = Brush.Parse(DesignTokens.Canvas),
+            Stroke = Brush.Parse(DesignTokens.DropStroke),
             StrokeThickness = 1,
             StrokeDashArray = [5, 4],
             RadiusX = 9,
@@ -130,7 +130,7 @@ internal sealed class ImageResizerView : UserControl
                     Text = "支持 PNG、JPG、WebP、BMP，可批量放大或缩小",
                     TextWrapping = TextWrapping.Wrap,
                     TextAlignment = TextAlignment.Center,
-                    Foreground = Brush.Parse("#5F6270"),
+                    Foreground = Brush.Parse(DesignTokens.Hint),
                     FontSize = 12
                 },
                 choose
@@ -168,8 +168,8 @@ internal sealed class ImageResizerView : UserControl
         var leftCard = new Border
         {
             Padding = new Thickness(10),
-            Background = Brushes.White,
-            BorderBrush = Brush.Parse("#DCE4EC"),
+            Background = Brush.Parse(DesignTokens.Surface),
+            BorderBrush = Brush.Parse(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new(DesignTokens.CardRadius),
             Child = _leftBody
@@ -211,7 +211,7 @@ internal sealed class ImageResizerView : UserControl
         _onlyShrinkCheck = new CheckBox { Content = "仅缩小不放大", IsChecked = false, FontSize = 12, MinHeight = 22 };
         _onlyShrinkCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
 
-        var sectionDivider = new Border { Height = 1, Background = Brush.Parse("#E3E8EE"), Margin = new Thickness(0, 2) };
+        var sectionDivider = new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline), Margin = new Thickness(0, 2) };
 
         _formatCombo = StyledCombo(["原格式", "PNG", "JPEG", "WebP"], 0, "输出格式");
         _formatCombo.SelectionChanged += (_, _) => OnOptionsChanged();
@@ -245,8 +245,8 @@ internal sealed class ImageResizerView : UserControl
         _actionButton.IsEnabled = false;
         _actionButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         _actionButton.HorizontalContentAlignment = HorizontalAlignment.Center;
-        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse("#DBE3EC");
-        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse("#57667A");
+        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse(DesignTokens.Disabled);
+        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse(DesignTokens.DisabledText);
         _actionButton.Classes.Remove("accent");
 
         var bottomDock = new StackPanel
@@ -286,10 +286,10 @@ internal sealed class ImageResizerView : UserControl
 
         var rightCard = new Border
         {
-            Background = Brush.Parse("#F4F7FA"),
+            Background = Brush.Parse(DesignTokens.Surface),
             Padding = new Thickness(14),
             CornerRadius = new(DesignTokens.CardRadius),
-            BorderBrush = Brush.Parse("#DCE4EC"),
+            BorderBrush = Brush.Parse(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             Child = settingsDock
         };
@@ -350,7 +350,7 @@ internal sealed class ImageResizerView : UserControl
         return new Grid { ColumnDefinitions = new("*,1.65*"), ColumnSpacing = 6, Children = { label, Ui.Column(control, 1) } };
     }
 
-    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? "#41678F" : "#AEBED0");
+    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
 #pragma warning disable CS0618
     private void OnDragOver(object? sender, DragEventArgs args)

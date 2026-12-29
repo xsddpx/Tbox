@@ -11,21 +11,21 @@ namespace Tbox.Desktop.Views;
 // Settings for the shared capability, not a chat/translation tool. The only generation here is a fixed smoke request.
 internal sealed class ModelServicesPage : UserControl, IDisposable
 {
-    private static readonly IBrush Strong = Brush.Parse("#1A1B22");
-    private static readonly IBrush Secondary = Brush.Parse("#5F6270");
-    private static readonly IBrush Hint = Brush.Parse("#8C8F9B");
-    private static readonly IBrush Hairline = Brush.Parse("#F1F0F5");
-    private static readonly IBrush Error = Brush.Parse("#D9363E");
-    private static readonly IBrush Ready = Brush.Parse("#1F9D61");
+    private static readonly IBrush Strong = Brush.Parse(DesignTokens.Text);
+    private static readonly IBrush Secondary = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush Hint = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush Hairline = Brush.Parse(DesignTokens.Hairline);
+    private static readonly IBrush Error = Brush.Parse(DesignTokens.Error);
+    private static readonly IBrush Ready = Brush.Parse(DesignTokens.Ready);
 
     // Only OpenAI-compatible presets may be offered until a native protocol is implemented.
     private sealed record Preset(string Name, string BaseUrl, string? DefaultModel, string Letter, string Background, string Foreground);
     private const int DefaultPresetIndex = 1;
     private static readonly Preset[] Presets =
     [
-        new("OpenAI", "https://api.openai.com/v1", null, "O", "#F0EFF5", "#1A1B22"),
-        new("DeepSeek", "https://api.deepseek.com", "deepseek-flash", "D", "#E7F0FF", "#2F6BDB"),
-        new("ZenMux", "https://zenmux.ai/api/v1", null, "Z", "#F0EFF5", "#1A1B22")
+        new("OpenAI", "https://api.openai.com/v1", null, "O", DesignTokens.Raised, DesignTokens.Text),
+        new("DeepSeek", "https://api.deepseek.com", "deepseek-flash", "D", DesignTokens.Raised, "#96BFFF"),
+        new("ZenMux", "https://zenmux.ai/api/v1", null, "Z", DesignTokens.Raised, DesignTokens.Text)
     ];
     private readonly ModelService _service;
     private readonly Func<Window> _owner;
@@ -45,7 +45,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
     internal TextBox ModelInput { get; } = Field("模型 ID", "输入模型 ID，例如 deepseek-flash");
     // Only one protocol exists, so it is shown as read-only text rather than a one-item dropdown.
     private readonly TextBox _protocol = new() { Text = "OpenAI Chat Completions", IsReadOnly = true, Focusable = false, Height = 32, FontSize = 13, MinWidth = 0,
-        VerticalContentAlignment = VerticalAlignment.Center, Background = Brush.Parse("#F7F6FB"), Foreground = Secondary };
+        VerticalContentAlignment = VerticalAlignment.Center, Background = Brush.Parse(DesignTokens.Surface), Foreground = Secondary };
     private readonly TextBlock _editTitle = new() { FontSize = DesignTokens.PageTitle, LineHeight = 26, FontWeight = FontWeight.SemiBold, Foreground = Strong };
     private readonly Border _tabs = new() { HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 16, 0, 0) };
     private readonly Grid _presetGrid = new() { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 10, Margin = new Thickness(0, 12, 0, 0) };
@@ -61,7 +61,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
     private readonly Button _stop;
     private readonly Button _reveal;
     private readonly Grid _testResult;
-    private readonly LineIcon _testCheck = new(IconKind.Check, brush: Brush.Parse("#17784A"))
+    private readonly LineIcon _testCheck = new(IconKind.Check, brush: Brush.Parse(DesignTokens.Ready))
     { Width = 14, Height = 14, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _testResultText = new() { FontSize = DesignTokens.Description, LineHeight = 18, TextWrapping = TextWrapping.Wrap };
     private StackPanel _nameBlock = new();
@@ -334,13 +334,13 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
             new Border { Margin = new Thickness(0, 16, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, Child = add }
         } };
         return new Border { IsVisible = false, Margin = new Thickness(0, 14, 0, 0), Padding = new Thickness(28, 20), CornerRadius = new CornerRadius(14),
-            BorderBrush = Brush.Parse("#E0E5EA"), BorderThickness = new Thickness(1), Background = Brush.Parse("#FEFEFF"), Child = content };
+            BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), Background = Brush.Parse(DesignTokens.Canvas), Child = content };
     }
 
     private Border BuildModelsEmpty() => new()
     {
         Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(12, 10), CornerRadius = new CornerRadius(12),
-        BorderBrush = Brush.Parse("#E3E1EC"), BorderThickness = new Thickness(1), Background = Brush.Parse("#FEFEFF"),
+        BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), Background = Brush.Parse(DesignTokens.Canvas),
         Child = new StackPanel { Children =
         {
             new TextBlock { Text = "还没有模型", FontSize = 13, Foreground = Secondary, HorizontalAlignment = HorizontalAlignment.Center }
@@ -433,7 +433,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
             ProviderChip(connection), Ui.Column(names, 1), Ui.Column(right, 2)
         } };
         var button = new SurfaceButton(connection.Name, () => BeginEdit(connection.Id)) { Content = grid, MinHeight = 60 };
-        button.PointerEntered += (_, _) => button.Background = Brush.Parse("#F7F6FB");
+        button.PointerEntered += (_, _) => button.Background = Brush.Parse(DesignTokens.Hover);
         button.PointerExited += (_, _) => button.Background = Brushes.Transparent;
         return button;
     }
@@ -445,7 +445,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
         return new Border
         {
             Width = 32, Height = 32, CornerRadius = new CornerRadius(9), VerticalAlignment = VerticalAlignment.Center,
-            Background = Brush.Parse(preset?.Background ?? "#E7EBEF"),
+            Background = Brush.Parse(preset?.Background ?? DesignTokens.Surface),
             Child = new TextBlock { Text = letter, FontSize = 13, FontWeight = FontWeight.SemiBold,
                 Foreground = Brush.Parse(preset?.Foreground ?? DesignTokens.Accent), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
@@ -526,8 +526,8 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
             var tile = new Border
             {
                 Height = 42, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(9),
-                Background = selected ? Brush.Parse("#FAF7FF") : Brushes.White,
-                BorderBrush = Brush.Parse(selected ? DesignTokens.Accent : "#E0E5EA"),
+                Background = Brush.Parse(selected ? DesignTokens.ActiveSurface : DesignTokens.Surface),
+                BorderBrush = Brush.Parse(selected ? DesignTokens.Accent : DesignTokens.Border),
                 BorderThickness = new Thickness(1), Child = content
             };
             var button = new SurfaceButton(preset.Name, () => SelectPreset(index)) { Content = tile };
@@ -600,7 +600,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
             });
             remove.Content = new Border
             {
-                Width = 23, Height = 23, CornerRadius = new CornerRadius(11.5), Background = Brush.Parse("#E9E6EF"),
+                Width = 23, Height = 23, CornerRadius = new CornerRadius(11.5), Background = Brush.Parse(DesignTokens.Raised),
                 Child = new LineIcon(IconKind.Close, brush: Secondary)
                 { Width = 15, Height = 15, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
             };
@@ -612,7 +612,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
             _modelsHost.Children.Add(new Border
             {
                 MinHeight = 36, Padding = new Thickness(10, 4), CornerRadius = new CornerRadius(7),
-                Background = Brush.Parse("#F7F6FB"), Child = row
+                Background = Brush.Parse(DesignTokens.Surface), Child = row
             });
         }
     }
@@ -624,7 +624,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
         _nameBlock.IsVisible = !preset;
         _protocolBlock.IsVisible = !preset;
         BaseUrl.IsReadOnly = preset;
-        BaseUrl.Background = preset ? Brush.Parse("#F7F6FB") : Brushes.White;
+        BaseUrl.Background = Brush.Parse(preset ? DesignTokens.Raised : DesignTokens.Canvas);
         Grid.SetColumnSpan(_addressBlock, preset ? 2 : 1);
 
         var canEdit = !_busy && !_loading;
@@ -725,7 +725,7 @@ internal sealed class ModelServicesPage : UserControl, IDisposable
         _editStatus.IsVisible = false;
         _testCheck.IsVisible = ready;
         _testResultText.Text = text;
-        _testResultText.Foreground = Brush.Parse(ready ? "#17784A" : "#B42318");
+        _testResultText.Foreground = Brush.Parse(ready ? DesignTokens.Ready : DesignTokens.Error);
     }
 
     // A few words for the list row; the full message stays on the edit page.

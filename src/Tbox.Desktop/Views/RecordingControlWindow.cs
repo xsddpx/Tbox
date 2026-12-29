@@ -23,6 +23,8 @@ internal sealed class RecordingControlWindow : Window
     private readonly SelectionOutline _outline = new(Ui.RecordRed, handles: false);
     internal SelectionOutline Outline => _outline;
     private readonly Border _bar;
+    private readonly StackPanel _row = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    private readonly Border _prepareDivider = Ui.ToolbarDivider();
     // Timer with a red dot (spec ⑤); the dot turns grey while paused.
     private readonly Ellipse _dot = new() { Width = 9, Height = 9, Fill = Ui.RecordRed, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _clock = new() { Text = "00:00", FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Ui.ToolbarText, MinWidth = 40,
@@ -52,12 +54,19 @@ internal sealed class RecordingControlWindow : Window
         var cancel = AnnotationToolbar.IconButton(IconKind.Close, "取消 · Esc", () => controller.Run(CancelAsync));
         _timerGroup = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(8, 0), Children = { _dot, _clock } };
         // Prepare: 系统声音, 录制鼠标 | 开始录制, close. Output frame rate is chosen when saving. Recording: timer | pause, stop | close (spec ⑤).
-        var recordDivider = Ui.ToolbarDivider(); var closeDivider = Ui.ToolbarDivider();
-        _prepare = [_audio, _cursor, recordDivider, _start];
-        _recording = [_timerGroup, Ui.ToolbarDivider(), _pause, _stop, closeDivider];
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-        foreach (var item in _prepare.Concat(_recording).Append(cancel)) { item.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(item); }
-        _bar = Ui.ToolbarSurface(row);
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _audio, _cursor } };
+        _prepare = [options, _prepareDivider, _start];
+        _recording = [_timerGroup, Ui.ToolbarDivider(), _pause, _stop, Ui.ToolbarDivider()];
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = HorizontalAlignment.Right };
+        foreach (var item in _recording.Prepend(_start).Append(cancel))
+        {
+            item.VerticalAlignment = VerticalAlignment.Center;
+            actions.Children.Add(item);
+        }
+        _row.Children.Add(options);
+        _row.Children.Add(_prepareDivider);
+        _row.Children.Add(actions);
+        _bar = Ui.ToolbarSurface(_row);
         Content = _bar;
         _timer.Tick += (_, _) =>
         {
@@ -125,12 +134,21 @@ internal sealed class RecordingControlWindow : Window
         // Once recording starts the area can no longer be adjusted, so the outline turns dashed.
         _outline.Dashed = !ready;
         ToolTip.SetTip(_timerGroup, _busy ? null : paused ? "已暂停" : _operation.Notice);
+        _row.Orientation = Orientation.Horizontal;
         _bar.InvalidateMeasure(); _bar.Measure(Size.Infinity);
         Width = _bar.DesiredSize.Width; Height = _bar.DesiredSize.Height;
         if (!IsVisible || TryGetPlatformHandle() is not { } handle) return;
         // The bar first opens on the primary display, so the selection, not the bar, decides the display, work area and scale.
         var platform = _controller.Platform; var work = platform.GetWorkAreaFor(_area.Bounds);
         var scale = _border.TryGetPlatformHandle() is { } border ? platform.DesktopUnitsPerDip(border.Handle) : platform.DesktopUnitsPerDip(handle.Handle);
+        if (ready && Math.Ceiling(Width * scale) > work.Width)
+        {
+            _prepareDivider.IsVisible = false;
+            _row.Orientation = Orientation.Vertical;
+            _bar.InvalidateMeasure();
+            _bar.Measure(Size.Infinity);
+            Width = _bar.DesiredSize.Width; Height = _bar.DesiredSize.Height;
+        }
         var place = PinToolbarPlacementPolicy.PlaceTaskToolbar(new PinWindowBounds((int)_area.Bounds.Left, (int)_area.Bounds.Top,
             (int)_area.Bounds.Width, (int)_area.Bounds.Height), new PinWindowBounds((int)work.Left, (int)work.Top, (int)work.Width, (int)work.Height),
             (int)Math.Ceiling(Width * scale), (int)Math.Ceiling(Height * scale));

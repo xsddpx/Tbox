@@ -173,6 +173,8 @@ internal sealed class CaptureWindow : Window
         _toolbar.IsVisible = ready && !_toolbarHidden;
         _hint.IsVisible = true;
         _hintText.Text = _toolbarHidden ? "工具栏已隐藏　空格显示　Enter 复制" : _hintMessage;
+        if (_hintText.Text.Length == 0 && Surface.Bounds.Width is > 0 and < 560)
+            _hintText.Text = _session.Preset is null ? "拖动框选　Enter 复制　Esc 取消" : "拖动框选　Enter 确认　Esc 取消";
         _hintKeys.IsVisible = _hintText.Text.Length == 0;
         if (!_toolbar.IsVisible)
         {
@@ -181,7 +183,8 @@ internal sealed class CaptureWindow : Window
             return;
         }
         if (bounds is not { } selection) return;
-        _toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        _annotationToolbar?.FitWidth(Surface.Bounds.Width);
+        _toolbar.Measure(Size.Infinity);
         var size = _toolbar.DesiredSize;
         if (size.Width < 1 || size.Height < 1) return; // Hidden while dragging; placed once it shows.
         var placed = PinToolbarPlacementPolicy.PlaceTaskToolbar(
@@ -213,7 +216,7 @@ internal sealed class CaptureWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, topSafeInset + 18, 0, 0),
-            Background = new SolidColorBrush(Color.Parse("#14141C"), .82), CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 7),
+            Background = Ui.ToolbarBackground, BorderBrush = Ui.ToolbarBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(DesignTokens.TaskRadius), Padding = new Thickness(12, 7),
             IsHitTestVisible = false, Child = new Panel { Children = { _hintKeys, _hintText } }
         };
     }

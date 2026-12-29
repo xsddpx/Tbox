@@ -8,9 +8,9 @@ namespace Tbox.Desktop.Views;
 
 internal static class ShelfUi
 {
-    internal static readonly IBrush Canvas = Brush.Parse("#16171E"), Panel = Brush.Parse("#23242D"),
-        Raised = Brush.Parse("#30313B"), Stroke = Brush.Parse("#26FFFFFF"), Text = Brush.Parse("#F8F8FD"),
-        Muted = Brush.Parse("#B8B9C7"), Lime = Brush.Parse("#CEF78C"), OnLime = Brush.Parse("#19240F");
+    internal static readonly IBrush Canvas = Brush.Parse(DesignTokens.Canvas), Panel = Brush.Parse(DesignTokens.Surface),
+        Raised = Brush.Parse(DesignTokens.Raised), Stroke = Brush.Parse(DesignTokens.Border), Text = Brush.Parse(DesignTokens.Text),
+        Muted = Brush.Parse(DesignTokens.Hint), Lime = Brush.Parse(DesignTokens.Accent), OnLime = Brush.Parse(DesignTokens.OnAccent);
 
     internal static TextBlock Label(string value, double size = 13, IBrush? color = null, bool bold = false) => new()
     {
@@ -85,8 +85,8 @@ internal static class ShelfUi
             BorderBrush = raised ? Stroke : Brushes.Transparent,
             BorderThickness = raised ? new Thickness(1) : default
         };
-        button.Resources["ButtonBackgroundPointerOver"] = primary ? Brush.Parse("#DEFFA7") : Raised;
-        button.Resources["ButtonBackgroundPressed"] = primary ? Brush.Parse("#B0D973") : Brush.Parse("#42434D");
+        button.Resources["ButtonBackgroundPointerOver"] = primary ? Brush.Parse(DesignTokens.AccentHover) : Raised;
+        button.Resources["ButtonBackgroundPressed"] = primary ? Brush.Parse(DesignTokens.AccentPressed) : Brush.Parse(DesignTokens.Hover);
         button.Resources["ButtonBackgroundDisabled"] = Panel;
         button.Resources["ButtonBorderBrushPointerOver"] = button.BorderBrush;
         button.Resources["ButtonBorderBrushPressed"] = button.BorderBrush;

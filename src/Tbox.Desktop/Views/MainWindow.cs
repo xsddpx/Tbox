@@ -21,7 +21,7 @@ namespace Tbox.Desktop.Views;
 public sealed partial class MainWindow : Window
 {
     public const int DefaultWidth = 800, DefaultHeight = 600, MinimumWidth = 680, MinimumHeight = 520, RecentCount = 4;
-    private static readonly IBrush Strong = Brush.Parse("#1A1B22");
+    private static readonly IBrush Strong = Brush.Parse(DesignTokens.Text);
     private readonly DesktopController _controller;
     private readonly Dictionary<MainPage, string?> _attention = [];
     private readonly Dictionary<MainPage, ScrollViewer> _pages = [];
@@ -159,7 +159,7 @@ public sealed partial class MainWindow : Window
 
         var statusIcon = new LineIcon(IconKind.Info, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         _status = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Margin = new Thickness(26, 0, 26, 16),
-            Background = Brush.Parse("#F7F6FB"), IsVisible = false,
+            Background = Brush.Parse(DesignTokens.Surface), IsVisible = false,
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children = { statusIcon, Ui.Column(_statusText, 1) } } };
         DockPanel.SetDock(_status, Dock.Bottom);
         BuildShell();
@@ -511,7 +511,7 @@ public sealed partial class MainWindow : Window
             if (!await Launcher.LaunchUriAsync(new Uri("https://github.com/xsddpx/Tbox/issues"))) SetStatus("无法打开反馈页面。");
         }));
         feedback.Content = new SettingsLine("反馈问题", "在 GitHub 提交问题或建议", new LineIcon(IconKind.Chevron, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16 });
-        Hover(feedback, "#F7F6FB", 8);
+        Hover(feedback, DesignTokens.Hover, 8);
         AddPage(MainPage.Settings, PageHeader("设置", null), Spaced(_update, 10),
             Ui.GroupHeader("应用行为"), Ui.Rows(_startup, _shortcuts[HotkeyAction.OpenMain],
                 new SettingsLine("隐藏素材预览", "在暂存台和网格中隐藏画面、文件名与文字。", _privacySwitch),
@@ -567,7 +567,7 @@ public sealed partial class MainWindow : Window
             Ui.Column(ocr = Feature("识别文字", IconKind.Ocr, null, () => ocrMenu.ShowAt(ocr!)), 3)
         } };
         return new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 12, Children = { hero, new Border
-            { CornerRadius = new CornerRadius(12), Background = Brush.Parse("#F0F3F6"), Padding = new Thickness(3), Child = cards } } };
+            { CornerRadius = new CornerRadius(12), Background = Brush.Parse(DesignTokens.Surface), Padding = new Thickness(3), Child = cards } } };
     }
 
     private void SetCaptureButton(bool primary)
@@ -594,7 +594,7 @@ public sealed partial class MainWindow : Window
                 new LineIcon(icon, brush: Strong) { Width = 16, Height = 16 },
                 new TextBlock { Text = title, FontSize = 13, VerticalAlignment = VerticalAlignment.Center }
             } };
-        Hover(button, "#E2E7EC", 9);
+        Hover(button, DesignTokens.Hover, 9);
         return button;
     }
 
@@ -775,7 +775,7 @@ public sealed partial class MainWindow : Window
         };
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = Brush.Parse("#0F101220"),
+            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = Brush.Parse(DesignTokens.Border),
             Child = new Grid { Children = { new Image { Source = bitmap, Stretch = Stretch.UniformToFill }, actions } }
         };
         var card = new SurfaceButton($"打开截图 · {label}", () => _controller.Run(() => _controller.OpenCachedAsync(path))) { Content = frame, CornerRadius = new CornerRadius(10) };
@@ -783,7 +783,7 @@ public sealed partial class MainWindow : Window
         card.Resources["ButtonBackgroundPointerOver"] = Brushes.Transparent; card.Resources["ButtonBackgroundPressed"] = Brushes.Transparent;
         // Thumbnails keep 16:9 at any card width.
         card.SizeChanged += (_, e) => { var height = Math.Round(e.NewSize.Width * 9 / 16); if (double.IsNaN(card.Height) || Math.Abs(card.Height - height) > .5) card.Height = height; };
-        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? Brush.Parse(DesignTokens.Accent) : Brush.Parse("#0F101220"); }
+        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? Brush.Parse(DesignTokens.Accent) : Brush.Parse(DesignTokens.Border); }
         card.PointerEntered += (_, _) => Show(true);
         card.PointerExited += (_, _) => Show(false);
         // Keyboard users reach the two actions directly, so focus also reveals them.
@@ -797,9 +797,9 @@ public sealed partial class MainWindow : Window
         button.Content = new LineIcon(icon, brush: Strong) { Width = 16, Height = 16 };
         button.Padding = new Thickness(6); button.MinHeight = 0; button.Width = button.Height = 28; button.MinWidth = 28;
         button.CornerRadius = new CornerRadius(7); button.BorderThickness = default;
-        button.Background = Brushes.White;
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse("#F7F6FB");
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#EFEEF4");
+        button.Background = Brush.Parse(DesignTokens.Surface);
+        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
         return button;
     }
 
@@ -818,7 +818,7 @@ public sealed partial class MainWindow : Window
     {
         button.CornerRadius = new CornerRadius(radius);
         button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(color);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse("#EFEEF4");
+        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
         foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" }) button.Resources["ButtonForeground" + state] = Strong;
         button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
     }
@@ -869,7 +869,7 @@ internal class SettingsLine : Grid
         _description.TextTrimming = TextTrimming.CharacterEllipsis;
         Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6), Children =
         {
-            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = Brush.Parse("#1A1B22") }, _description
+            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = Brush.Parse(DesignTokens.Text) }, _description
         } });
         SetDescription(description);
         Trailing = trailing;
@@ -891,7 +891,7 @@ internal class SettingsLine : Grid
     public void SetDescription(string text, bool error = false)
     {
         _description.Text = text; _description.IsVisible = text.Length > 0;
-        _description.Foreground = Brush.Parse(error ? DesignTokens.Error : "#5F6270");
+        _description.Foreground = Brush.Parse(error ? DesignTokens.Error : DesignTokens.Hint);
         ToolTip.SetTip(_description, text.Length > 0 ? text : null);
     }
 }

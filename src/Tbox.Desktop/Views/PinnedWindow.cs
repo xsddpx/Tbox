@@ -63,7 +63,7 @@ public sealed class PinnedWindow : Window
         _text.EscapeCommitted += FinishEditing;
         _zoomBadge = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(220, 24, 24, 28)),
+            Background = Ui.ToolbarBackground, BorderBrush = Ui.ToolbarBorder, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(4), Padding = new Thickness(5, 2),
             Margin = new Thickness(4), HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, IsVisible = false,
@@ -263,6 +263,13 @@ public sealed class PinnedWindow : Window
         var work = _controller.Platform.GetWorkArea(handle.Handle);
         var toolbar = _toolbarWindow!;
         var scale = _controller.Platform.DesktopUnitsPerDip(handle.Handle);
+        if (_annotationToolbar is { } tools && scale > 0 && work.Width > 0)
+        {
+            tools.FitWidth(Math.Floor(work.Width / scale));
+            tools.Measure(Size.Infinity);
+            toolbar.Width = tools.DesiredSize.Width;
+            toolbar.Height = tools.DesiredSize.Height;
+        }
         var placed = PinToolbarPlacementPolicy.PlaceTaskToolbar(ToBounds(bounds), ToBounds(work),
             (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.Height * scale));
         if (placed == _toolbarPlacement) return;

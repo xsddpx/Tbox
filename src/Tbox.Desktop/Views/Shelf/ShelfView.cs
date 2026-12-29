@@ -303,7 +303,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         })
         {
             CornerRadius = new CornerRadius(16),
-            Background = Brush.Parse("#101116"),
+            Background = Brush.Parse(DesignTokens.MediaCanvas),
             VerticalAlignment = VerticalAlignment.Stretch,
             Content = Artwork(item, side == 0, detail),
             ClipToBounds = true
@@ -342,7 +342,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         }
         else
         {
-            grid.Background = Brush.Parse("#101116");
+            grid.Background = Brush.Parse(DesignTokens.MediaCanvas);
             var preview = new Image { Stretch = front ? Stretch.Uniform : Stretch.UniformToFill };
             _visible.Add((item, preview, detail));
             var icon = Glyph(item.CanConvert ? IconKind.Film : IconKind.Image, 34, Muted);
