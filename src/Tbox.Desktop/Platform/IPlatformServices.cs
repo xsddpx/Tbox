@@ -70,6 +70,7 @@ public interface IPlatformServices : IDisposable
 {
     // Metadata change time is distinct from last write time, which a replacement can preserve.
     DateTime? FileChangeTimeUtc(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => null;
+    bool PrefersReducedMotion => false;
     bool HasScreenPermission { get; }
     bool RequestScreenPermission();
     void OpenScreenPermissionSettings();

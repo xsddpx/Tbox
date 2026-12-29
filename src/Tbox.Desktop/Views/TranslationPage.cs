@@ -22,7 +22,8 @@ internal sealed class TranslationPage : UserControl, IDisposable
     internal TextBox Result { get; } = Editor("翻译译文", "译文将在这里逐步显示");
     internal ComboBox Target { get; } = new() { MinWidth = 100, FontSize = 13 };
     internal ComboBox Model { get; } = new() { Width = 176, MinWidth = 0, PlaceholderText = "选择模型", FontSize = 13 };
-    private readonly Button _translate, _copy, _paste, _clear;
+    internal Action<string, bool>? SendResultToShelf { get; set; }
+    private readonly Button _translate, _copy, _paste, _clear, _shelf;
     private readonly TextBlock _status = Ui.Description("");
     private readonly TextBlock _destination = Ui.Description("尚未选择模型，不会发送文字。");
     private readonly TextBlock _count = Ui.Description("0 / 20000");
@@ -57,6 +58,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
         AutomationProperties.SetName(Target, "翻译目标语言"); AutomationProperties.SetName(Model, "翻译使用的模型");
         _translate = Ui.Primary("翻译", () => Run(TranslateOrStopAsync));
         _copy = Ui.Button("复制译文", () => Run(CopyAsync));
+        _shelf = Ui.Button("加入暂存台", () => SendResultToShelf?.Invoke(Session.Text, Session.State != TranslationState.Completed));
         _paste = Ui.Link("粘贴文字", () => Run(PasteAsync));
         _clear = Ui.Link("清空", () => Source.Text = "", accent: false);
         _sourcePane = Pane("原文", Source, _count);
@@ -74,7 +76,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
         var sourceActions = Ui.Row(_paste, _clear); sourceActions.HorizontalAlignment = HorizontalAlignment.Right;
         _destination.VerticalAlignment = VerticalAlignment.Center;
         _destination.FontSize = DesignTokens.Caption;
-        var actions = Ui.Row(_copy, _translate);
+        var actions = Ui.Row(_shelf, _copy, _translate);
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         _footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, RowDefinitions = new("Auto,Auto"), RowSpacing = 5,
             Children = { _destination, Ui.Column(actions, 1) } };
@@ -209,7 +211,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
         Target.IsEnabled = _paste.IsEnabled = _clear.IsEnabled = !Session.IsRunning;
         Model.IsEnabled = !Session.IsRunning && Model.ItemCount > 0;
         _translate.Classes.Set("accent", !_unconfigured.IsVisible);
-        _copy.IsEnabled = !Session.IsRunning && text.Length > 0;
+        _shelf.IsEnabled = _copy.IsEnabled = !Session.IsRunning && text.Length > 0;
         _translate.IsEnabled = Session.IsRunning || (_resolved is not null && !string.IsNullOrWhiteSpace(Source.Text));
         _translate.Content = Session.IsRunning ? "停止生成" : text.Length > 0 ? "重新翻译" : "翻译";
         AutomationProperties.SetName(_translate, Session.IsRunning ? "停止翻译" : "开始翻译");

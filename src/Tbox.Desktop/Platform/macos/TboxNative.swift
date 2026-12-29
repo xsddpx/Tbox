@@ -23,6 +23,9 @@ public func fileChangeTime(_ descriptor: Int) -> Int64 {
     return Int64(info.st_ctimespec.tv_sec) &* 10_000_000 &+ Int64(info.st_ctimespec.tv_nsec / 100)
 }
 
+@_cdecl("tbox_reduce_motion")
+public func reduceMotion() -> Int32 { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0 }
+
 @_cdecl("tbox_permission")
 public func permission() -> Int32 { CGPreflightScreenCaptureAccess() ? 1 : 0 }
 

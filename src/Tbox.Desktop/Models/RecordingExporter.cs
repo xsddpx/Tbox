@@ -219,6 +219,27 @@ public static class RecordingExporter
         canvas.DrawText(cell.Label, cell.LabelX - bounds.Left, cell.LabelY - bounds.Top, paint);
     }
 
+    internal static async Task ReadPreviewAsync(string source, VideoSize size, TimeSpan start, int fps,
+        Func<byte[], Task> show, CancellationToken token)
+    {
+        var demuxer = VideoConversionSource.VideoDemuxer(Path.GetExtension(source).ToLowerInvariant());
+        using var process = Start(["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file,pipe",
+            "-threads", "2", "-filter_threads", "2", "-stream_loop", "-1", "-ss", Seconds(start), "-f", demuxer,
+            "-i", source, "-map", "0:V:0", "-an", "-vf", $"fps={fps},scale={size.Width}:{size.Height}:flags=bilinear,format=bgra",
+            "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"]);
+        await RunAsync(process, async () =>
+        {
+            var stream = process.StandardOutput.BaseStream;
+            var buffer = new byte[checked(size.Width * size.Height * 4)];
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                await stream.ReadExactlyAsync(buffer, token);
+                await show(buffer);
+            }
+        }, token);
+    }
+
     internal static async Task<byte[]> ReadFrameAsync(string source, TimeSpan time, VideoSize size, CancellationToken cancellationToken)
     {
         var buffer = new byte[checked(size.Width * size.Height * 4)];

@@ -267,9 +267,9 @@ public sealed class KeepAwakeTests
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var scope = new Scope(new FakePlatform());
         await scope.InitializeAsync(new AppSettings());
-        scope.Controller.ShowMain(MainPage.Capture); Layout(scope.Main);
+        scope.Controller.ShowMain(MainPage.Tools); Layout(scope.Main);
         var item = Assert.Single(scope.Main.GetVisualDescendants().OfType<Button>(),
-            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "保持唤醒" && !b.GetVisualAncestors().Contains(scope.Main.CurrentPageView));
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "保持唤醒" && b.GetVisualAncestors().Contains(scope.Main.CurrentPageView));
         item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Layout(scope.Main);
         Assert.Equal(MainPage.KeepAwake, scope.Main.CurrentPage);
         Assert.Contains(Texts(scope.Main), t => t == "未开启");

@@ -49,7 +49,8 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly Control _frameRateGroup, _customGroup;
     private readonly TextBlock _presetDimensions = Ui.Description("");
     private readonly TextBlock _customHeight = new() { FontSize = 13, Foreground = Brush.Parse("#5F6270"), VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _play, _save, _cancelExport, _resetRange;
+    private readonly Button _play, _save, _cancelExport, _resetRange, _shelf, _frame;
+    internal Guid? ShelfParent { get; }
     private readonly Border _countGroup, _gridPreview;
     private readonly TextBlock _gridLayout = Ui.Description("");
     private readonly Grid _gridCells = new();
@@ -103,9 +104,11 @@ internal sealed class VideoConversionEditor : UserControl
         VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(8, 0) };
     internal RecordingExportFormat Format => _formats[_formatIndex()];
 
-    public VideoConversionEditor(DesktopController controller, RecordingWorkspace workspace, VideoConversionSource source, Action remove, Func<Task> savedRecording)
+    public VideoConversionEditor(DesktopController controller, RecordingWorkspace workspace, VideoConversionSource source, Action remove, Func<Task> savedRecording,
+        RecordingExportFormat? initialFormat = null, Guid? shelfParent = null)
     {
         _controller = controller; _workspace = workspace; _mediaSource = source; _savedRecording = savedRecording;
+        ShelfParent = shelfParent;
         _formats = source.IsRecording ? RecordingFormats : ConverterFormats;
         _formatNames = source.IsRecording ? RecordingFormatNames : ConverterFormatNames;
         AutomationProperties.SetName(_scrubImage, "录屏定位画面");
@@ -113,6 +116,9 @@ internal sealed class VideoConversionEditor : UserControl
         _play = Ui.IconButton(IconKind.Play, "播放 / 暂停 · Space", () => controller.Run(TogglePlaybackAsync));
         _play.Background = Brushes.White; _play.BorderBrush = Brush.Parse("#1F101220"); _play.BorderThickness = new Thickness(1);
         _save = Ui.Primary("保存…", () => controller.Run(SaveAsync), "保存转换结果 · Command / Ctrl + S");
+        _shelf = Ui.IconButton(IconKind.Stack, "加入暂存台", () => controller.Run(ExportToShelfAsync));
+        _frame = Ui.Link("提取单帧", () => controller.Run(ExtractFrameAsync));
+        ToolTip.SetTip(_frame, "将播放头所在位置的原尺寸画面加入暂存台");
         _cancelExport = Ui.Button("取消导出", () => _exportCancellation?.Cancel()); _cancelExport.IsVisible = false;
         foreach (var state in new[] { "", "PointerOver", "Pressed" })
         {
@@ -131,12 +137,14 @@ internal sealed class VideoConversionEditor : UserControl
             });
         }
         transport.Children.Add(_resetRange);
+        transport.Children.Add(_frame);
         foreach (var control in transport.Children)
         {
             control.Margin = new Thickness(0, 0, 8, 0);
             control.VerticalAlignment = VerticalAlignment.Center;
         }
-        var format = Ui.Segmented(_formatNames, 0, _ => { ApplyFormatDefaults(); UpdateRange(); }, out _formatIndex, out _enableFormat, equalWidth: true);
+        var selected = initialFormat is { } choice ? Math.Max(0, Array.IndexOf(_formats, choice)) : 0;
+        var format = Ui.Segmented(_formatNames, selected, _ => { ApplyFormatDefaults(); UpdateRange(); }, out _formatIndex, out _enableFormat, equalWidth: true);
         var chips = format.GetLogicalDescendants().OfType<Button>().ToArray();
         for (var i = 0; i < chips.Length; i++) ToolTip.SetTip(chips[i], RecordingExportProfiles.Get(_formats[i]).Description);
         AutomationProperties.SetName(FrameRate, "导出帧率"); AutomationProperties.SetName(Size, "导出尺寸"); AutomationProperties.SetName(CustomWidth, "自定义宽度");
@@ -177,7 +185,7 @@ internal sealed class VideoConversionEditor : UserControl
         _track.ThumbnailAt = at => _thumbnails.GetValueOrDefault(at)?.Bitmap;
         var fields = new StackPanel { Spacing = 8, Children = { Ui.Text("导出设置", 16), Group("格式", format),
             _countGroup, _frameRateGroup, sizeGroup, _customGroup } };
-        var actions = new StackPanel { Spacing = 5, Children = { _status, _progress, _cancelExport, TwoEnds(_outputType, _presetDimensions), _save } };
+        var actions = new StackPanel { Spacing = 5, Children = { _status, _progress, _cancelExport, TwoEnds(_outputType, _presetDimensions), TwoEnds(_save, _shelf) } };
         _save.HorizontalAlignment = HorizontalAlignment.Stretch;
         _save.HorizontalContentAlignment = HorizontalAlignment.Center;
         var export = Panel(new Grid { RowDefinitions = new("Auto,*,Auto"),
@@ -617,61 +625,133 @@ internal sealed class VideoConversionEditor : UserControl
         if (_lastTimeText != text) { _lastTimeText = text; _time.Text = text; }
     }
 
-    private async Task SaveAsync()
+    private Task SaveAsync() => SaveAsync(toShelf: false);
+
+    internal Task ExportToShelfAsync() => SaveAsync(toShelf: true);
+
+    private async Task SaveAsync(bool toShelf)
     {
         if (_saving || _closing) return;
-        _saveTask = SaveCoreAsync(); await _saveTask;
-        if (_saved && _mediaSource.IsRecording) await _savedRecording();
+        _saveTask = SaveCoreAsync(toShelf);
+        await _saveTask;
+        if (!toShelf && _saved && _mediaSource.IsRecording) await _savedRecording();
+    }
+
+    internal Task ExtractFrameAsync()
+    {
+        if (_saving || _closing) return Task.CompletedTask;
+        return _saveTask = ExtractFrameCoreAsync();
+    }
+
+    private async Task ExtractFrameCoreAsync()
+    {
+        _saving = true;
+        BusyChanged?.Invoke(true);
+        SetEditable(false);
+        Pause();
+        using var cancel = _exportCancellation = new CancellationTokenSource();
+        try
+        {
+            var at = _mediaSource.FrameAt(_scrubPosition ?? _track.Position);
+            if ((long)Source.Width * Source.Height > 80_000_000) throw new InvalidDataException("画面过大，无法提取单帧。");
+            _status.Text = "正在提取单帧…";
+            var pixels = await RecordingExporter.ReadFrameAsync(_mediaSource.Path, at, Source, cancel.Token);
+            cancel.Token.ThrowIfCancellationRequested();
+            using var picture = Picture.FromPixels(pixels, Source.Width, Source.Height);
+            var name = $"{Path.GetFileNameWithoutExtension(_mediaSource.Name)}_{(long)at.TotalMilliseconds}ms.png";
+            await _controller.Main.Shelf.AddPictureAsync(picture, name, ShelfParent, fromConverter: !_mediaSource.IsRecording);
+            _status.Text = "单帧已加入暂存台。";
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { _status.Text = error.Message; }
+        finally
+        {
+            _exportCancellation = null;
+            _saving = false;
+            BusyChanged?.Invoke(false);
+            SetEditable(true);
+        }
     }
 
     private void SetEditable(bool on)
     {
-        _save.IsEnabled = on; _enableFormat(on); _countGroup.IsEnabled = on; _track.IsHitTestVisible = on; _resetRange.IsEnabled = on;
+        _frame.IsEnabled = _shelf.IsEnabled = _save.IsEnabled = on; _enableFormat(on); _countGroup.IsEnabled = on; _track.IsHitTestVisible = on; _resetRange.IsEnabled = on;
         FrameRate.IsEnabled = Size.IsEnabled = CustomWidth.IsEnabled = on;
     }
 
-    private async Task SaveCoreAsync()
+    private async Task SaveCoreAsync(bool toShelf)
     {
-        _saving = true; BusyChanged?.Invoke(true); _exportCancellation = new CancellationTokenSource();
-        var options = Options();
-        var profile = RecordingExportProfiles.Get(options.Format);
+        _saving = true;
+        BusyChanged?.Invoke(true);
+        using var cancellation = _exportCancellation = new CancellationTokenSource();
+        var progressOwner = _mediaSource.IsRecording ? null : _controller.Main;
         try
         {
-            IStorageFile? file;
-            _selectingSavePath = true;
-            try
+            var options = Options();
+            var profile = RecordingExportProfiles.Get(options.Format);
+            var stamp = _mediaSource.IsRecording ? DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") : Path.GetFileNameWithoutExtension(_mediaSource.Name) + "_转换";
+            var name = (options.Format == RecordingExportFormat.ContactSheet ? stamp + "_宫格图" : stamp) + profile.Extension;
+            string? path = null;
+            if (!toShelf)
             {
-                var stamp = _mediaSource.IsRecording ? DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss") : Path.GetFileNameWithoutExtension(_mediaSource.Name) + "_转换";
-                file = await TopLevel.GetTopLevel(this)!.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                IStorageFile? file;
+                _selectingSavePath = true;
+                try
                 {
-                    Title = "保存" + profile.DisplayName,
-                    SuggestedFileName = (options.Format == RecordingExportFormat.ContactSheet ? stamp + "_宫格图" : stamp) + profile.Extension,
-                    DefaultExtension = profile.Extension.TrimStart('.'), ShowOverwritePrompt = true,
-                    FileTypeChoices = [new FilePickerFileType(profile.DisplayName) { Patterns = ["*" + profile.Extension] }]
-                });
+                    file = await TopLevel.GetTopLevel(this)!.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                    {
+                        Title = "保存" + profile.DisplayName,
+                        SuggestedFileName = name,
+                        DefaultExtension = profile.Extension.TrimStart('.'), ShowOverwritePrompt = true,
+                        FileTypeChoices = [new FilePickerFileType(profile.DisplayName) { Patterns = ["*" + profile.Extension] }]
+                    });
+                }
+                finally { _selectingSavePath = false; }
+                cancellation.Token.ThrowIfCancellationRequested();
+                if (file is null) return;
+                path = file.TryGetLocalPath() ?? throw new InvalidOperationException("请选择本机可写入的文件位置。");
+                if (_controller.Main?.Shelf.IsStaged(path) == true || _controller.Main?.Shelf.Session.Find(path) is not null ||
+                    (!_mediaSource.IsRecording && string.Equals(Path.GetFullPath(path),
+                    Path.GetFullPath(_mediaSource.OriginalPath ?? _mediaSource.Path), StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException("请选择其他名称或目录保存，原素材会保留。");
             }
-            finally { _selectingSavePath = false; }
-            _exportCancellation.Token.ThrowIfCancellationRequested();
-            if (file is null) return;
-            if (file.TryGetLocalPath() is not { } path) throw new InvalidOperationException("请选择本机可写入的文件位置。");
-            if (!_mediaSource.IsRecording && string.Equals(Path.GetFullPath(path),
-                Path.GetFullPath(_mediaSource.OriginalPath ?? _mediaSource.Path), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("请选择其他名称保存，原素材会保留。");
+            progressOwner?.ReportProgress(MainPage.VideoConverter, 0);
             SetEditable(false);
             _cancelExport.IsVisible = true; _progress.IsVisible = true; _progress.Value = 0;
             var detail = options.Format == RecordingExportFormat.ContactSheet ? $"{ContactSheetPolicy.SheetSize(options.Size, options.FrameCount).Width} × {ContactSheetPolicy.SheetSize(options.Size, options.FrameCount).Height}"
                 : $"{options.Size.Width} × {options.Size.Height} · {options.FramesPerSecond} FPS";
             _status.Text = $"正在保存 {_formatNames[_formatIndex()]} · {detail}";
             var exported = await RecordingExporter.ExportAsync(_mediaSource.Path, _workspace.ExportPath(options.Format), options, Source, _track.Duration,
-                new Progress<double>(value => _progress.Value = value), _exportCancellation.Token, _mediaSource);
-            await RecordingExporter.SaveAtomicallyAsync(exported, path, _exportCancellation.Token);
-            _saved = true; _status.Text = "已保存。";
+                new Progress<double>(value =>
+                {
+                    if (_exportCancellation != cancellation) return;
+                    _progress.Value = value;
+                    progressOwner?.ReportProgress(MainPage.VideoConverter, (int)(value * 100));
+                }), cancellation.Token, _mediaSource);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if (path is null)
+            {
+                await _controller.Main!.Shelf.AddExportAsync(exported, name, ShelfParent, true, cancellation.Token, _mediaSource.IsRecording);
+                _status.Text = "已加入暂存台。";
+            }
+            else
+            {
+                await RecordingExporter.SaveAtomicallyAsync(exported, path, cancellation.Token);
+                _saved = true;
+                _status.Text = "已保存。";
+                if (!_closing && _controller.Main is { } main)
+                {
+                    try { await main.Shelf.AddExportAsync(path, Path.GetFileName(path), ShelfParent, false, fromRecording: _mediaSource.IsRecording); }
+                    catch (Exception) { _status.Text = "已保存，未能添加到暂存台。"; }
+                }
+            }
         }
         catch (OperationCanceledException) { _status.Text = "已取消导出，源素材保留。"; }
         catch (Exception error) { _status.Text = error.Message; }
         finally
         {
-            _saving = false; BusyChanged?.Invoke(false); _exportCancellation.Dispose(); _exportCancellation = null;
+            progressOwner?.ReportProgress(MainPage.VideoConverter, null);
+            _saving = false; BusyChanged?.Invoke(false); _exportCancellation = null;
             SetEditable(true);
             _cancelExport.IsVisible = false; _progress.IsVisible = false;
         }

@@ -72,7 +72,11 @@ internal sealed partial class SshPage : UserControl
         var title = Strong("SSH 互连", DesignTokens.PageTitle);
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 36, Children = { title } };
         var panel = new StackPanel { Spacing = 10, Children = { header } };
-        if (state is { Configured: true, SignedIn: true })
+        if (state.Restoring)
+        {
+            panel.Children.Add(Ui.Note("正在恢复本机连接。若系统提示访问凭据，请在系统窗口中处理。等待时可使用其他工具。"));
+        }
+        else if (state is { Configured: true, SignedIn: true })
         {
             var profile = Ui.Link("我的账号", ShowProfile, accent: false);
             var username = SingleLine(state.Username, 13);
@@ -101,7 +105,7 @@ internal sealed partial class SshPage : UserControl
             : "登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。");
         description.TextAlignment = TextAlignment.Center;
         description.Margin = new(0, -4, 0, 14);
-        var panel = new StackPanel { Spacing = 10, Margin = new(0, 34, 0, 0), MaxWidth = 318,
+        var panel = new StackPanel { Spacing = 9, Margin = new(0, 12, 0, 0), MaxWidth = 318,
             Children = { chip, heading, description } };
         foreach (var child in panel.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
         foreach (var provider in new[] { "Tbox", "GitHub", "Google" })

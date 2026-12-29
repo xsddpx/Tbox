@@ -408,9 +408,13 @@ internal sealed class ImageResizerView : UserControl
 
     private bool _loading;
 
-    internal async Task AddPathsAsync(IEnumerable<string> paths)
+    internal async Task AddPathsAsync(IEnumerable<string> paths, bool fromShelf = false)
     {
-        if (_running || _preparing || _loading) return;
+        if (_running || _preparing || _loading)
+        {
+            if (fromShelf) _controller.Main.SetStatus("当前批次还在处理中，请稍后再试。");
+            return;
+        }
         _loading = true;
         UpdateActionState();
         try
@@ -424,7 +428,8 @@ internal sealed class ImageResizerView : UserControl
             }
 
             var existing = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
-            var toRead = collected.Where(p => !existing.Contains(p)).ToArray();
+            if (fromShelf && existing.SetEquals(collected)) return;
+            var toRead = collected.Where(p => fromShelf || !existing.Contains(p)).ToArray();
             if (toRead.Length == 0) return;
 
             var loaded = await Task.Run(() =>
@@ -441,12 +446,23 @@ internal sealed class ImageResizerView : UserControl
                 return;
             }
 
+            if (fromShelf && _items.Count > 0)
+            {
+                if (TopLevel.GetTopLevel(this) is not Window owner ||
+                    !await new ConfirmWindow("替换当前缩放队列？", "替换队列",
+                        $"用这次选择的 {loaded.Count} 张图片替换队列中的 {_items.Count} 张。原文件和已保存的结果都会保留。")
+                        .ShowDialog<bool>(owner)) return;
+                _items.Clear();
+            }
+
             // Re-check against _items in case anything changed while reading.
             var current = new HashSet<string>(_items.Select(i => i.SourcePath), StringComparer.OrdinalIgnoreCase);
             var unique = loaded.Where(item => current.Add(item.SourcePath)).ToList();
             if (unique.Count == 0) return;
 
             _items.AddRange(unique);
+            if (HasStagedInput) _destinationCombo.SelectedIndex = 1;
+            else if (fromShelf && _destinationCombo.SelectedIndex == 2) _destinationCombo.SelectedIndex = 0;
             _results.Clear();
             _progress.IsVisible = false;
             _openOutput.IsVisible = false;
@@ -546,7 +562,7 @@ internal sealed class ImageResizerView : UserControl
     {
         _customFolderRow.IsVisible = _destinationCombo.SelectedIndex == 1;
         OnOptionsChanged();
-        if (_destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
+        if (!_loading && _destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
             _controller.Run(PickOutputFolderAsync);
     }
 
@@ -656,6 +672,8 @@ internal sealed class ImageResizerView : UserControl
         UpdateActionState();
     }
 
+    private bool HasStagedInput => _items.Any(item => _controller.Main?.Shelf.IsStaged(item.SourcePath) == true);
+
     private void UpdateActionState()
     {
         var canRun = _running || !_loading && _items.Count > 0;
@@ -673,7 +691,9 @@ internal sealed class ImageResizerView : UserControl
         _onlyShrinkCheck.IsEnabled = !_running;
         _formatCombo.IsEnabled = !_running;
         _qualityCombo.IsEnabled = !_running;
-        _destinationCombo.IsEnabled = !_running;
+        var staged = HasStagedInput;
+        _destinationCombo.IsEnabled = !_running && !staged;
+        ToolTip.SetTip(_destinationCombo, staged ? "暂存素材必须保存到指定目录，退出后仍可使用。" : null);
     }
 
     private async Task ExecuteOrCancelAsync()
@@ -699,6 +719,13 @@ internal sealed class ImageResizerView : UserControl
                 if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
             }
 
+            if ((HasStagedInput && options.Destination != ImageOutputDestination.CustomFolder) ||
+                (options.Destination == ImageOutputDestination.CustomFolder && options.CustomOutputDirectory is { } output &&
+                    _controller.Main?.Shelf.IsStaged(output) == true))
+            {
+                _status.Text = "请指定暂存目录以外的保存位置。";
+                return;
+            }
             if (options.Destination == ImageOutputDestination.OverwriteOriginal)
             {
                 if (TopLevel.GetTopLevel(this) is not Window owner) return;
@@ -717,6 +744,7 @@ internal sealed class ImageResizerView : UserControl
         }
 
         _running = true;
+        _controller.Main?.ReportProgress(MainPage.ImageResizer, 0);
         _results.Clear();
         _openOutput.IsVisible = false;
         _progress.Value = 0;
@@ -733,6 +761,7 @@ internal sealed class ImageResizerView : UserControl
                 if (_batchCancellation != cts) return;
                 _results[p.LastResult.SourcePath] = p.LastResult;
                 _progress.Value = _results.Count * 100.0 / p.Total;
+                _controller.Main?.ReportProgress(MainPage.ImageResizer, (int)_progress.Value);
                 _status.Text = $"正在缩放 {_results.Count} / {p.Total}…";
                 UpdateRowResult(p.LastResult.SourcePath);
             });
@@ -755,6 +784,8 @@ internal sealed class ImageResizerView : UserControl
         {
             _batchCancellation = null;
             _running = false;
+            _controller.Main?.ReportProgress(MainPage.ImageResizer, null);
+            _controller.Main?.Shelf.AddResized(_results.Values.ToArray());
             // A later cancellation does not undo images that have already replaced their source.
             if (options.Destination == ImageOutputDestination.OverwriteOriginal)
             {

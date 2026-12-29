@@ -37,7 +37,8 @@ public sealed class OcrWindow : Window
     private readonly TextBlock _sourceLabel = new() { FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint) };
     private readonly Control _empty;
     private readonly Button _sourceToggle;
-    private readonly Button _copy;
+    private readonly Button _copy, _translate, _shelf;
+    internal Guid? ShelfParent { get; set; }
     private readonly Button _recognizeAgain;
     private readonly Button _ai;
     private readonly LatestOperation _requests = new();
@@ -101,7 +102,22 @@ public sealed class OcrWindow : Window
         _ai.IsEnabled = false;
         _status.FontSize = DesignTokens.Caption;
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { _statusDot, _status } };
-        var bar = Ui.ResultBar(status, _recognizeAgain, _ai, _copy);
+        _translate = Ui.IconButton(IconKind.Translate, "翻译识别文字", () =>
+            controller.Run(() => controller.Main.PrepareTranslationAsync(_editor.Text ?? "", ShelfParent)));
+        _shelf = Ui.IconButton(IconKind.Stack, "加入暂存台", () =>
+        {
+            if (controller.Main.Shelf.AddText(_editor.Text ?? "", "识别文字", ShelfParent))
+                SetStatus("已加入暂存台", DesignTokens.Ready);
+        });
+        var bar = Ui.ResultBar(status, _recognizeAgain, _ai, _translate, _shelf, _copy);
+        bar.RowDefinitions = new RowDefinitions("Auto,Auto");
+        bar.SizeChanged += (_, e) =>
+        {
+            var compact = e.NewSize.Width < 630;
+            Grid.SetColumnSpan(status, compact ? 2 : 1);
+            Grid.SetRow(bar.Children[1], compact ? 1 : 0);
+            bar.RowSpacing = compact ? 8 : 0;
+        };
         bar.Margin = new Thickness(20, 12, 20, 14);
 
         var strip = Ui.TitleStrip("文字识别 · Tbox", brand);
@@ -130,6 +146,7 @@ public sealed class OcrWindow : Window
         var empty = _picture is not null && _mode == Mode.Idle && string.IsNullOrEmpty(_editor.Text) && !_sourceCard.IsVisible;
         _empty.IsVisible = empty; _editorCard.IsVisible = !empty;
         _copy.IsEnabled = !string.IsNullOrEmpty(_editor.Text);
+        _translate.IsEnabled = _shelf.IsEnabled = _mode == Mode.Idle && !string.IsNullOrWhiteSpace(_editor.Text);
     }
 
     private void SetMode(Mode mode)

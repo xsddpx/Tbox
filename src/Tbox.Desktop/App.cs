@@ -20,7 +20,7 @@ public sealed class App : Application
     {
         Models.MediaRuntime.PrepareEnvironment();
         Styles.Add(DesignTokens.CreateTheme());
-        // UI 3.0 is light only; task surfaces request their own dark variant.
+        // The shelf and task surfaces scope their dark theme. Tool workspaces stay light.
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
     }
 

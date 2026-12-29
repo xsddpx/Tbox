@@ -6,6 +6,7 @@ namespace Tbox.Desktop.Tests;
 
 internal sealed class FakePlatform : IPlatformServices
 {
+    public bool PrefersReducedMotion { get; set; }
     public bool HasScreenPermission { get; set; }
     public int PermissionRequests { get; private set; }
     public int CaptureRequests { get; private set; }

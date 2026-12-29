@@ -1,23 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="96 96 832 832" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
   <title id="title">Tbox</title>
-  <desc id="desc">A violet isometric box with a white T on its left face, on a dark rounded square.</desc>
+  <desc id="desc">Three fanned cards on graphite. A bold cutout T sits on the lime front card.</desc>
   <defs>
-    <path id="tile" d="M352 96H672C850 96 928 128 928 352V672C928 850 896 928 672 928H352C174 928 96 896 96 672V352C96 174 128 96 352 96Z"/>
-    <linearGradient id="graphite" x1="0" y1="0" x2=".2" y2="1">
-      <stop stop-color="#2A2930"/>
-      <stop offset="1" stop-color="#141319"/>
+    <linearGradient id="tile" x1=".15" y1="0" x2=".75" y2="1">
+      <stop stop-color="#383943"/>
+      <stop offset=".53" stop-color="#1F202B"/>
+      <stop offset="1" stop-color="#111217"/>
     </linearGradient>
-    <filter id="tile-shadow" x="-10%" y="-10%" width="120%" height="128%" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#14102A" flood-opacity=".35"/>
-    </filter>
+    <linearGradient id="cover" x1=".1" y1=".05" x2=".8" y2="1">
+      <stop stop-color="#F2FFC4"/>
+      <stop offset=".45" stop-color="#D2FB8E"/>
+      <stop offset="1" stop-color="#A4E755"/>
+    </linearGradient>
+    <linearGradient id="violet" x1=".18" y1=".1" x2=".5" y2="1">
+      <stop stop-color="#C6ACFF"/>
+      <stop offset="1" stop-color="#7152E5"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1=".8" y1="0" x2=".55" y2="1">
+      <stop stop-color="#99F7EC"/>
+      <stop offset="1" stop-color="#30A7C8"/>
+    </linearGradient>
+    <linearGradient id="ink" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#13191B"/>
+      <stop offset="1" stop-color="#2B372D"/>
+    </linearGradient>
   </defs>
-  <use href="#tile" fill="url(#graphite)" filter="url(#tile-shadow)"/>
-  <!-- The box outline and T mark are straight-line polygons; the menu bar template reuses them. -->
-  <path id="box" d="M512 232L752 372L752 652L512 792L272 652L272 372Z" fill="#5B2DC4"/>
-  <g stroke-linejoin="round" stroke-width="6">
-    <path d="M512 232L752 372L512 512L272 372Z" fill="#C4B0FF" stroke="#D9CCFF"/>
-    <path d="M272 372L512 512V792L272 652Z" fill="#8B5CF6" stroke="#9D74F8"/>
-    <path d="M512 512L752 372V652L512 792Z" fill="#5B2DC4" stroke="#6838D0"/>
+  <path fill="url(#tile)" d="M316 0H708C928 0 1024 82 1024 316V708C1024 928 942 1024 708 1024H316C96 1024 0 942 0 708V316C0 96 82 0 316 0Z"/>
+  <g stroke="#171922" stroke-width="24" stroke-linejoin="round">
+    <path id="left" d="M153 306L331 256L466 743L324 782Q249 803 229 728L103 392Q88 325 153 306Z" fill="url(#violet)"/>
+    <path id="right" d="M871 306L693 256L558 743L700 782Q775 803 795 728L921 392Q936 325 871 306Z" fill="url(#aqua)"/>
+    <rect x="230" y="192" width="564" height="642" rx="128" fill="url(#cover)"/>
   </g>
-  <path id="mark" d="M310 450L474 546L474 596L414 561L414 684L370 659L370 536L310 501Z" fill="#F3EEFF" stroke="#F3EEFF" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M268 285Q290 221 366 221H660Q735 221 756 285" fill="none" stroke="#FFF" stroke-opacity=".36" stroke-width="9" stroke-linecap="round"/>
+  <path id="mark" d="M353 344H671Q702 344 702 375V430Q702 461 671 461H579V651Q579 692 538 692H486Q445 692 445 651V461H353Q322 461 322 430V375Q322 344 353 344Z" fill="url(#ink)"/>
 </svg>

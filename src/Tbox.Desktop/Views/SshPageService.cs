@@ -30,6 +30,7 @@ internal sealed record SshRemoteDevice(string Id, string Name, string Alias, str
 internal sealed record SshPageState
 {
     public bool Configured { get; init; }
+    public bool Restoring { get; init; }
     public bool SignedIn { get; init; }
     public bool Online { get; init; }
     public string Username { get; init; } = "";

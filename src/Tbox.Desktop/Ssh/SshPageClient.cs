@@ -78,7 +78,7 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tbox", "ssh")) { }
 
     internal SshPageClient(string? origin, string directory,
-        Func<CancellationToken, Task<SshReceiverAccount?>>? resolve = null)
+        Func<CancellationToken, Task<SshReceiverAccount?>>? resolve = null, Func<string?>? readSavedDevice = null)
     {
         _root = directory;
         _store = new(directory);
@@ -86,11 +86,11 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             endpoint.Scheme != "https" || endpoint.UserInfo.Length != 0 ||
             endpoint.GetLeftPart(UriPartial.Authority) != origin) return;
         _origin = endpoint;
-        State = new() { Configured = true, SupportsReceive = _candidate != null };
-        Dispatcher.UIThread.Post(() => _ = MonitorAsync(resolve ?? SshReceiverAccount.ResolveAsync));
+        State = new() { Configured = true, Restoring = true, SupportsReceive = _candidate != null };
+        Dispatcher.UIThread.Post(() => _ = MonitorAsync(resolve ?? SshReceiverAccount.ResolveAsync, readSavedDevice ?? _store.Load));
     }
 
-    private async Task MonitorAsync(Func<CancellationToken, Task<SshReceiverAccount?>> resolve)
+    private async Task MonitorAsync(Func<CancellationToken, Task<SshReceiverAccount?>> resolve, Func<string?> readSavedDevice)
     {
         try
         {
@@ -102,7 +102,11 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
                 if (verified != null && _candidate != null && verified.Id == _candidate.Id &&
                     verified.Login == _candidate.Login && verified.Platform == _candidate.Platform) _user = verified;
                 State = State with { SupportsReceive = _user != null };
-                if (_member == null && _store.Load() is { } json &&
+                // A system credential dialog can remain open indefinitely after an upgrade.
+                // Keep the startup gate, but never hold the UI thread while the user decides.
+                var json = await Task.Run(readSavedDevice, _stop.Token);
+                _stop.Token.ThrowIfCancellationRequested();
+                if (_member == null && json != null &&
                     JsonSerializer.Deserialize<Membership>(json) is { } saved && saved.Origin == _origin!.AbsoluteUri)
                 {
                     _member = saved;
@@ -115,7 +119,12 @@ internal sealed class SshPageClient : ISshPageService, IDisposable
             finally
             {
                 // On shutdown, let the cancellation token wake queued logins without granting the gate.
-                if (!_stop.IsCancellationRequested) { _gate.Release(); Changed?.Invoke(); }
+                if (!_stop.IsCancellationRequested)
+                {
+                    State = State with { Restoring = false };
+                    _gate.Release();
+                    Changed?.Invoke();
+                }
             }
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(6));
             do

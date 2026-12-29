@@ -22,6 +22,9 @@ public sealed class MacPlatformServices : IPlatformServices
         return ticks > 0 && ticks <= DateTime.MaxValue.Ticks - DateTime.UnixEpoch.Ticks ? DateTime.UnixEpoch.AddTicks(ticks) : null;
     }
 
+    [DllImport(Library, EntryPoint = "tbox_reduce_motion")]
+    private static extern int NativeReduceMotion();
+    public bool PrefersReducedMotion => NativeReduceMotion() != 0;
     public bool HasScreenPermission => NativePermission() != 0;
     public bool RequestScreenPermission() => NativeRequestPermission() != 0;
     public void OpenScreenPermissionSettings() => NativeOpenPermissionSettings();

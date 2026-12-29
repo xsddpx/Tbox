@@ -29,7 +29,7 @@ internal sealed class ImageResultWindow : Window
     private bool _loading;
     private int _loadRevision;
 
-    public ImageResultWindow(DesktopController controller, Picture picture, bool fullScreen)
+    public ImageResultWindow(DesktopController controller, Picture picture, bool fullScreen, Guid? shelfItem = null)
     {
         _controller = controller;
         Ui.Configure(this, "图片预览 · Tbox", 900, 680);
@@ -55,7 +55,24 @@ internal sealed class ImageResultWindow : Window
         _status.FontSize = DesignTokens.Caption;
         void Copy() => controller.Run(CopyAsync);
         void Pin() => controller.Run(() => controller.PinPictureAsync(Current));
-        void Ocr() => controller.ShowOcr(Current, false);
+        void Ocr() => controller.ShowOcr(Current, false, takeOwnership: false,
+            parent: Current.CachePath is { } path ? controller.Main.Shelf.Session.Find(path)?.Id : shelfItem);
+        async Task AddToShelfAsync()
+        {
+            if (_loading) return;
+            if (Current.CachePath is { } path)
+            {
+                // Validate the original receipt again. A preview may outlive the cache entry.
+                using var checkedPicture = await controller.LoadCachedPictureAsync(path);
+                controller.Main.Shelf.AddCapture(path);
+            }
+            else
+            {
+                using var snapshot = Current.Clone();
+                await controller.Main.Shelf.AddPictureAsync(snapshot, "长截图.png", null);
+            }
+            if (fullScreen && IsVisible) Close();
+        }
         void Save() => controller.Run(() => controller.SaveAsync(Current, this));
 
         _older = Ui.Button("上一张", () => _controller.Run(() => StepAsync(older: true)), "上一张 · ←");
@@ -67,15 +84,19 @@ internal sealed class ImageResultWindow : Window
             CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 0), MinWidth = 48, Margin = new Thickness(0, 0, 4, 0),
             VerticalAlignment = VerticalAlignment.Center, Background = Brush.Parse("#F4F3F8"), Child = _position
         };
-        var bar = Ui.ResultBar(_status,
-            Ui.Button("识别文字", Ocr),
-            Ui.Button("贴图", Pin),
+        var add = Ui.IconButton(IconKind.Stack, "加入暂存台", () => controller.Run(AddToShelfAsync));
+        add.IsVisible = shelfItem is null;
+        var recognize = Ui.Button("识别文字", Ocr);
+        var pin = Ui.Button("贴图", Pin);
+        recognize.IsEnabled = pin.IsEnabled = controller.Settings.ScreenPasteEnabled;
+        var bar = Ui.ResultBar(_status, add, recognize, pin,
             Ui.Button("保存…", Save, "保存"),
             Ui.Primary("复制", Copy));
 
         // Navigation sits beside the title so it reads as "which capture of how many", not as another action row.
         var navigator = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center,
             Children = { _older, counter, _newer } };
+        navigator.IsVisible = folder.IsVisible = picture.CachePath is not null;
         var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
             Children = { navigator, folder } };
         var header = Ui.ResultHeader(IconKind.Image, ToolTone.Violet, "图片预览", _subtitle, trailing);

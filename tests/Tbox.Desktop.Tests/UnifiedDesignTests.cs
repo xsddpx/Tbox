@@ -101,22 +101,25 @@ public sealed class UnifiedDesignTests
     }
 
     [AvaloniaFact]
-    public void MainWindowFollowsTheLightSpecWithOnePrimaryButtonPerPage()
+    public void MainWindowSeparatesDarkShelfAndLightWorkspacesWithOnePrimaryAction()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new ClassicDesktopStyleApplicationLifetime());
         var main = controller.Main = new MainWindow(controller);
-        main.RequestedThemeVariant = ThemeVariant.Light; main.Show();
+        controller.UseCacheDirectoryForTests(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        main.Show();
         try
         {
-            Assert.Equal(Color.Parse("#EDF0F4"), ((ISolidColorBrush)main.Background!).Color);
+            Assert.Equal(ThemeVariant.Dark, main.ActualThemeVariant);
             foreach (var page in Enum.GetValues<MainPage>())
             {
                 main.Navigate(page); main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout();
                 var buttons = main.CurrentPageView.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
                 Assert.True(buttons.Count(b => b.Classes.Contains("accent")) <= 1, page.ToString());
-                // Page titles are 20 px (spec ①).
-                Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
+                var dark = page is MainPage.Shelf or MainPage.Tools;
+                Assert.Equal(dark ? ThemeVariant.Dark : ThemeVariant.Light, main.CurrentPageView.ActualThemeVariant);
+                if (!dark)
+                    Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
                 Assert.All(buttons.Where(b => b.GetType() == typeof(Button)), b => Assert.True(b.MinHeight <= 36, AutomationProperties.GetName(b)));
                 Preview(main, $"main-{page}");
             }

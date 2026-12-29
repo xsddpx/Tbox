@@ -1,5 +1,13 @@
 # Tbox 软件图标
 
-`tbox.svg` 是紫晶工具盒 VI 原稿。正方形画板贴齐深色底座四边，圆角外保持透明。配套的 `src/Tbox.Desktop/Assets/AppIcon.png` 是该原稿的 1024×1024 RGBA 渲染图。
+[tbox.svg](tbox.svg) 为 1024 × 1024 原稿。错开的紫色、青色和黄绿色卡片呼应暂存台，最前方的深色 T 在小尺寸下仍有完整横画。彩色底座贴齐画板，圆角外透明。[menu-bar.svg](menu-bar.svg) 为 64 × 64 的独立单色模板，卡片间隙加宽、T 镂空，由 macOS 菜单栏着色。
 
-运行 `python3 scripts/generate-app-icons.py`（需要 Pillow）可从配套 PNG 生成 Windows 图块、16～256 像素的无底板 Shell 图标、七尺寸程序图标和托盘专用的 16～64 像素图帧。正方形资源直接按尺寸缩放。macOS 菜单栏模板沿用 SVG 中的 `box` 与 `mark` 轮廓，Dock 和 Finder 的 ICNS 由 Mac 打包脚本从彩色 PNG 生成。更新原稿时，应按 SVG 画板同步导出 1024×1024 RGBA PNG，再运行资源生成脚本。
+在仓库根目录使用装有 sharp 的 Node.js 和装有 Pillow 的 Python 生成资源。
+
+```sh
+node -e "require('sharp')('assets/branding/tbox.svg').png().toFile('src/Tbox.Desktop/Assets/AppIcon.png')"
+node -e "require('sharp')('assets/branding/menu-bar.svg').png().toFile('src/Tbox.Desktop/Platform/macos/menu-bar-icon.png')"
+python3 scripts/generate-app-icons.py
+```
+
+生成脚本检查两张 RGBA 渲染图的尺寸、透明度和彩色底座边界，然后生成 Windows 图块、15 个无底板 Shell 尺寸、7 帧程序图标、8 帧托盘图标。Mac 构建脚本由彩色 PNG 生成 Dock 和访达使用的 ICNS。替换图标后还要核对菜单栏模板、16 像素托盘、44 像素程序图标和安装包内实际资源。

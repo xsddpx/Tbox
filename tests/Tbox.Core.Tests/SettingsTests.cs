@@ -13,6 +13,7 @@ public sealed class SettingsTests
     [InlineData("""{"Hotkeys":{"Pin":{}}}""")]
     [InlineData("""{"Hotkeys":{"Folder":{"Key":null}}}""")]
     [InlineData("""{"FavoriteFolders":[null]}""")]
+    [InlineData("""{"FavoriteTools":[null]}""")]
     [InlineData("""{"RecentFolderJumps":[null]}""")]
     public async Task UnreadableSettingsArePreservedUntilSuccessfullyReloaded(string original)
     {

@@ -18,6 +18,11 @@ internal static partial class NativeMethods
     internal static partial bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
         int informationClass, out FileBasicInfo info, uint size);
 
+    internal const uint SpiGetClientAreaAnimation = 0x1042;
+    [LibraryImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SystemParametersInfo(uint action, uint param, out int value, uint flags);
+
     internal const int WmHotkey = 0x0312;
     internal const uint ModAlt = 0x0001;
     internal const uint ModControl = 0x0002;

@@ -1,0 +1,57 @@
+using Tbox.Desktop.Views;
+
+namespace Tbox.Desktop.Models;
+
+internal enum ShelfAction
+{
+    Capture, Record, Long, PastePin, CaptureSettings, Recognize, Pin, Annotate, Resize, Video, Animation, Grid, Trim, Frame,
+    Translate, Folders, QuickLook, Topmost, Awake, Ssh, Settings, Import, Paste, Text, Library, Shortcuts, Models
+}
+
+internal sealed record ShelfTool(ShelfAction Action, string Title, IconKind Icon, string Category, string Keywords, MainPage? Page = null)
+{
+    public bool RequiresCapture => Action is ShelfAction.Capture or ShelfAction.Record or ShelfAction.Long
+        or ShelfAction.PastePin or ShelfAction.Recognize or ShelfAction.Pin or ShelfAction.Annotate;
+
+    public bool Matches(string query) => query.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .All(word => $"{Title} {Category} {Keywords}".Contains(word, StringComparison.OrdinalIgnoreCase));
+
+}
+
+internal static class ShelfTools
+{
+    private static readonly ShelfTool[] All =
+    [
+        new(ShelfAction.Capture, "区域截图", IconKind.Capture, "屏幕", "截图 截屏 框选 screen capture jt jietu"),
+        new(ShelfAction.Long, "长截图", IconKind.Long, "屏幕", "滚动拼接 长截屏 changjietu"),
+        new(ShelfAction.Record, "录屏", IconKind.Record, "屏幕", "录制 record luping"),
+        new(ShelfAction.PastePin, "贴出剪贴板", IconKind.Pin, "屏幕", "贴图 文字 剪切板 paste"),
+        new(ShelfAction.CaptureSettings, "截图与贴图", IconKind.Sliders, "屏幕", "最近 历史 缓存 保存位置 权限 快捷键", MainPage.Capture),
+        new(ShelfAction.Recognize, "识别文字", IconKind.Ocr, "图像与文字", "离线 OCR AI 提取 文字识别"),
+        new(ShelfAction.Translate, "翻译", IconKind.Translate, "图像与文字", "translate fanyi", MainPage.Translation),
+        new(ShelfAction.Resize, "图片缩放", IconKind.ImageResize, "图像与文字", "批量 调整尺寸 文件夹 resize tupian", MainPage.ImageResizer),
+        new(ShelfAction.Annotate, "标注", IconKind.Pen, "图像与文字", "画笔 马赛克 文字 箭头"),
+        new(ShelfAction.Pin, "贴到屏幕", IconKind.Pin, "图像与文字", "贴图 图片 文字 pin"),
+        new(ShelfAction.Video, "视频转换", IconKind.Film, "视频", "转换 格式 MP4 视频转换", MainPage.VideoConverter),
+        new(ShelfAction.Animation, "转动图", IconKind.Convert, "视频", "GIF WebP 转换"),
+        new(ShelfAction.Grid, "宫格图", IconKind.Grid, "视频", "多帧 contact sheet gg"),
+        new(ShelfAction.Trim, "裁剪片段", IconKind.Cut, "视频", "剪辑 截取 MP4"),
+        new(ShelfAction.Frame, "提取单帧", IconKind.Image, "视频", "抽帧 取帧 JPEG PNG"),
+        new(ShelfAction.Folders, "文件夹跳转", IconKind.Jump, "桌面", "文件对话框 收藏 最近 folder", MainPage.Folders),
+        new(ShelfAction.QuickLook, "速览", IconKind.QuickLook, "桌面", "预览 空格 peek", MainPage.QuickLook),
+        new(ShelfAction.Topmost, "窗口置顶", IconKind.Pin, "桌面", "topmost", MainPage.WindowTopmost),
+        new(ShelfAction.Awake, "保持唤醒", IconKind.Awake, "桌面", "合盖 常亮 睡眠 awake", MainPage.KeepAwake),
+        new(ShelfAction.Ssh, "SSH 互连", IconKind.Ssh, "桌面", "设备 远程 终端 互联", MainPage.Ssh),
+        new(ShelfAction.Settings, "设置", IconKind.Sliders, "桌面", "开机启动 检查更新 反馈 preferences", MainPage.Settings),
+        new(ShelfAction.Import, "添加素材", IconKind.Plus, "暂存台", "导入 视频 图片"),
+        new(ShelfAction.Paste, "粘贴到暂存台", IconKind.Import, "暂存台", "剪贴板 文字 图片 粘贴"),
+        new(ShelfAction.Text, "添加文字", IconKind.Text, "暂存台", "输入 文本 text"),
+        new(ShelfAction.Library, "素材网格", IconKind.Stack, "暂存台", "多选 列表"),
+        new(ShelfAction.Shortcuts, "快捷键", IconKind.Keyboard, "暂存台", "键盘 shortcut"),
+        new(ShelfAction.Models, "模型服务", IconKind.Model, "暂存台", "AI 大模型 API", MainPage.Settings)
+    ];
+
+    public static ShelfTool Get(ShelfAction action) => All.First(tool => tool.Action == action);
+    public static ShelfTool[] ForPlatform(bool quickLook, bool topmost) => All.Where(tool =>
+        (tool.Action != ShelfAction.QuickLook || quickLook) && (tool.Action != ShelfAction.Topmost || topmost)).ToArray();
+}

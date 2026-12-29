@@ -30,13 +30,7 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
             Directory.Delete(System.IO.Path.Combine(workspace.SessionDirectory, "frames"), true);
             return new(media, name, size, duration, 0, false, false, times, path);
         }
-        var demuxer = extension switch
-        {
-            ".mp4" or ".mov" or ".m4v" => "mov",
-            ".webm" or ".mkv" => "matroska",
-            ".avi" => "avi",
-            _ => throw new InvalidDataException("请选择 MP4、MOV、M4V、WebM、MKV、AVI、GIF 或 WebP 文件。")
-        };
+        var demuxer = VideoDemuxer(extension);
         var output = await RecordingExporter.ProbeAsync(path, demuxer, token);
         var durationText = Regex.Match(output, @"Duration: (\d+:\d+:\d+\.\d+)").Groups[1].Value;
         var video = Regex.Match(output, @"Video: rawvideo[^\r\n]*?, (\d+)x(\d+)[,\s]");
@@ -47,6 +41,14 @@ internal sealed record VideoConversionSource(string Path, string Name, VideoSize
         return new(path, name, new(int.Parse(video.Groups[1].Value), int.Parse(video.Groups[2].Value)),
             durationVideo, rate, Regex.IsMatch(output, @"Stream #0[^\r\n]*Audio:"), false);
     }
+
+    internal static string VideoDemuxer(string extension) => extension switch
+        {
+            ".mp4" or ".mov" or ".m4v" => "mov",
+            ".webm" or ".mkv" => "matroska",
+            ".avi" => "avi",
+            _ => throw new InvalidDataException("请选择 MP4、MOV、M4V、WebM、MKV、AVI、GIF 或 WebP 文件。")
+        };
 
     public TimeSpan FrameAt(TimeSpan time)
     {

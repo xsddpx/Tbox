@@ -35,6 +35,17 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
+    public void WaitingForDeviceRestoreDoesNotOfferASecondLogin()
+    {
+        using var view = new Page(new() { Configured = true, Restoring = true });
+        Assert.True(view.HasText("正在恢复本机连接。若系统提示访问凭据，请在系统窗口中处理。等待时可使用其他工具。"));
+        Assert.False(view.HasText("连接我的电脑"));
+        view.Update(new() { Configured = true });
+        Assert.True(view.HasText("连接我的电脑"));
+        Assert.Empty(view.Requests);
+    }
+
+    [AvaloniaFact]
     public void LoginAndDeviceFieldsCenterTheEmptyCaretAndTypedText()
     {
         static void CheckLine(TextBox input)

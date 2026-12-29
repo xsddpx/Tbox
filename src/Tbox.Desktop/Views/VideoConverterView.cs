@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Tbox.Core;
 using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
 
@@ -128,7 +129,7 @@ internal sealed class VideoConverterView : UserControl
         {
             ColumnDefinitions = [new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 250 },
                 new ColumnDefinition { Width = new GridLength(12) },
-                new ColumnDefinition { Width = new GridLength(.36, GridUnitType.Star), MinWidth = 206, MaxWidth = 760 }],
+                new ColumnDefinition { Width = new GridLength(.25, GridUnitType.Star), MinWidth = 206, MaxWidth = 760 }],
             Children = { media, Ui.Column(splitter, 1), Ui.Column(grip, 1), Ui.Column(export, 2) }
         };
     }
@@ -160,14 +161,18 @@ internal sealed class VideoConverterView : UserControl
         else SetStatus("请选择本地文件。");
     }
 
-    internal Task ImportAsync(string path)
+    internal Task ImportAsync(string path, RecordingExportFormat? format = null, Guid? parent = null)
     {
-        if (_busy || _closing) return Task.CompletedTask;
-        _importTask = ImportCoreAsync(path);
+        if (_busy || _closing)
+        {
+            if (parent.HasValue) SetStatus("请等待当前任务完成，再切换素材。");
+            return Task.CompletedTask;
+        }
+        _importTask = ImportCoreAsync(path, format, parent);
         return _importTask;
     }
 
-    private async Task ImportCoreAsync(string path)
+    private async Task ImportCoreAsync(string path, RecordingExportFormat? format, Guid? parent)
     {
         SetBusy(true);
         _reading = true;
@@ -182,7 +187,7 @@ internal sealed class VideoConverterView : UserControl
             cancellation.Token.ThrowIfCancellationRequested();
             if (!await RemoveAsync()) { SetStatus(""); return; }
             if (_closing) return;
-            SetSource(workspace, source);
+            SetSource(workspace, source, format, parent);
             workspace = null;
             SetStatus("");
         }
@@ -202,12 +207,13 @@ internal sealed class VideoConverterView : UserControl
         }
     }
 
-    internal void SetSource(RecordingWorkspace workspace, VideoConversionSource source)
+    internal void SetSource(RecordingWorkspace workspace, VideoConversionSource source,
+        RecordingExportFormat? format = null, Guid? parent = null)
     {
         Editor = new VideoConversionEditor(_controller, workspace, source, () => _controller.Run(async () =>
         {
             if (!_busy) await RemoveByUserAsync();
-        }), _savedRecording);
+        }), _savedRecording, format, parent);
         Editor.BusyChanged += SetBusy;
         _body.Content = Editor;
         if (this.IsLoaded) Editor.Start();

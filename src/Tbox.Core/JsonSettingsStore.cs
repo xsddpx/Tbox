@@ -20,7 +20,8 @@ public sealed class JsonSettingsStore
             var settings = await JsonSerializer.DeserializeAsync<AppSettings>(stream, Options, cancellationToken)
                 ?? throw new JsonException("Settings must contain an object.");
             // Nullable annotations do not cover collection items or omitted constructor arguments.
-            if (settings.FavoriteFolders?.Any(path => path is null) == true ||
+            if (settings.FavoriteTools?.Any(tool => tool is null) == true ||
+                settings.FavoriteFolders?.Any(path => path is null) == true ||
                 settings.RecentFolderJumps?.Any(path => path is null) == true ||
                 settings.Hotkeys is { } shortcuts && Enum.GetValues<HotkeyAction>()
                     .Any(action => shortcuts.Get(action) is { } shortcut && string.IsNullOrWhiteSpace(shortcut.Key)))
