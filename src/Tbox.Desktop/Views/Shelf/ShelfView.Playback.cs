@@ -58,7 +58,8 @@ internal sealed partial class ShelfView
         if (image is null) return;
         _playback = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         UpdatePlaybackBadge();
-        PlaybackFinished = PlayAsync(item, preview, image, _playback);
+        var next = PlayAsync(item, preview, image, _playback);
+        PlaybackFinished = PlaybackFinished.IsCompleted ? next : Task.WhenAll(PlaybackFinished, next);
     }
 
     private async Task PlayAsync(ShelfItem item, ShelfPreview preview, Image target, CancellationTokenSource source)

@@ -180,7 +180,10 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         if (_visible.Count > 0)
         {
             _refresh = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-            PreviewReady = FillPreviewsAsync(_visible.ToArray(), _refresh);
+            // Cancelled decoders still have to unwind and release their streams.
+            // A later draw must not lose that work from the completion signal.
+            var next = FillPreviewsAsync(_visible.ToArray(), _refresh);
+            PreviewReady = PreviewReady.IsCompleted ? next : Task.WhenAll(PreviewReady, next);
         }
         if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor) editor.Focus(); }, DispatcherPriority.Loaded);
     }

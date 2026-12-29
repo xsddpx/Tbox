@@ -128,7 +128,7 @@ public sealed class ShelfViewTests
     public async Task DisabledCaptureExplainsHowToRecoverFromTheHeaderToolsAndFloatingBarWithoutEnablingIt()
     {
         var platform = new FakePlatform { HasScreenPermission = true };
-        using var scope = new Scope(platform);
+        await using var scope = new Scope(platform);
         var main = await ShowAsync(scope);
         await scope.Controller.SetModulesAsync(false, null);
         main.Width = 680;
@@ -161,7 +161,7 @@ public sealed class ShelfViewTests
     public async Task TrackpadFollowsSmallMovementsAndReversesWithoutRebuildingPreviewsOrChangingSelection()
     {
         var platform = new FakePlatform { CurrentScrollPhase = ScrollPhase.Began, PrefersReducedMotion = true };
-        using var scope = new Scope(platform);
+        await using var scope = new Scope(platform);
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         var files = Enumerable.Range(0, 4).Select(i => Poster(scope, i)).ToArray();
@@ -219,7 +219,7 @@ public sealed class ShelfViewTests
     public async Task WheelSettlesOnceInEitherDirectionAndSwitchingPagesOrUsingKeysCancelsPendingGesture()
     {
         var platform = new FakePlatform();
-        using var scope = new Scope(platform);
+        await using var scope = new Scope(platform);
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         view.AddText("one");
@@ -259,7 +259,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task GridAndCardsUseOnlyVisibleLocalPreviewsAndRestoreSelectionWithoutWritingToSettings()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         var paths = Enumerable.Range(0, 15).Select(i => Poster(scope, i)).ToArray();
         var view = main.Shelf;
@@ -323,7 +323,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task ToolSearchReturnsToTheWorkspaceAndFavoritesSurviveSettingsChangesAndCollapse()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         main.Navigate(MainPage.ImageResizer);
         KeyDown(main, Key.K, Command); Layout(main);
@@ -366,7 +366,7 @@ public sealed class ShelfViewTests
         using var frame = DesktopController.RenderText("Tbox");
         var size = frame.Bitmap.PixelSize;
         var platform = new FakePlatform { HasScreenPermission = true, Displays = [new(1, 0, 0, size.Width, size.Height, frame.Png)] };
-        using var scope = new Scope(platform);
+        await using var scope = new Scope(platform);
         var main = await ShowAsync(scope);
         main.CollapseToBar();
         Assert.True(main.BarVisible);
@@ -386,7 +386,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task PinningCollapsesTheShelfWhileAnnotationReturnsANewImageAndKeepsTheOtherPin()
     {
-        using var scope = new Scope(new FakePlatform { HasScreenPermission = true });
+        await using var scope = new Scope(new FakePlatform { HasScreenPermission = true });
         var main = await ShowAsync(scope);
         var path = Poster(scope, 1);
         var original = await File.ReadAllBytesAsync(path);
@@ -421,7 +421,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task OcrReturnsEditedTextAndPreparesTranslationWithoutSendingOrWritingItsContents()
     {
-        using var scope = new Scope(new FakePlatform { HasScreenPermission = true, OcrResult = new RecognitionResult("识别文字", []) });
+        await using var scope = new Scope(new FakePlatform { HasScreenPermission = true, OcrResult = new RecognitionResult("识别文字", []) });
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         await view.ImportAsync([Poster(scope, 0)]);
@@ -458,7 +458,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task ReturnToEditingKeepsDraftAndAnExportCannotTakeOverTheActivePageOrUnhideTheWindow()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         await view.RunToolAsync(ShelfAction.Text);
@@ -494,7 +494,7 @@ public sealed class ShelfViewTests
     [AvaloniaFact]
     public async Task ResizingASelectionKeepsAnExistingQueueUntilConfirmedAndReturnsSavedResultsNextToOriginals()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         var unrelated = Poster(scope, 3);
@@ -530,6 +530,12 @@ public sealed class ShelfViewTests
         Click(main, "更多操作");
         Click(main, "查看原素材");
         Assert.Contains(view.Session.Current!.FilePath, items);
+        await view.PreviewReady;
+        foreach (var card in view.Session.Items)
+        {
+            using var reopened = File.Open(card.FilePath!, FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.True(reopened.Length > 0);
+        }
     }
 
     [AvaloniaFact]
@@ -562,14 +568,14 @@ public sealed class ShelfViewTests
             var destination = Assert.Single(main.GetVisualDescendants().OfType<ComboBox>(), c => AutomationProperties.GetName(c) == "保存位置");
             Assert.False(destination.IsEnabled);
         }
-        finally { scope.Dispose(); }
+        finally { await scope.DisposeAsync(); }
         Assert.False(File.Exists(path));
     }
 
     [AvaloniaFact]
     public async Task RecentCapturesAreValidatedAndDisablingCaptureDropsOnlyAutomaticItems()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         using var picture = DesktopController.RenderText("recent");
         var cache = scope.Controller.Cache;
         var recent = await cache.SaveAsync(picture.Png);
@@ -594,9 +600,38 @@ public sealed class ShelfViewTests
     }
 
     [AvaloniaFact]
+    public async Task RapidlySwitchingViewsReleasesEveryReaderIncludingCancelledPreviews()
+    {
+        await using var scope = new Scope(new FakePlatform());
+        var main = await ShowAsync(scope);
+        var files = Enumerable.Range(0, 12).Select(i => Poster(scope, i)).ToArray();
+        await main.Shelf.ImportAsync(files);
+        for (var i = 0; i < 8; i++)
+        {
+            Click(main, "查看暂存台全部素材");
+            main.Shelf.Home();
+            KeyDown(main, Key.Right);
+        }
+        main.OpenTools();
+        await main.Shelf.PreviewReady;
+        foreach (var path in files)
+        {
+            using var exclusive = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.True(exclusive.Length > 0);
+        }
+
+        // A live preview can finish reading its snapshot even after a rename.
+        using var opened = ShelfMedia.OpenSource(files[0]);
+        var renamed = Path.ChangeExtension(files[0], ".moved");
+        File.Move(files[0], renamed);
+        Assert.Equal(0x89, opened.ReadByte());
+        Assert.True(File.Exists(renamed));
+    }
+
+    [AvaloniaFact]
     public async Task CanSwitchCardsDuringDecodeAndRecoverFromMissingOrCorruptFiles()
     {
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         var valid = Poster(scope, 1);
@@ -622,7 +657,7 @@ public sealed class ShelfViewTests
         var repository = new DirectoryInfo(AppContext.BaseDirectory);
         while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "assets", "media-test", "fixture.mp4"))) repository = repository.Parent;
         var fixture = Path.Combine(repository!.FullName, "assets", "media-test", "fixture.mp4");
-        using var scope = new Scope(new FakePlatform());
+        await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
         var view = main.Shelf;
         var platform = (FakePlatform)scope.Controller.Platform;

@@ -1186,7 +1186,7 @@ public sealed class MainWindowTests
         return color;
     }
 
-    internal sealed class Scope : IDisposable
+    internal sealed class Scope : IDisposable, IAsyncDisposable
     {
         public ClassicDesktopStyleApplicationLifetime Lifetime { get; } = new() { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         public DesktopController Controller { get; }
@@ -1215,6 +1215,13 @@ public sealed class MainWindowTests
         }
         public Task<AppSettings> ReadSettingsAsync() =>
             new JsonSettingsStore(Path.Combine(_settings, "settings.json")).LoadAsync();
+        public async ValueTask DisposeAsync()
+        {
+            var shelf = Controller.Main.Shelf;
+            shelf.Dispose();
+            await Task.WhenAll(shelf.InitialCaptures, shelf.PreviewReady, shelf.PlaybackFinished);
+            Dispose();
+        }
         public void Dispose()
         {
             Controller.Dispose();

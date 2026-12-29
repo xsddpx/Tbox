@@ -11,10 +11,15 @@ internal sealed record ShelfPreview(Picture Picture, string Detail, TimeSpan Dur
 
 internal static class ShelfMedia
 {
+    // Decode the opened version of a file. Explorer can rename or replace it while
+    // a thumbnail is in flight, but cannot change the bytes under this decoder.
+    internal static FileStream OpenSource(string path) =>
+        File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
     public static bool IsAnimatedWebP(string path)
     {
         if (!path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)) return false;
-        using var input = File.OpenRead(path);
+        using var input = OpenSource(path);
         Span<byte> header = stackalloc byte[21];
         if (input.Length < header.Length) return false;
         input.ReadExactly(header);
@@ -37,7 +42,7 @@ internal static class ShelfMedia
             return new(Picture.FromPixels(pixels, size.Width, size.Height, opaque: true),
                 $"{movie.Size.Width} × {movie.Size.Height}   ·   {movie.Duration.TotalSeconds:0.0} s{fps}", movie.Duration);
         }
-        using Stream stream = item.Capture ? new MemoryStream(cache.ReadCapture(path), false) : File.OpenRead(path);
+        using Stream stream = item.Capture ? new MemoryStream(cache.ReadCapture(path), false) : OpenSource(path);
         return DecodeImage(stream, item, edge, token);
     }
 
