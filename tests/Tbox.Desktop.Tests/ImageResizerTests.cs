@@ -259,6 +259,48 @@ public sealed class ImageResizerTests
     }
 
     [AvaloniaFact]
+    public async Task OverwritingAnImageUpdatesTheSourceForTheNextResizePreview()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-again-");
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true },
+            new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+        var main = controller.Main = new MainWindow(controller);
+        try
+        {
+            main.Show();
+            main.Navigate(MainPage.ImageResizer);
+            var view = main.ImageResizer;
+            var path = Path.Combine(folder.FullName, "original.png");
+            CreateTestPng(path, 320, 160);
+            await view.AddPathsAsync([path]);
+            main.UpdateLayout();
+            ComboBox Combo(string name) => view.GetVisualDescendants().OfType<ComboBox>()
+                .Single(box => AutomationProperties.GetName(box) == name);
+            Combo("保存位置").SelectedIndex = 2;
+            var start = view.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, "开始缩放"));
+            start.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            var confirm = Assert.IsType<ConfirmWindow>(Assert.Single(main.OwnedWindows));
+            Assert.Equal(320, ImageResizer.TryReadItem(path)!.Width);
+            confirm.Close(true);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (!start.IsEnabled || !Equals(start.Content, "开始缩放")) await Task.Delay(10, timeout.Token);
+            main.UpdateLayout();
+            var queue = view.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.ItemsSource is IEnumerable<ImageQueueItem>);
+            var current = Assert.Single(queue.Items.OfType<ImageQueueItem>());
+            Assert.Equal(160, current.Width);
+            Assert.Equal(ImageResizer.TryReadItem(path), current);
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "已覆盖 · 再次缩放 160 × 80 → 80 × 40");
+            Combo("缩放比例").SelectedIndex = 0;
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "160 × 80 → 40 × 20");
+        }
+        finally { main.Close(); folder.Delete(true); }
+    }
+
+    [AvaloniaFact]
     public async Task LargeQueueOnlyBuildsVisibleRowsAndAppliesCurrentOptionsWhenScrolling()
     {
         if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())

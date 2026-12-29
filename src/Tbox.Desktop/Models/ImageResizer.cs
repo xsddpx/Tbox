@@ -15,7 +15,8 @@ internal sealed record ImageResizeItemResult(
     string? OutputPath,
     ImagePixelSize? TargetSize,
     bool Succeeded,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    long OutputBytes = 0);
 
 internal sealed record ImageBatchProgress(
     int Completed,
@@ -127,9 +128,9 @@ internal static class ImageResizer
             if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
 
             var replace = options.Destination == ImageOutputDestination.OverwriteOriginal && outputPath == sourcePath;
-            var targetSize = WriteAtomically(outputPath, replace,
+            var (targetSize, bytes) = WriteAtomically(outputPath, replace,
                 file => ResizeToStream(sourcePath, options, format, file, token), token);
-            return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true);
+            return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true, OutputBytes: bytes);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -292,18 +293,22 @@ internal static class ImageResizer
         }
     }
 
-    private static ImagePixelSize WriteAtomically(string outputPath, bool replace,
+    private static (ImagePixelSize Size, long Bytes) WriteAtomically(string outputPath, bool replace,
         Func<Stream, ImagePixelSize> encode, CancellationToken token)
     {
         var tempPath = outputPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
             ImagePixelSize size;
+            long bytes;
             using (var file = File.Create(tempPath))
+            {
                 size = encode(file);
+                bytes = file.Length;
+            }
             token.ThrowIfCancellationRequested();
             File.Move(tempPath, outputPath, overwrite: replace);
-            return size;
+            return (size, bytes);
         }
         finally
         {

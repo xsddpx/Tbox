@@ -2,10 +2,10 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Collections;
-using Avalonia.Controls.Templates;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -217,6 +217,7 @@ internal sealed class ImageResizerView : UserControl
         _formatCombo.SelectionChanged += (_, _) => OnOptionsChanged();
 
         _qualityCombo = StyledCombo(["75%", "85%", "90%", "95%", "100%"], 2, "画质");
+        _qualityCombo.SelectionChanged += (_, _) => OnOptionsChanged();
         _qualityRow = Setting("画质", _qualityCombo);
 
         _destinationCombo = StyledCombo(["子文件夹", "指定目录…", "覆盖原图"], 0, "保存位置");
@@ -401,6 +402,7 @@ internal sealed class ImageResizerView : UserControl
             _customOutputDirectory = folder;
             _customFolderLabel.Text = folder;
             ToolTip.SetTip(_customFolderLabel, folder);
+            OnOptionsChanged();
         }
     }
 
@@ -410,6 +412,7 @@ internal sealed class ImageResizerView : UserControl
     {
         if (_running || _preparing || _loading) return;
         _loading = true;
+        UpdateActionState();
         try
         {
             var collected = await Task.Run(() => ImageResizer.CollectImageFiles(paths));
@@ -445,11 +448,11 @@ internal sealed class ImageResizerView : UserControl
 
             _items.AddRange(unique);
             _results.Clear();
+            _progress.IsVisible = false;
             _openOutput.IsVisible = false;
             RefreshQueueView();
-            UpdateActionState();
         }
-        finally { _loading = false; }
+        finally { _loading = false; UpdateActionState(); }
     }
 
     internal ImageResizeOptions BuildOptions()
@@ -501,6 +504,12 @@ internal sealed class ImageResizerView : UserControl
     {
         UpdateModeVisibility();
         UpdateQualityVisibility();
+        if (!_running && _results.Count > 0)
+        {
+            _results.Clear();
+            _progress.IsVisible = false;
+            _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
+        }
         RefreshQueueEstimates();
     }
 
@@ -536,6 +545,7 @@ internal sealed class ImageResizerView : UserControl
     private void OnDestinationChanged()
     {
         _customFolderRow.IsVisible = _destinationCombo.SelectedIndex == 1;
+        OnOptionsChanged();
         if (_destinationCombo.SelectedIndex == 1 && string.IsNullOrWhiteSpace(_customOutputDirectory))
             _controller.Run(PickOutputFolderAsync);
     }
@@ -600,7 +610,8 @@ internal sealed class ImageResizerView : UserControl
         {
             if (res.Succeeded)
             {
-                detailBlock.Text = $"{sizeText} · 已完成";
+                detailBlock.Text = !_running && res.OutputPath == sourcePath
+                    ? $"已覆盖 · 再次缩放 {sizeText}" : $"{sizeText} · 已完成";
                 detailBlock.Foreground = ReadyBrush;
             }
             else
@@ -647,12 +658,12 @@ internal sealed class ImageResizerView : UserControl
 
     private void UpdateActionState()
     {
-        var canRun = _running || _items.Count > 0;
+        var canRun = _running || !_loading && _items.Count > 0;
         _actionButton.IsEnabled = canRun;
         _actionButton.Classes.Set("accent", canRun);
         _actionButton.Content = _running ? "取消缩放" : "开始缩放";
-        _headerAdd.IsEnabled = !_running;
-        _headerClear.IsEnabled = !_running;
+        _headerAdd.IsEnabled = !_running && !_loading;
+        _headerClear.IsEnabled = !_running && !_loading;
         _enableModes(!_running);
         _percentageCombo.IsEnabled = !_running;
         _percentageBox.IsEnabled = !_running;
@@ -673,7 +684,7 @@ internal sealed class ImageResizerView : UserControl
             return;
         }
 
-        if (_preparing || _items.Count == 0) return;
+        if (_preparing || _loading || _items.Count == 0) return;
 
         _preparing = true;
         _actionButton.IsEnabled = false;
@@ -688,8 +699,9 @@ internal sealed class ImageResizerView : UserControl
                 if (string.IsNullOrWhiteSpace(options.CustomOutputDirectory)) return;
             }
 
-            if (options.Destination == ImageOutputDestination.OverwriteOriginal && TopLevel.GetTopLevel(this) is Window owner)
+            if (options.Destination == ImageOutputDestination.OverwriteOriginal)
             {
+                if (TopLevel.GetTopLevel(this) is not Window owner) return;
                 var confirmed = await new ConfirmWindow(
                     "覆盖原文件？",
                     "覆盖原文件",
@@ -718,13 +730,16 @@ internal sealed class ImageResizerView : UserControl
         {
             var progress = new Progress<ImageBatchProgress>(p =>
             {
+                if (_batchCancellation != cts) return;
                 _results[p.LastResult.SourcePath] = p.LastResult;
-                _progress.Value = p.Total > 0 ? p.Completed * 100.0 / p.Total : 100;
-                _status.Text = $"正在缩放 {p.Completed} / {p.Total}…";
+                _progress.Value = _results.Count * 100.0 / p.Total;
+                _status.Text = $"正在缩放 {_results.Count} / {p.Total}…";
                 UpdateRowResult(p.LastResult.SourcePath);
             });
 
             var results = await ImageResizer.ResizeBatchAsync(_items.ToArray(), options, progress, cts.Token);
+            foreach (var result in results) _results[result.SourcePath] = result;
+            _progress.Value = 100;
             var succeeded = results.Count(r => r.Succeeded);
             var failed = results.Count - succeeded;
             var firstOut = results.FirstOrDefault(r => r.Succeeded && r.OutputPath is not null)?.OutputPath;
@@ -735,16 +750,25 @@ internal sealed class ImageResizerView : UserControl
                 ? $"已完成 {succeeded} 张图片缩放"
                 : $"完成 {succeeded} 张，失败 {failed} 张";
         }
-        catch (OperationCanceledException)
-        {
-            _status.Text = "已取消缩放";
-        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
         finally
         {
             _batchCancellation = null;
             _running = false;
+            // A later cancellation does not undo images that have already replaced their source.
+            if (options.Destination == ImageOutputDestination.OverwriteOriginal)
+            {
+                for (var i = 0; i < _items.Count; i++)
+                {
+                    var item = _items[i];
+                    if (_results.TryGetValue(item.SourcePath, out var result) && result.Succeeded &&
+                        result.OutputPath == item.SourcePath && result.TargetSize is { } size)
+                        _items[i] = item with { Width = size.Width, Height = size.Height, FileSizeBytes = result.OutputBytes };
+                }
+            }
             UpdateActionState();
             RefreshQueueView();
+            if (cts.IsCancellationRequested) _status.Text = "已取消缩放";
         }
     }
 
