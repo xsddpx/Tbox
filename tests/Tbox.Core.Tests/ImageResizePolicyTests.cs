@@ -65,6 +65,35 @@ public sealed class ImageResizePolicyTests
         Assert.Equal(new ImagePixelSize(300, 400), shrunk);
     }
 
+    [Theory]
+    [InlineData(500, 800, 500, 500)]
+    [InlineData(1500, 250, 1000, 250)]
+    [InlineData(1500, 800, 1000, 500)]
+    public void StretchWithOnlyShrinkLimitsEachAxis(int width, int height, int expectedWidth, int expectedHeight)
+    {
+        var options = new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: width, TargetHeight: height,
+            KeepAspectRatio: false, OnlyShrink: true);
+        Assert.Equal(new ImagePixelSize(expectedWidth, expectedHeight), ImageResizePolicy.CalculateTargetSize(1000, 500, options));
+    }
+
+    [Fact]
+    public void SizeLimitPreservesAspectRatioForPercentAndSingleSide()
+    {
+        Assert.Equal(new ImagePixelSize(16384, 8192),
+            ImageResizePolicy.CalculateTargetSize(10000, 5000, new ImageResizeOptions(Percentage: 200)));
+        Assert.Equal(new ImagePixelSize(8192, 16384), ImageResizePolicy.CalculateTargetSize(500, 1000,
+            new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: 12000)));
+        Assert.Equal(new ImagePixelSize(16384, 8192), ImageResizePolicy.CalculateTargetSize(1000, 500,
+            new ImageResizeOptions(ImageResizeMode.Dimensions, TargetHeight: 12000)));
+    }
+
+    [Fact]
+    public void OriginalBitmapKeepsBmpExtensionInsideSubfolder()
+    {
+        Assert.Equal(Path.Combine("resized", "test.bmp"),
+            ImageResizePolicy.ResolveOutputPath("test.BMP", new ImageResizeOptions(), _ => false));
+    }
+
     [Fact]
     public void resolveOutputPathCreatesSubfolderAndAvoidsCollisions()
     {

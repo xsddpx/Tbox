@@ -15,6 +15,49 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class ImageResizerTests
 {
+    // Two synthetic 8x6 frames (half-transparent red, then opaque blue), 200 ms each.
+    internal static byte[] AnimatedWebp() => Convert.FromBase64String(
+        "UklGRo4AAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAAcAAAUAAMgAAAJWUDhM" +
+        "FAAAAC8HQAEQBxD9jwIGAILwv20iov8hQU5NRi4AAAAAAAAAAAAHAAAFAADIAAAAVlA4TBUAAAAvB0ABAAdQwOh//wMAQfjfNhHR/xAA");
+
+    [Fact]
+    public async Task MixedBatchNeverFlattensAnimatedWebpAndWritesABitmapToBmp()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-original-");
+        try
+        {
+            var webp = Path.Combine(folder.FullName, "motion.webp");
+            var bmp = Path.Combine(folder.FullName, "still.bmp");
+            File.WriteAllBytes(webp, AnimatedWebp());
+            var pixels = new byte[4 * 4 * 4];
+            for (var i = 0; i < 16; i++) pixels[i * 4 + (i < 8 ? 2 : 0)] = 255;
+            var dib = ClipboardImageDib.Build(pixels, 4, 4);
+            using (var writer = new BinaryWriter(File.Create(bmp)))
+            {
+                writer.Write("BM"u8);
+                writer.Write(14 + dib.Length);
+                writer.Write(0);
+                writer.Write(14 + ClipboardImageDib.HeaderSize);
+                writer.Write(dib);
+            }
+            var results = await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(webp)!, ImageResizer.TryReadItem(bmp)!],
+                new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal));
+            Assert.False(results[0].Succeeded);
+            Assert.Contains("动图", results[0].ErrorMessage);
+            Assert.Equal(AnimatedWebp(), File.ReadAllBytes(webp));
+            Assert.True(results[1].Succeeded, results[1].ErrorMessage);
+            Assert.Equal(bmp, results[1].OutputPath);
+            using var codec = SKCodec.Create(bmp);
+            Assert.Equal(SKEncodedImageFormat.Bmp, codec.EncodedFormat);
+            using var image = SKBitmap.Decode(bmp);
+            Assert.Equal((2, 2), (image.Width, image.Height));
+            Assert.True(image.GetPixel(0, 0).Red > 200);
+            Assert.True(image.GetPixel(0, 1).Blue > 200);
+            Assert.Empty(folder.GetFiles("*.tmp"));
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public void MultipleExplorerPinsAreOffsetWithinTheWorkArea()
     {

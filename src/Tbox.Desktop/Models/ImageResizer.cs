@@ -161,7 +161,9 @@ internal static class ImageResizer
                     toEncode = scaled;
                 }
 
-                EncodeToFile(toEncode, outputPath, format, Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality));
+                var replace = options.Destination == ImageOutputDestination.OverwriteOriginal && outputPath == sourcePath;
+                WriteAtomically(outputPath, replace, file => Encode(toEncode, file, format,
+                    Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality)));
                 return new ImageResizeItemResult(sourcePath, outputPath, targetSize, true);
             }
             finally
@@ -180,6 +182,8 @@ internal static class ImageResizer
         using var stream = File.OpenRead(path);
         using var codec = SKCodec.Create(stream);
         if (codec is null) return null;
+        if (codec.FrameCount > 1)
+            throw new InvalidDataException("无法按静态图片缩放动图，已保留原文件。");
 
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         var bitmap = new SKBitmap(info);
@@ -272,24 +276,69 @@ internal static class ImageResizer
 #pragma warning restore CS0618
     }
 
-    private static void EncodeToFile(SKBitmap bitmap, string outputPath, ImageOutputFormat format, int quality)
+    private static void Encode(SKBitmap bitmap, Stream file, ImageOutputFormat format, int quality)
     {
+        if (format == ImageOutputFormat.Bmp)
+        {
+            WriteBitmap(bitmap, file);
+            return;
+        }
         var skFormat = format switch
         {
             ImageOutputFormat.Jpeg => SKEncodedImageFormat.Jpeg,
             ImageOutputFormat.Webp => SKEncodedImageFormat.Webp,
-            _ => SKEncodedImageFormat.Png
+            ImageOutputFormat.Png => SKEncodedImageFormat.Png,
+            _ => throw new InvalidDataException("不支持这种图片格式。")
         };
 
         using var image = SKImage.FromBitmap(bitmap) ?? throw new InvalidOperationException("无法创建输出图像。");
         using var data = image.Encode(skFormat, quality) ?? throw new InvalidOperationException("编码输出图像失败。");
+        data.SaveTo(file);
+    }
 
+    // Skia decodes BMP but does not encode it. BITMAPV4HEADER specifies straight alpha and
+    // channel masks, with a negative height so rows can be streamed in their natural order.
+    private static void WriteBitmap(SKBitmap bitmap, Stream file)
+    {
+        const int header = 14 + 108;
+        var bytes = checked(bitmap.Width * bitmap.Height * 4);
+        using var writer = new BinaryWriter(file, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write("BM"u8);
+        writer.Write(header + bytes);
+        writer.Write(0);
+        writer.Write(header);
+        writer.Write(108);
+        writer.Write(bitmap.Width);
+        writer.Write(-bitmap.Height);
+        writer.Write((ushort)1);
+        writer.Write((ushort)32);
+        writer.Write(3); // BI_BITFIELDS
+        writer.Write(bytes);
+        writer.Write(new byte[16]);
+        writer.Write(0x00ff0000);
+        writer.Write(0x0000ff00);
+        writer.Write(0x000000ff);
+        writer.Write(0xff000000u);
+        writer.Write(0x73524742); // sRGB
+        writer.Write(new byte[48]);
+        using var pixels = bitmap.PeekPixels();
+        using var row = new SKBitmap(bitmap.Width, 1, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+        using var target = row.PeekPixels();
+        for (var y = 0; y < bitmap.Height; y++)
+        {
+            if (!pixels.ReadPixels(target, 0, y)) throw new InvalidOperationException("无法读取位图像素。");
+            writer.Write(row.GetPixelSpan());
+        }
+    }
+
+    private static void WriteAtomically(string outputPath, bool replace, Action<Stream> encode)
+    {
         var tempPath = outputPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
             using (var file = File.Create(tempPath))
-                data.SaveTo(file);
-            File.Move(tempPath, outputPath, overwrite: true);
+                encode(file);
+            File.Move(tempPath, outputPath, overwrite: replace);
         }
         finally
         {
