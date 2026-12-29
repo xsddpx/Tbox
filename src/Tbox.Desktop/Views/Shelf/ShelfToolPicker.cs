@@ -116,10 +116,13 @@ internal sealed class ShelfToolPicker : UserControl
                 {
                     Padding = new Thickness(9, 9, 0, 9),
                     CornerRadius = new CornerRadius(9),
-                    IsEnabled = !tool.RequiresCapture || enabled,
                     Content = Row(Glyph(tool.Icon, 17, Muted), Label(tool.Title))
                 };
-                if (!entry.IsEnabled) ToolTip.SetTip(entry, "请先在「截图与贴图」中启用模块");
+                if (tool.RequiresCapture && !enabled)
+                {
+                    ToolTip.SetTip(entry, ShelfTool.EnableHint);
+                    entry.Content = Row(Glyph(tool.Icon, 17, Muted), Label(tool.Title), Label("已关", 12, Muted));
+                }
                 if (_owner.Attention(tool.Page) is { } attention && entry.Content is StackPanel content)
                     content.Children.Add(new Border { Width = 6, Height = 6, Background = Brush.Parse(attention), CornerRadius = new CornerRadius(3) });
                 var host = new Border
@@ -143,11 +146,6 @@ internal sealed class ShelfToolPicker : UserControl
 
     private void Execute(ShelfTool tool)
     {
-        if (tool.RequiresCapture && !_controller.Settings.ScreenPasteEnabled)
-        {
-            _owner.Navigate(MainPage.Capture);
-            return;
-        }
         _controller.Run(() => _owner.Shelf.RunToolAsync(tool.Action, fromTools: true));
     }
 

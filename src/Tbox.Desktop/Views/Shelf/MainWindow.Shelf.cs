@@ -75,7 +75,7 @@ public sealed partial class MainWindow
             if (!_updating) _controller.Run(() => _controller.SetShelfCollapseAfterPinAsync(_pinSwitch.IsChecked == true));
         };
         Activated += (_, _) => Shelf.RefreshPlayback();
-        Deactivated += (_, _) => Shelf.PausePlayback();
+        Deactivated += (_, _) => { Shelf.CancelCardGesture(); Shelf.PausePlayback(); };
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Shelf.RefreshPlayback(); };
         _barSwitch.IsCheckedChanged += (_, _) =>
         {
@@ -87,8 +87,8 @@ public sealed partial class MainWindow
         var brand = Row(new Image { Source = _brand, Width = 34, Height = 34 },
             new StackPanel { Spacing = 0, Children = { Label("Tbox", 18, bold: true), version } });
         _back = ShelfUi.Button("返回暂存台", IconKind.Back, ShowShelf, false);
-        _take = ShelfUi.Button("区域截图", IconKind.Capture, () => _controller.Run(_controller.CaptureAsync), caption: "截图");
-        _record = ShelfUi.Button("区域录屏", IconKind.Record, () => _controller.Run(_controller.RecordRegionAsync), caption: "录屏");
+        _take = ShelfUi.Button("区域截图", IconKind.Capture, () => _controller.Run(() => Shelf.RunToolAsync(ShelfAction.Capture)), caption: "截图");
+        _record = ShelfUi.Button("区域录屏", IconKind.Record, () => _controller.Run(() => Shelf.RunToolAsync(ShelfAction.Record)), caption: "录屏");
         _allTools = ShelfUi.Button("全部工具", IconKind.Grid, OpenTools, raised: true);
         ((StackPanel)_allTools.Content!).Children.Add(KeyCap(ShortcutLabels.Command + "K"));
         var search = new Grid { Children = { _allTools, _attentionDot } };
@@ -150,8 +150,15 @@ public sealed partial class MainWindow
         _playSwitch.IsChecked = _controller.Settings.ShelfAutoPlay;
         _pinSwitch.IsChecked = _controller.Settings.ShelfCollapseAfterPin;
         _updating = false;
-        _take.IsEnabled = _record.IsEnabled = _controller.Settings.ScreenPasteEnabled;
-        ToolTip.SetTip(_take, $"截图 · {ShortcutLabels.Capture}");
+        var enabled = _controller.Settings.ScreenPasteEnabled;
+        if (_take.Content is StackPanel panel && panel.Children[1] is TextBlock label)
+        {
+            label.Text = enabled ? "截图" : "截图已关";
+            label.Foreground = enabled ? ShelfUi.Text : ShelfUi.Muted;
+        }
+        AutomationProperties.SetName(_take, enabled ? "区域截图" : "截图已关，打开截图与贴图设置");
+        ToolTip.SetTip(_take, enabled ? $"截图 · {ShortcutLabels.Capture}" : ShelfTool.EnableHint);
+        ToolTip.SetTip(_record, enabled ? "录屏" : ShelfTool.EnableHint);
         Shelf.SettingsChanged();
         if (CurrentPage == MainPage.Tools) Tools.Refresh();
         RefreshActivities();

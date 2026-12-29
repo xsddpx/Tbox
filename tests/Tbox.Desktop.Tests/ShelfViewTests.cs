@@ -116,6 +116,146 @@ public sealed class ShelfViewTests
         Assert.Contains(minimal, tool => tool.Matches("保存位置"));
     }
 
+    private static bool Scroll(ShelfDeck deck, double x, double y = 0, KeyModifiers keys = KeyModifiers.None)
+    {
+        var wheel = new PointerWheelEventArgs(deck, new Pointer(1, PointerType.Mouse, true), TopLevel.GetTopLevel(deck)!,
+            default, 0, new PointerPointProperties(), keys, new Vector(x, y));
+        deck.RaiseEvent(wheel);
+        return wheel.Handled;
+    }
+
+    [AvaloniaFact]
+    public async Task DisabledCaptureExplainsHowToRecoverFromTheHeaderToolsAndFloatingBarWithoutEnablingIt()
+    {
+        var platform = new FakePlatform { HasScreenPermission = true };
+        using var scope = new Scope(platform);
+        var main = await ShowAsync(scope);
+        await scope.Controller.SetModulesAsync(false, null);
+        main.Width = 680;
+        Layout(main);
+        TaskToolbarTests.Preview(main, "shelf-disabled");
+        Click(main, "截图已关，打开截图与贴图设置");
+        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        Assert.False(scope.Controller.Settings.ScreenPasteEnabled);
+        main.OpenTools();
+        Layout(main);
+        Find(main.Tools, "区域截图").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(main);
+        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        main.CollapseToBar();
+        var bar = Assert.Single(scope.Lifetime.Windows.OfType<ShelfBar>());
+        Click(bar, "区域截图");
+        Assert.True(main.IsVisible);
+        Assert.False(bar.IsVisible);
+        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        Assert.Equal(0, platform.CaptureRequests);
+        Assert.False(scope.Controller.Settings.ScreenPasteEnabled);
+        await scope.Controller.SetModulesAsync(true, null);
+        main.ShowShelf();
+        Layout(main);
+        Assert.True(Find(main, "区域截图").IsEnabled);
+        Assert.False(scope.Controller.Settings.TakeOverSystemScreenshotShortcut);
+    }
+
+    [AvaloniaFact]
+    public async Task TrackpadFollowsSmallMovementsAndReversesWithoutRebuildingPreviewsOrChangingSelection()
+    {
+        var platform = new FakePlatform { CurrentScrollPhase = ScrollPhase.Began, PrefersReducedMotion = true };
+        using var scope = new Scope(platform);
+        var main = await ShowAsync(scope);
+        var view = main.Shelf;
+        var files = Enumerable.Range(0, 4).Select(i => Poster(scope, i)).ToArray();
+        await view.ImportAsync(files);
+        await view.PreviewReady;
+        Layout(main);
+        var deck = Assert.Single(view.GetVisualDescendants().OfType<ShelfDeck>());
+        var images = deck.GetVisualDescendants().OfType<Image>().Select(i => i.Source).ToArray();
+        var front = deck.Children.Single(c => (int)c.Tag! == 0);
+        var next = deck.Children.Single(c => (int)c.Tag! == 1);
+        var matrix = () => Assert.IsType<Avalonia.Media.MatrixTransform>(front.RenderTransform).Matrix;
+        var x = () => matrix().M31;
+        Assert.False(Scroll(deck, -.09, -.2));
+        Assert.False(Scroll(deck, 1, keys: KeyModifiers.Control));
+        Assert.Null(platform.ScrollEnded);
+        Assert.True(Scroll(deck, -.04));
+        Assert.InRange(x(), -2.1, -1.9);
+        platform.CurrentScrollPhase = ScrollPhase.Changed;
+        var prior = x();
+        for (var i = 0; i < 11; i++)
+        {
+            Assert.True(Scroll(deck, -.06));
+            Assert.True(x() < prior);
+            prior = x();
+        }
+        Assert.True(Assert.IsType<Avalonia.Media.MatrixTransform>(next.RenderTransform).Matrix.M31 < 0);
+        await Task.Delay(130);
+        Assert.Equal(prior, x());
+        Assert.True(Scroll(deck, .52));
+        Assert.InRange(x(), -10, -8);
+        platform.ScrollEnded!(false);
+        Assert.Equal(0, x(), 6);
+        Assert.Null(platform.ScrollEnded);
+        Assert.Equal(files[0], view.Session.Current!.FilePath);
+        Assert.Equal(images, deck.GetVisualDescendants().OfType<Image>().Select(i => i.Source));
+
+        Assert.True(Scroll(deck, -1.45));
+        TaskToolbarTests.Preview(main, "shelf-gesture");
+        Assert.Equal(files[0], view.Session.Current!.FilePath);
+        platform.ScrollEnded!(true);
+        Assert.Equal(0, x(), 6);
+        Assert.True(Scroll(deck, -.55));
+        platform.ScrollEnded!(false);
+        Assert.Equal(files[1], view.Session.Current!.FilePath);
+        platform.CurrentScrollPhase = ScrollPhase.Momentum;
+        Layout(main);
+        var fresh = Assert.Single(view.GetVisualDescendants().OfType<ShelfDeck>());
+        for (var i = 0; i < 42; i++) Assert.True(Scroll(fresh, -1));
+        Assert.Equal(files[1], view.Session.Current.FilePath);
+        Assert.Null(platform.ScrollEnded);
+        await view.PreviewReady;
+    }
+
+    [AvaloniaFact]
+    public async Task WheelSettlesOnceInEitherDirectionAndSwitchingPagesOrUsingKeysCancelsPendingGesture()
+    {
+        var platform = new FakePlatform();
+        using var scope = new Scope(platform);
+        var main = await ShowAsync(scope);
+        var view = main.Shelf;
+        view.AddText("one");
+        ShelfDeck Deck()
+        {
+            Layout(main);
+            return Assert.Single(view.GetVisualDescendants().OfType<ShelfDeck>());
+        }
+        Assert.False(Scroll(Deck(), -1));
+        view.AddText("two");
+        var deck = Deck();
+        for (var i = 0; i < 14; i++) Assert.True(Scroll(deck, -.1));
+        await UntilAsync(() => view.Session.Index == 1);
+        Assert.Equal("one", view.Session.Current!.Text);
+        Assert.True(Scroll(Deck(), 1));
+        await UntilAsync(() => view.Session.Index == 0);
+        Assert.Equal("two", view.Session.Current!.Text);
+        KeyDown(main, Key.Right);
+        platform.CurrentScrollPhase = ScrollPhase.Changed;
+        Assert.True(Scroll(Deck(), -.9));
+        var late = platform.ScrollEnded!;
+        main.OpenTools();
+        Assert.Null(platform.ScrollEnded);
+        late(false);
+        Assert.Equal(1, view.Session.Index);
+        main.ShowShelf();
+        Assert.True(Scroll(Deck(), 2));
+        platform.ScrollEnded!(false);
+        KeyDown(main, Key.Left);
+        await Task.Delay(220);
+        Assert.Equal(0, view.Session.Index);
+        Assert.True(Scroll(Deck(), 2));
+        platform.ScrollEnded!(false);
+        await UntilAsync(() => view.Session.Index == 1);
+    }
+
     [AvaloniaFact]
     public async Task GridAndCardsUseOnlyVisibleLocalPreviewsAndRestoreSelectionWithoutWritingToSettings()
     {
@@ -446,6 +586,11 @@ public sealed class ShelfViewTests
         Assert.Equal(0, scope.Controller.PinCount);
         await scope.Controller.SetModulesAsync(false, null);
         Assert.Equal(manual, Assert.Single(view.Session.Items).FilePath);
+        // Disabling capture rebuilds the remaining manual card. Let its own reader finish
+        // before disposing the fixture, and verify that the preview released the source.
+        await view.PreviewReady;
+        using var reopened = File.Open(manual, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.True(reopened.Length > 0);
     }
 
     [AvaloniaFact]

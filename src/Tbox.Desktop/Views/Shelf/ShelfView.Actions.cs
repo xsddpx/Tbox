@@ -24,7 +24,7 @@ internal sealed partial class ShelfView
         var tool = ShelfTools.Get(action);
         if (tool.RequiresCapture && !_controller.Settings.ScreenPasteEnabled)
         {
-            _owner.Navigate(MainPage.Capture);
+            _controller.ShowMain(MainPage.Capture);
             return;
         }
         var item = _private ? null : Session.Current;

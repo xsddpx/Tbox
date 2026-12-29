@@ -104,52 +104,6 @@ internal static class ShelfUi
     }
 }
 
-// Arrange only the current card and its two neighbours, regardless of collection size.
-internal sealed class ShelfDeck : Panel
-{
-    public ShelfDeck()
-    {
-        Background = Brushes.Transparent;
-        ClipToBounds = true;
-    }
-
-    internal void Place(Control child, int side)
-    {
-        child.Tag = side;
-        child.ZIndex = side == 0 ? 3 : 1;
-        if (side != 0) child.RenderTransform = new RotateTransform(side * 8);
-        Children.Add(child);
-    }
-
-    private static Size Card(Size size, int side)
-    {
-        var width = Math.Min(770, Math.Min(size.Width * .49, size.Height * 1.46)) * (side == 0 ? 1 : .77);
-        return new Size(width, width * 9 / 16);
-    }
-
-    protected override Size MeasureOverride(Size availableSize)
-    {
-        var size = new Size(double.IsFinite(availableSize.Width) ? availableSize.Width : 800,
-            double.IsFinite(availableSize.Height) ? availableSize.Height : 272);
-        foreach (var child in Children) child.Measure(Card(size, (int)child.Tag!));
-        return size;
-    }
-
-    protected override Size ArrangeOverride(Size size)
-    {
-        foreach (var child in Children)
-        {
-            var side = (int)child.Tag!;
-            var card = Card(size, side);
-            var shift = Math.Min(size.Width * .25, Card(size, 0).Width * .53);
-            child.Arrange(new Rect((size.Width - card.Width) / 2 + side * shift,
-                (size.Height - card.Height) / 2 + (side == 0 ? 0 : card.Height * .035), card.Width, card.Height));
-        }
-        return size;
-    }
-
-}
-
 internal sealed class ShelfBackdrop : Control
 {
     private static readonly IBrush Glow = new RadialGradientBrush

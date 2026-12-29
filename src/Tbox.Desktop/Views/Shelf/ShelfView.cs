@@ -37,7 +37,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private string? _draft;
     private Guid? _editing;
     private int _slide;
-    private long _lastHorizontalStep;
+    private ShelfDeck? _deck;
     internal ShelfSession Session { get; } = new();
     internal Task PreviewReady { get; private set; } = Task.CompletedTask;
     internal Task InitialCaptures { get; private set; } = Task.CompletedTask;
@@ -118,6 +118,8 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         if (Active) Open();
     }
 
+    internal void CancelCardGesture() => _deck?.ResetGesture();
+
     internal void Home()
     {
         _choosing = null; _display = Display.Cards;
@@ -127,6 +129,8 @@ internal sealed partial class ShelfView : UserControl, IDisposable
 
     internal void Suspend()
     {
+        _deck?.ResetGesture();
+        _deck = null;
         ReleasePlayback();
         _refresh?.Cancel();
         _visible.Clear();
@@ -139,6 +143,8 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private void Draw()
     {
         if (!Active) return;
+        _deck?.ResetGesture();
+        _deck = null;
         ReleasePlayback();
         _refresh?.Cancel();
         if (_loadedGrid && _display == Display.Cards)
@@ -228,14 +234,15 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private Control Cards()
     {
         if (Session.Current is not { } current) return Empty();
-        var deck = new ShelfDeck();
+        var deck = _deck = new ShelfDeck(_controller.Platform, direction =>
+        {
+            if (!Active || _dragging || Session.Current != current) return;
+            Session.Step(direction);
+            Draw();
+        });
         deck.PointerWheelChanged += (_, e) =>
         {
-            if (Math.Abs(e.Delta.X) <= Math.Abs(e.Delta.Y) || Math.Abs(e.Delta.X) < .15 ||
-                Session.Items.Count < 2 || Environment.TickCount64 - _lastHorizontalStep < 240) return;
-            _lastHorizontalStep = Environment.TickCount64;
-            Step(e.Delta.X > 0 ? -1 : 1);
-            e.Handled = true;
+            if (!_dragging && _deck == deck) deck.Scroll(e);
         };
         var detail = Label(current.Text is { } raw ? Description(current, $"{raw.Length} 个字符") : "读取中…", 12.5, Muted);
         detail.HorizontalAlignment = HorizontalAlignment.Center;
@@ -251,7 +258,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         if (_slide != 0)
         {
             var transform = new TranslateTransform(_slide * 48, 0);
-            front.RenderTransform = transform;
+            deck.RenderTransform = transform;
             transform.Transitions = [new DoubleTransition
             {
                 Property = TranslateTransform.XProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = new CubicEaseOut()
@@ -444,8 +451,12 @@ internal sealed partial class ShelfView : UserControl, IDisposable
                 else if (Session.Current is { } selected) _controller.Run(() => CopyAsync(selected));
             }, primary: first && enabled && more, stacked: true);
             if (enabled) first = false;
-            button.IsEnabled = enabled; button.Margin = new Thickness(2, 0);
-            if (!enabled) ToolTip.SetTip(button, "请在「截图与贴图」中启用模块");
+            button.Margin = new Thickness(2, 0);
+            if (!enabled)
+            {
+                ToolTip.SetTip(button, ShelfTool.EnableHint);
+                button.Opacity = .65;
+            }
             grid.Children.Add(button);
         }
         var body = new Grid { ColumnDefinitions = new("*,Auto"), Children = { grid } };

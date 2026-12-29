@@ -78,6 +78,64 @@ public sealed class TaskToolbarTests
     }
 
     [AvaloniaFact]
+    public async Task ReleasingSelectionAlwaysRestoresTheToolbarAndCopyAfterSpaceOrAdjustingAtTheTopInset()
+    {
+        using var scope = await CaptureScope.StartAsync(null, topSafeInset: 37);
+        var window = scope.Window;
+        var toolbar = Assert.Single(window.GetVisualDescendants().OfType<AnnotationToolbar>());
+        var copy = Assert.Single(toolbar.GetVisualDescendants().OfType<Button>(),
+            b => AutomationProperties.GetName(b)?.StartsWith("复制 · ", StringComparison.Ordinal) == true);
+        void Space(KeyModifiers modifiers = KeyModifiers.None) =>
+            window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Space, KeyModifiers = modifiers });
+        Space(KeyModifiers.Shift);
+        Assert.True(copy.IsEffectivelyVisible);
+        Space();
+        Assert.False(copy.IsEffectivelyVisible);
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text?.Contains("空格显示") == true);
+        var start = new Point(810, 100);
+        var end = new Point(1140, 701);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        Space();
+        Assert.False(toolbar.IsVisible);
+        window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        Assert.True(copy.IsEffectivelyVisible);
+        Assert.True(toolbar.Bounds.Y >= 37 && toolbar.Bounds.Bottom < 100);
+        Assert.True(toolbar.Bounds.Right <= window.ClientSize.Width);
+        Assert.True(copy.IsEffectivelyEnabled);
+        Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(),
+            t => t.IsEffectivelyVisible && t.Text == "拖动框选，单击选窗口");
+        Space();
+        Assert.False(toolbar.IsVisible);
+        window.MouseDown(end, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(new Point(1080, 520), MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        Assert.True(copy.IsEffectivelyVisible);
+        Assert.True(toolbar.Bounds.Y >= 520);
+        var at = copy.TranslatePoint(new Point(copy.Bounds.Width / 2, copy.Bounds.Height / 2), window)!.Value;
+        var cache = Directory.CreateTempSubdirectory("tbox-copy-button-");
+        try
+        {
+            scope.Controller.UseCacheDirectoryForTests(cache.FullName);
+            window.MouseDown(at, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(at, MouseButton.Left, RawInputModifiers.None);
+            Layout(window);
+            Assert.False(window.IsVisible);
+            for (var attempt = 0; attempt < 300 && scope.Controller.Main.Shelf.Session.Current is null; attempt++)
+                await Task.Delay(10);
+            var item = Assert.Single(scope.Controller.Main.Shelf.Session.Items);
+            Assert.Equal(Assert.Single(cache.GetFiles("*.png")).FullName, item.FilePath);
+            await scope.Controller.CachePruning;
+            using var copied = await scope.Controller.Main.Clipboard!.TryGetBitmapAsync();
+            Assert.NotNull(copied);
+            Assert.Equal(new PixelSize(270, 420), copied.PixelSize);
+        }
+        finally { cache.Delete(recursive: true); }
+    }
+
+    [AvaloniaFact]
     public async Task ScreenshotCopyButtonHasTheSameIdleBackgroundAsSave()
     {
         using var scope = await CaptureScope.StartAsync(null);

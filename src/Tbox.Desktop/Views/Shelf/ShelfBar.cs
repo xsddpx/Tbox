@@ -119,7 +119,11 @@ internal sealed class ShelfBar : Window
                     Open(MainPage.Shelf);
                 _controller.Run(() => _owner.Shelf.RunToolAsync(action, fromTools: true));
             }, false);
-            run.IsEnabled = !tool.RequiresCapture || _controller.Settings.ScreenPasteEnabled;
+            if (tool.RequiresCapture && !_controller.Settings.ScreenPasteEnabled)
+            {
+                ToolTip.SetTip(run, ShelfTool.EnableHint);
+                run.Opacity = .65;
+            }
             _row.Children.Add(run);
         }
         foreach (var task in activities)

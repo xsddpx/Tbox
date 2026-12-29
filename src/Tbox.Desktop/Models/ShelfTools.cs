@@ -10,6 +10,7 @@ internal enum ShelfAction
 
 internal sealed record ShelfTool(ShelfAction Action, string Title, IconKind Icon, string Category, string Keywords, MainPage? Page = null)
 {
+    internal const string EnableHint = "截图与贴图已关闭，点击前往设置开启";
     public bool RequiresCapture => Action is ShelfAction.Capture or ShelfAction.Record or ShelfAction.Long
         or ShelfAction.PastePin or ShelfAction.Recognize or ShelfAction.Pin or ShelfAction.Annotate;
 

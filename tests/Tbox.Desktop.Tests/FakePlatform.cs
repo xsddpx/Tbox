@@ -7,6 +7,17 @@ namespace Tbox.Desktop.Tests;
 internal sealed class FakePlatform : IPlatformServices
 {
     public bool PrefersReducedMotion { get; set; }
+    public ScrollPhase CurrentScrollPhase { get; set; }
+    public Action<bool>? ScrollEnded { get; private set; }
+    public IDisposable ObserveScrollEnd(Window window, Action<bool> ended)
+    {
+        ScrollEnded = ended;
+        return new ScrollSubscription(() => ScrollEnded = null);
+    }
+    private sealed class ScrollSubscription(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
     public bool HasScreenPermission { get; set; }
     public int PermissionRequests { get; private set; }
     public int CaptureRequests { get; private set; }

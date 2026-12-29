@@ -240,6 +240,38 @@ private func window(_ pointer: UnsafeRawPointer?) -> NSWindow? {
 
 private func primaryHeight() -> CGFloat { CGDisplayBounds(CGMainDisplayID()).height }
 
+// Avalonia 11 scales precise scrollingDelta by 1/50 and omits zero-delta events.
+// Keep tracking while fingers are stationary and stop on lift, before inertial scrolling.
+@_cdecl("tbox_scroll_phase")
+public func scrollPhase() -> Int32 {
+    guard let event = NSApp.currentEvent, event.type == .scrollWheel else { return 0 }
+    if !event.momentumPhase.isEmpty { return 3 }
+    if event.phase.contains(.began) { return 1 }
+    if event.phase.contains(.changed) || event.phase.contains(.stationary) { return 2 }
+    if event.phase.contains(.ended) { return 4 }
+    if event.phase.contains(.cancelled) { return 5 }
+    return 0
+}
+
+@_cdecl("tbox_observe_scroll_end")
+public func observeScrollEnd(_ pointer: UnsafeRawPointer?, _ ended: @escaping @convention(c) (Int32) -> Void) -> UnsafeMutableRawPointer? {
+    guard let target = window(pointer) else { return nil }
+    let observer = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak target] event in
+        guard let target, event.window === target else { return event }
+        if event.phase.contains(.cancelled) || event.phase.contains(.ended) {
+            ended(event.phase.contains(.cancelled) ? 1 : 0)
+        }
+        return event
+    }
+    guard let observer else { return nil }
+    return Unmanaged.passRetained(observer as AnyObject).toOpaque()
+}
+
+@_cdecl("tbox_remove_scroll_observer")
+public func removeScrollObserver(_ observer: UnsafeMutableRawPointer) {
+    NSEvent.removeMonitor(Unmanaged<AnyObject>.fromOpaque(observer).takeRetainedValue())
+}
+
 @_cdecl("tbox_pointer_position")
 public func pointerPosition() -> UnsafeMutablePointer<CChar>? {
     let point = NSEvent.mouseLocation
