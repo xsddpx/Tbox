@@ -135,6 +135,53 @@ public sealed class TaskToolbarTests
         finally { cache.Delete(recursive: true); }
     }
 
+    [AvaloniaTheory]
+    [InlineData(null, 800, 600, 0, 19, 126, 289, 558)]
+    [InlineData(null, 320, 460, 0, 202, 130, 319, 450)]
+    [InlineData(null, 1200, 720, 37, 1140, 62, 1199, 300)]
+    [InlineData(null, 1200, 720, 37, 1, 1, 1198, 719)]
+    [InlineData(CaptureAction.Record, 800, 600, 0, 720, 160, 790, 596)]
+    [InlineData(CaptureAction.Long, 800, 600, 37, 450, 89, 778, 200)]
+    public async Task PixelDimensionsAvoidTheToolbarHintAndDisplayEdges(CaptureAction? mode, int width, int height,
+        int inset, int left, int top, int right, int bottom)
+    {
+        using var scope = await CaptureScope.StartAsync(mode, inset, width: width, height: height);
+        var window = scope.Window;
+        window.MouseDown(new Point(left, top), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(right, bottom), RawInputModifiers.LeftMouseButton);
+        window.MouseUp(new Point(right, bottom), MouseButton.Left, RawInputModifiers.None);
+        Layout(window);
+        var selection = Assert.IsType<CaptureSelectionBounds>(window.Surface.Selection);
+        var bounds = new Rect(selection.Left, selection.Top, selection.Width, selection.Height);
+        Assert.Equal(new Rect(left, top, right - left, bottom - top), bounds);
+        var toolbar = Assert.Single(window.GetVisualDescendants().OfType<Canvas>().SelectMany(c => c.Children)
+            .OfType<Border>(), b => b.IsVisible && b.GetVisualDescendants().OfType<Button>().Any());
+        var hint = window.GetVisualDescendants().OfType<Border>().Single(b => b.Child is Panel && !b.IsHitTestVisible && b.Margin.Top == inset + 18);
+        void CheckSizeTag()
+        {
+            var tag = window.SizeLabelBounds(bounds, 90);
+            Assert.Equal(90, tag.Width);
+            Assert.True(new Rect(0, inset, width, height - inset).Contains(tag));
+            Assert.False(tag.Intersects(toolbar.Bounds));
+            if (hint.IsVisible) Assert.False(tag.Intersects(hint.Bounds));
+            if (width == 800 && mode is null) Assert.False(tag.Intersects(bounds));
+        }
+        CheckSizeTag();
+        if (width == 800 && mode is null)
+        {
+            Preview(window, "compact-capture");
+            var tools = Assert.IsType<AnnotationToolbar>(toolbar);
+            Click(tools.MainRow.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "矩形"));
+            Layout(window);
+            Assert.True(tools.PropertiesPopup.IsOpen);
+            CheckSizeTag();
+            var props = tools.PropertiesSurface;
+            var popup = new Rect(props.TranslatePoint(default, window)!.Value, props.Bounds.Size);
+            Assert.False(popup.Intersects(window.SizeLabelBounds(bounds, 90)));
+            Preview(window, "compact-capture-properties");
+        }
+    }
+
     [AvaloniaFact]
     public async Task ScreenshotCopyButtonShowsAnIconAndLabelBeforeHover()
     {
@@ -232,8 +279,9 @@ public sealed class TaskToolbarTests
                 if (mode == CaptureAction.Long)
                 {
                     var thumbnail = placements.Last();
-                    Assert.True(thumbnail.Top >= placed.Top + placed.Height || thumbnail.Top + thumbnail.Height <= placed.Top);
-                    Assert.InRange(thumbnail.Top + thumbnail.Height, 1, platform.WorkArea.Height);
+                    var bounds = new Rect(thumbnail.Left, thumbnail.Top, thumbnail.Width, thumbnail.Height);
+                    Assert.False(bounds.Intersects(new Rect(placed.Left, placed.Top, placed.Width, placed.Height)));
+                    Assert.True(new Rect(0, 0, platform.WorkArea.Width, platform.WorkArea.Height).Contains(bounds));
                 }
                 Preview(toolbar, $"task-narrow-{mode}");
             }
@@ -969,10 +1017,12 @@ public sealed class TaskToolbarTests
         Assert.IsType<FreePathAnnotationCommand>(Assert.Single(window.Editor.Document.Commands));
     }
 
-    [AvaloniaFact]
-    public async Task RedoInMoreRestoresAnnotationsAndModeSwitchStillConfirmsDiscard()
+    [AvaloniaTheory]
+    [InlineData(1200)]
+    [InlineData(320)]
+    public async Task RedoInMoreRestoresAnnotationsAndModeSwitchStillConfirmsDiscard(int width)
     {
-        using var scope = await CaptureScope.StartAsync(null);
+        using var scope = await CaptureScope.StartAsync(null, width: width);
         var window = scope.Window;
         var toolbar = Assert.Single(window.GetVisualDescendants().OfType<AnnotationToolbar>());
         window.Editor.Select(AnnotationTool.Rectangle); toolbar.ClosePopovers();
@@ -986,8 +1036,21 @@ public sealed class TaskToolbarTests
         Assert.False(toolbar.MorePopup.IsOpen);
         Click(more); Layout(window);
         Click(toolbar.MorePopup.Child!.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "长截图"));
+        Layout(window);
         Assert.True(window.IsVisible);
-        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "长截图使用原始画面，是否丢弃本次标注？");
+        var prompt = Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "长截图会丢弃本次标注，继续吗？");
+        var dialog = Assert.IsType<Border>(prompt.FindAncestorOfType<Border>());
+        Assert.InRange(Math.Abs(dialog.Bounds.Center.X - width / 2d), 0, 1);
+        Assert.InRange(Math.Abs(dialog.Bounds.Center.Y - window.ClientSize.Height / 2), 0, 1);
+        var actions = dialog.GetVisualDescendants().OfType<Button>().ToArray();
+        Assert.Equal(["保留标注", "丢弃标注并继续"], actions.Select(AutomationProperties.GetName));
+        Assert.Equal(Color.Parse(DesignTokens.Danger), ((ISolidColorBrush)actions[1].Resources["ButtonBackground"]!).Color);
+        foreach (var action in actions)
+            Assert.True(dialog.Bounds.Contains(new Rect(action.TranslatePoint(default, window)!.Value, action.Bounds.Size)));
+        if (width == 320) Preview(window, "compact-confirm");
+        Click(actions[0]); Layout(window);
+        Assert.False(dialog.IsVisible);
+        Assert.Single(window.Editor.Document.Commands);
     }
 
     [AvaloniaFact]
@@ -1250,9 +1313,14 @@ public sealed class TaskToolbarTests
             var panel = review.Size.TranslatePoint(default, review)!.Value;
             var timeline = review.Track.TranslatePoint(default, review)!.Value;
             Assert.True(panel.X > timeline.X + review.Track.Bounds.Width);
+            Ui.FitResultWindow(review, new PixelRect(0, 0, 800, 552), 1);
+            Layout(review);
+            Assert.Equal(new Size(768, 520), review.ClientSize);
+            var save = Chip("保存宫格图…");
+            Assert.True(new Rect(review.ClientSize).Contains(new Rect(save.TranslatePoint(default, review)!.Value, save.Bounds.Size)));
+            Assert.True(new Rect(review.ClientSize).Contains(new Rect(review.Track.TranslatePoint(default, review)!.Value, review.Track.Bounds.Size)));
             review.Width = 480; review.Height = 395; Layout(review);
             Assert.True(review.Size.TranslatePoint(default, review)!.Value.X > review.Track.TranslatePoint(new Point(review.Track.Bounds.Width, 0), review)!.Value.X);
-            var save = Chip("保存宫格图…");
             Assert.InRange(save.TranslatePoint(new Point(0, save.Bounds.Height), review)!.Value.Y, 0, review.ClientSize.Height);
             review.Width = 940; review.Height = 650; Layout(review);
             Preview(review, "recording-review-contact-sheet");
@@ -1361,10 +1429,10 @@ public sealed class TaskToolbarTests
         }
 
         public static async Task<CaptureScope> StartAsync(CaptureAction? preset, double topSafeInset = 0, bool mainVisible = false,
-            Action? restoreForeground = null)
+            Action? restoreForeground = null, int width = 1200, int height = 720)
         {
             if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
-            var frame = Desktop(1200, 720);
+            var frame = Desktop(width, height);
             var lifetime = new ClassicDesktopStyleApplicationLifetime { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             typeof(ClassicDesktopStyleApplicationLifetime).GetInterfaces().Single(i => i.Name == "ISetupApplicationLifetime")
                 .GetMethod("BeforeAppInit")!.Invoke(lifetime, null);
@@ -1372,7 +1440,7 @@ public sealed class TaskToolbarTests
             {
                 HasScreenPermission = true,
                 CaptureForegroundRestore = restoreForeground,
-                Displays = [new CapturedDisplay(1, 0, 0, 1200, 720, frame.Png)],
+                Displays = [new CapturedDisplay(1, 0, 0, width, height, frame.Png)],
                 CaptureRegion = async token => { await Task.Delay(Timeout.Infinite, token); return frame.Png; },
                 Recorder = new FakeRecorder(),
                 DisplayTopSafeInset = topSafeInset
@@ -1384,8 +1452,9 @@ public sealed class TaskToolbarTests
             var window = Assert.Single(lifetime.Windows.OfType<CaptureWindow>());
             Layout(window);
             window.MouseDown(new Point(220, 140), MouseButton.Left, RawInputModifiers.None);
-            window.MouseMove(new Point(760, 420), RawInputModifiers.LeftMouseButton);
-            window.MouseUp(new Point(760, 420), MouseButton.Left, RawInputModifiers.None);
+            var end = new Point(Math.Min(760, width - 1), Math.Min(420, height - 1));
+            window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
             Layout(window);
             return new CaptureScope(lifetime, controller, frame, window);
         }

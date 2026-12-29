@@ -20,6 +20,67 @@ namespace Tbox.Desktop.Tests;
 // Result windows follow the main window's structure (spec ④); task toolbars share one dark surface (spec ⑤).
 public sealed class UnifiedDesignTests
 {
+    [AvaloniaTheory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(2)]
+    public void CompactWorkAreaKeepsResultActionsAndTheWholePictureOnScreen(double scale)
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
+        controller.Main = new MainWindow(controller);
+        using var target = new RenderTargetBitmap(new PixelSize(840, 1344));
+        using (var context = target.CreateDrawingContext())
+        {
+            context.FillRectangle(Brushes.White, new Rect(0, 0, 840, 1344));
+            context.FillRectangle(Ui.Blue, new Rect(30, 30, 780, 96));
+            context.FillRectangle(Ui.RecordRed, new Rect(30, 1218, 780, 96));
+        }
+        using var png = new MemoryStream();
+        target.Save(png);
+        var preview = new ImageResultWindow(controller, new Picture(png.ToArray()), false);
+        var ocr = new OcrWindow(controller);
+        var work = new PixelRect(-1800, 68, (int)(800 * scale), (int)(552 * scale));
+        try
+        {
+            foreach (var window in new Window[] { preview, ocr })
+            {
+                window.Show();
+                Ui.FitResultWindow(window, work, scale);
+                window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+                Assert.Equal(new PixelPoint(work.X + (int)(16 * scale), work.Y + (int)(16 * scale)), window.Position);
+                Assert.Equal(new Size(768, 520), window.ClientSize);
+                var actions = window.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+                Assert.Contains(actions, b => AutomationProperties.GetName(b) == (window == preview ? "复制" : "复制全部"));
+                foreach (var action in actions)
+                    Assert.True(new Rect(window.ClientSize).Contains(new Rect(action.TranslatePoint(default, window)!.Value, action.Bounds.Size)),
+                        AutomationProperties.GetName(action));
+            }
+            var image = Assert.Single(preview.GetVisualDescendants().OfType<Image>(), i => i.Source == preview.Current.Bitmap);
+            Assert.InRange(image.Bounds.Height, 200, 400);
+            Assert.InRange(Math.Abs(image.Bounds.Width / image.Bounds.Height - 840d / 1344), 0, .01);
+            if (scale == 1) Preview(preview, "compact-preview");
+        }
+        finally { preview.Close(); ocr.Close(); controller.Main.Close(); }
+    }
+
+    [AvaloniaFact]
+    public void FittingADisplayDoesNotMoveFittingWindowsOrResizeFullscreenPreviews()
+    {
+        var window = new Window { Width = 900, Height = 680, Position = new PixelPoint(42, 100) };
+        try
+        {
+            Ui.FitResultWindow(window, new PixelRect(0, 0, 2560, 1600), 2);
+            Assert.Equal(new PixelPoint(42, 100), window.Position);
+            window.WindowState = WindowState.FullScreen;
+            Ui.FitResultWindow(window, new PixelRect(0, 0, 800, 552), 1);
+            Assert.Equal(900, window.Width);
+            Assert.Equal(680, window.Height);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaFact]
     public void ResultWindowsShareTheShelfFrameAndPutThePrimaryActionLast()
     {

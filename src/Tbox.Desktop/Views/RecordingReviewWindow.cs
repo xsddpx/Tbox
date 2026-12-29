@@ -28,9 +28,7 @@ internal sealed class RecordingReviewWindow : Window
     public RecordingReviewWindow(DesktopController controller, RecordingWorkspace workspace, RecordingArea area,
         RecordingOutput output, TimeSpan duration, Action? restoreForeground = null)
     {
-        Ui.Configure(this, "视频转换", 960, 650);
-        MinWidth = 480; MinHeight = 395;
-        Ui.ExtendIntoTitleBar(this);
+        Ui.ConfigureResultWindow(this, "视频转换", 960, 650, 480, 395);
         _converter = new VideoConverterView(controller, savedRecording: async () => { await RequestCloseAsync(); }, restartRecording: RestartAsync)
             { Margin = new Thickness(16, 32, 16, 14) };
         _converter.SetSource(workspace, new(output.FilePath, "屏幕录制", new(area.PixelWidth, area.PixelHeight),

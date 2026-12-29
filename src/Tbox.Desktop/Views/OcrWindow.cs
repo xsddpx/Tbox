@@ -58,9 +58,7 @@ public sealed class OcrWindow : Window
         _editor.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
         _editor.Resources["TextControlSelectionHighlightColor"] = new SolidColorBrush(Color.Parse(DesignTokens.Accent), .2);
         _editor.LineHeight = 24;
-        Ui.Configure(this, "文字识别 · Tbox", 820, 560);
-        MinWidth = 460; MinHeight = 360;
-        Ui.ExtendIntoTitleBar(this);
+        Ui.ConfigureResultWindow(this, "文字识别 · Tbox", 800, 600, 460, 360);
         var brand = Ui.Brand();
 
         // Separate the source canvas from the editable result.

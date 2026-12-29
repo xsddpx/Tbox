@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -23,6 +24,7 @@ internal sealed class ImageResultWindow : Window
     private readonly Button _older;
     private readonly Button _newer;
     private readonly Image _image;
+    private readonly ScrollViewer? _longPreview;
     private readonly List<string> _paths = [];
     private Picture? _picture;
     private int _index = -1;
@@ -32,9 +34,7 @@ internal sealed class ImageResultWindow : Window
     public ImageResultWindow(DesktopController controller, Picture picture, bool fullScreen, Guid? shelfItem = null)
     {
         _controller = controller;
-        Ui.Configure(this, "图片预览 · Tbox", 900, 680);
-        MinWidth = 560; MinHeight = 420;
-        Ui.ExtendIntoTitleBar(this);
+        Ui.ConfigureResultWindow(this, "图片预览 · Tbox", 900, 680, 560, 420);
         var brand = Ui.Brand();
         _subtitle = Ui.Description("");
         _position = new TextBlock { FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center };
@@ -45,10 +45,17 @@ internal sealed class ImageResultWindow : Window
         var frame = new Border { CornerRadius = new CornerRadius(6), ClipToBounds = true, Child = _image, Margin = new Thickness(24),
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             BoxShadow = BoxShadows.Parse("0 8 24 0 #2E101220") };
+        // A long capture fits horizontally. Only the canvas scrolls, so the output actions stay reachable.
+        if (fullScreen)
+            _longPreview = new ScrollViewer
+            {
+                Content = frame, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
         var canvas = new Border
         {
             CornerRadius = new CornerRadius(10), Margin = new Thickness(12, 0), ClipToBounds = true, Background = Checkerboard(),
-            Child = frame
+            Child = fullScreen ? _longPreview : frame
         };
 
         _status = Ui.Description("");
@@ -99,6 +106,7 @@ internal sealed class ImageResultWindow : Window
         navigator.IsVisible = folder.IsVisible = picture.CachePath is not null;
         var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
             Children = { navigator, folder } };
+        if (fullScreen) trailing.Children.Add(Ui.IconButton(IconKind.Close, "关闭预览 · Esc", Close));
         var header = Ui.ResultHeader(IconKind.Image, ToolTone.Violet, "图片预览", _subtitle, trailing);
 
         var strip = Ui.TitleStrip("图片预览 · Tbox", brand);
@@ -113,7 +121,7 @@ internal sealed class ImageResultWindow : Window
         PointerWheelChanged += (_, e) =>
         {
             var delta = e.Delta.Y != 0 ? e.Delta.Y : e.Delta.X;
-            if (delta == 0 || _loading) return;
+            if (delta == 0 || _loading || _longPreview is not null) return;
             Step(older: delta < 0);
             e.Handled = true;
         };
@@ -133,6 +141,10 @@ internal sealed class ImageResultWindow : Window
         {
             case Key.Escape: Close(); break;
             case Key.C when (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0: _controller.Run(() => CopyAsync()); break;
+            case Key.Home when _longPreview is not null: _longPreview.ScrollToHome(); break;
+            case Key.End when _longPreview is not null: _longPreview.ScrollToEnd(); break;
+            case Key.PageUp when _longPreview is not null: _longPreview.PageUp(); break;
+            case Key.PageDown when _longPreview is not null: _longPreview.PageDown(); break;
             case Key.Left or Key.OemComma or Key.Subtract: Step(older: true); break;
             case Key.Right or Key.OemPeriod or Key.Add or Key.OemPlus: Step(older: false); break;
             case Key.Home: _controller.Run(() => ShowAsync(_paths.Count - 1)); break;
@@ -245,7 +257,7 @@ internal sealed class ImageResultWindow : Window
     {
         var size = picture.Bitmap.PixelSize;
         if (size.Width <= 0 || size.Height <= 0) return;
-        _image.Width = size.Width; _image.Height = size.Height;
+        _image.MaxWidth = size.Width; _image.MaxHeight = size.Height;
     }
 
     private void ReleasePicture()
