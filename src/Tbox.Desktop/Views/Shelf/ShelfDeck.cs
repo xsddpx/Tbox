@@ -154,8 +154,7 @@ internal sealed class ShelfDeck : Panel
         if (_offset != 0) MoveCards(0);
     }
 
-    // Only transforms change while dragging. Keep each preview and the playing frame alive
-    // until the new choice has settled. Separate the cards as they exchange z-order.
+    // Keep the same controls, previews and playing frame throughout the gesture.
     private void MoveCards(double offset)
     {
         _offset = offset;
@@ -172,14 +171,24 @@ internal sealed class ShelfDeck : Panel
             var position = slot + progress;
             var distance = Math.Abs(position);
             var depth = Math.Min(1, distance);
-            var crossing = Math.Pow(Math.Sin(Math.PI * depth), 4);
-            var scale = (1 - .23 * depth - .14 * crossing) / (side == 0 ? 1 : .77);
-            var x = (position - side) * spacing + Math.Sign(position) * width * .12 * crossing;
+            var scale = (1 - .23 * depth) / (side == 0 ? 1 : .77);
+            var x = offset + (slot - side) * spacing;
             var y = (depth - Math.Abs(side)) * width * .77 * 9 / 16 * .035;
+            // Reveal the approaching card at the shared edge instead of adding
+            // horizontal travel. Both centres track the fingers through the swap.
+            var crossing = Math.Max(0, 1 - 4 * Math.Abs(depth - .5));
+            if (crossing > 0 && distance <= .5)
+            {
+                var clip = child.Clip as RectangleGeometry ?? new RectangleGeometry { RadiusX = 14, RadiusY = 14 };
+                var crop = Math.Max(0, child.Bounds.Width - spacing / scale) * crossing / 2;
+                clip.Rect = new Rect(position > 0 ? crop : 0, 0, child.Bounds.Width - crop, child.Bounds.Height);
+                child.Clip = clip;
+            }
+            else child.Clip = null;
             child.ZIndex = distance < .5 ? 3 : distance <= 1 ? 2 : 1;
             child.Opacity = (1 - .18 * depth) * Math.Clamp(2 - distance, 0, 1);
             ((MatrixTransform)child.RenderTransform!).Matrix = Matrix.CreateScale(scale, scale)
-                * Matrix.CreateRotation(Math.Clamp(position, -1, 1) * Angle)
+                * Matrix.CreateRotation(Math.Clamp(position, -1, 1) * Angle * (1 - crossing))
                 * Matrix.CreateTranslation(x, y);
         }
     }

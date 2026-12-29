@@ -203,6 +203,7 @@ public sealed class ShelfViewTests
         Assert.Equal(files[0], view.Session.Current!.FilePath);
         platform.ScrollEnded!(true);
         Assert.Equal(0, x(), 6);
+        Assert.All(deck.Children, card => Assert.Null(card.Clip));
         Assert.True(Scroll(deck, -.55));
         platform.ScrollEnded!(false);
         Assert.Equal(files[1], view.Session.Current!.FilePath);
@@ -213,6 +214,44 @@ public sealed class ShelfViewTests
         Assert.Equal(files[1], view.Session.Current.FilePath);
         Assert.Null(platform.ScrollEnded);
         await view.PreviewReady;
+    }
+
+    [AvaloniaFact]
+    public async Task TrackpadMovesTheCardCentresByTheInputDistanceThroughTheEntireCrossover()
+    {
+        var platform = new FakePlatform { CurrentScrollPhase = ScrollPhase.Changed, PrefersReducedMotion = true };
+        await using var scope = new Scope(platform);
+        var main = await ShowAsync(scope);
+        var view = main.Shelf;
+        await view.ImportAsync(Enumerable.Range(0, 3).Select(i => Poster(scope, i)).ToArray());
+        await view.PreviewReady;
+        foreach (var width in new[] { 680, 800, 1180 })
+        {
+            main.Width = width;
+            Layout(main);
+            var deck = Assert.Single(view.GetVisualDescendants().OfType<ShelfDeck>());
+            var centres = deck.Children.Select(c => c.Bounds.Center.X).ToArray();
+            // Measured centres are pixel rounded. Stay just inside the end stop.
+            var increment = ((centres.Max() - centres.Min()) / 2 - 1) / 20;
+            var steps = 0;
+            foreach (var direction in new[] { 1, -1, -1, 1 })
+            {
+                for (var sample = 0; sample < 20; sample++)
+                {
+                    steps += direction;
+                    Assert.True(Scroll(deck, direction * increment / 50));
+                    foreach (var card in deck.Children)
+                    {
+                        var transform = Assert.IsType<Avalonia.Media.MatrixTransform>(card.RenderTransform);
+                        Assert.Equal(steps * increment, transform.Matrix.M31, 5);
+                    }
+                    if (width == 800 && direction == -1 && steps == -10) TaskToolbarTests.Preview(main, "shelf-gesture-half");
+                }
+            }
+            platform.ScrollEnded!(false);
+            Assert.All(deck.Children, card => Assert.Null(card.Clip));
+            Assert.Equal(0, view.Session.Index);
+        }
     }
 
     [AvaloniaFact]
