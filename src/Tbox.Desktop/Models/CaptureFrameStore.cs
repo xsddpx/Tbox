@@ -69,7 +69,8 @@ internal static partial class CaptureFrameStore
                 var file = JsonSerializer.Deserialize<CaptureFrameFile>(File.ReadAllBytes(Path.Combine(directory, MetadataFile)), Options)
                     ?? throw new JsonException();
                 if (file.Version != FormatVersion || file.Displays is not { Length: > 0 } || file.Selection is null || file.Annotations is null ||
-                    file.Displays.All(display => display.Id != file.ActiveDisplay))
+                    file.Displays.All(display => display.Id != file.ActiveDisplay) ||
+                    file.Displays.DistinctBy(display => display.Id).Count() != file.Displays.Length)
                     throw new JsonException("截图历史格式无效。");
                 var annotations = file.Annotations.ToSnapshot();
                 var bytes = new DirectoryInfo(directory).EnumerateFiles().Sum(info => info.Length);

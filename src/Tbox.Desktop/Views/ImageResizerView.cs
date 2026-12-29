@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Collections;
+using Avalonia.Controls.Templates;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
@@ -30,16 +32,17 @@ internal sealed class ImageResizerView : UserControl
     private static readonly IBrush ErrorBrush = Brush.Parse(DesignTokens.Error);
 
     private readonly DesktopController _controller;
-    private readonly List<ImageQueueItem> _items = [];
+    private readonly AvaloniaList<ImageQueueItem> _items = [];
     private readonly Dictionary<string, ImageResizeItemResult> _results = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (TextBlock Detail, string SizeText)> _rowDetails = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record QueueRow(ImageQueueItem Item, TextBlock Detail, Button Remove);
+    private readonly Dictionary<string, QueueRow> _rowDetails = new(StringComparer.OrdinalIgnoreCase);
     private bool _preparing;
 
     private readonly ContentControl _leftBody = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly Control _emptyDropzone;
     private readonly Rectangle _dropSurface;
     private readonly DockPanel _queueDock;
-    private readonly StackPanel _queueList = new() { Spacing = 6 };
+    private readonly ItemsControl _queueList;
     private readonly TextBlock _queueSummary = Ui.Description("");
     private readonly Button _headerAdd;
     private readonly Button _headerClear;
@@ -144,6 +147,12 @@ internal sealed class ImageResizerView : UserControl
             Children = { _queueSummary }
         };
         _queueSummary.VerticalAlignment = VerticalAlignment.Center;
+        _queueList = new ItemsControl
+        {
+            ItemsSource = _items,
+            ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel()),
+            ItemTemplate = new FuncDataTemplate<ImageQueueItem?>((item, _) => item is null ? null : CreateRow(item))
+        };
         var scroll = new ScrollViewer
         {
             Content = _queueList,
@@ -495,28 +504,19 @@ internal sealed class ImageResizerView : UserControl
         RefreshQueueEstimates();
     }
 
-    // Updates existing row labels in place when resize options change so typing in width/height/percentage
-    // boxes does not destroy and recreate the entire visual tree on every keystroke.
+    // Off-screen items pick up the current options and batch status when scrolled into view.
     private void RefreshQueueEstimates()
     {
-        if (_items.Count == 0 || _rowDetails.Count != _items.Count)
-        {
-            RefreshQueueView();
-            return;
-        }
         var options = BuildOptions();
-        foreach (var item in _items)
-        {
-            if (!_rowDetails.TryGetValue(item.SourcePath, out var row))
-            {
-                RefreshQueueView();
-                return;
-            }
-            var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
-            var sizeText = $"{item.Width} × {item.Height} → {target.Width} × {target.Height}";
-            _rowDetails[item.SourcePath] = (row.Detail, sizeText);
-            ApplyRowResult(item.SourcePath, row.Detail, sizeText);
-        }
+        foreach (var row in _rowDetails.Values) UpdateRow(row, options);
+    }
+
+    private void UpdateRow(QueueRow row, ImageResizeOptions options)
+    {
+        var item = row.Item;
+        var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
+        row.Remove.IsEnabled = !_running;
+        ApplyRowResult(item.SourcePath, row.Detail, $"{item.Width} × {item.Height} → {target.Width} × {target.Height}");
     }
 
     private void UpdateModeVisibility()
@@ -549,52 +549,49 @@ internal sealed class ImageResizerView : UserControl
 
         if (!hasItems)
         {
-            _queueList.Children.Clear();
             _status.Text = "等待导入图片";
             return;
         }
 
         _queueSummary.Text = $"共 {_items.Count} 张图片";
-        var options = BuildOptions();
-        _queueList.Children.Clear();
-        _rowDetails.Clear();
-
-        foreach (var item in _items)
-        {
-            var target = ImageResizePolicy.CalculateTargetSize(item.Width, item.Height, options);
-            var sizeText = $"{item.Width} × {item.Height} → {target.Width} × {target.Height}";
-
-            var nameBlock = Ui.Text(item.FileName, 13);
-            nameBlock.FontWeight = FontWeight.Medium;
-            nameBlock.TextTrimming = TextTrimming.CharacterEllipsis;
-
-            var detailBlock = Ui.Caption(sizeText);
-            _rowDetails[item.SourcePath] = (detailBlock, sizeText);
-            ApplyRowResult(item.SourcePath, detailBlock, sizeText);
-
-            var info = new StackPanel { Spacing = 2, Children = { nameBlock, detailBlock } };
-            var remove = Ui.IconButton(IconKind.Close, $"移除 {item.FileName}", () => RemoveItem(item.SourcePath));
-            remove.IsEnabled = !_running;
-
-            var row = new Grid
-            {
-                ColumnDefinitions = new("*,Auto"),
-                ColumnSpacing = 8,
-                Children = { info, Ui.Column(remove, 1) }
-            };
-            _queueList.Children.Add(new Border
-            {
-                Padding = new Thickness(10, 8),
-                CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
-                Background = RowBackground,
-                BorderBrush = RowBorder,
-                BorderThickness = new Thickness(1),
-                Child = row
-            });
-        }
-
+        RefreshQueueEstimates();
         if (!_running && _results.Count == 0)
             _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
+    }
+
+    private Border CreateRow(ImageQueueItem item)
+    {
+        var name = Ui.Text(item.FileName, 13);
+        name.FontWeight = FontWeight.Medium;
+        name.TextTrimming = TextTrimming.CharacterEllipsis;
+        var detail = Ui.Caption("");
+        var info = new StackPanel { Spacing = 2, Children = { name, detail } };
+        var remove = Ui.IconButton(IconKind.Close, $"移除 {item.FileName}", () => RemoveItem(item.SourcePath));
+        var row = new QueueRow(item, detail, remove);
+        var border = new Border
+        {
+            Margin = new Thickness(0, 0, 0, 6),
+            Padding = new Thickness(10, 8),
+            CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
+            Background = RowBackground,
+            BorderBrush = RowBorder,
+            BorderThickness = new Thickness(1),
+            Child = new Grid
+            {
+                ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8,
+                Children = { info, Ui.Column(remove, 1) }
+            }
+        };
+        border.AttachedToVisualTree += (_, _) =>
+        {
+            _rowDetails[item.SourcePath] = row;
+            UpdateRow(row, BuildOptions());
+        };
+        border.DetachedFromVisualTree += (_, _) =>
+        {
+            if (_rowDetails.GetValueOrDefault(item.SourcePath) == row) _rowDetails.Remove(item.SourcePath);
+        };
+        return border;
     }
 
     private void ApplyRowResult(string sourcePath, TextBlock detailBlock, string sizeText)
@@ -622,7 +619,7 @@ internal sealed class ImageResizerView : UserControl
     private void UpdateRowResult(string sourcePath)
     {
         if (_rowDetails.TryGetValue(sourcePath, out var row))
-            ApplyRowResult(sourcePath, row.Detail, row.SizeText);
+            UpdateRow(row, BuildOptions());
     }
 
     internal void CancelPendingWork() => _batchCancellation?.Cancel();
@@ -630,7 +627,8 @@ internal sealed class ImageResizerView : UserControl
     private void RemoveItem(string sourcePath)
     {
         if (_running || _preparing || _loading) return;
-        _items.RemoveAll(i => string.Equals(i.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        var item = _items.FirstOrDefault(i => string.Equals(i.SourcePath, sourcePath, StringComparison.OrdinalIgnoreCase));
+        if (item is not null) _items.Remove(item);
         _results.Remove(sourcePath);
         RefreshQueueView();
         UpdateActionState();

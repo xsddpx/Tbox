@@ -169,6 +169,45 @@ public sealed class ImageResizerTests
     }
 
     [AvaloniaFact]
+    public async Task LargeQueueOnlyBuildsVisibleRowsAndAppliesCurrentOptionsWhenScrolling()
+    {
+        if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())
+            Avalonia.Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        var folder = Directory.CreateTempSubdirectory("tbox-resize-scroll-");
+        using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true },
+            new Avalonia.Controls.ApplicationLifetimes.ClassicDesktopStyleApplicationLifetime());
+        var main = controller.Main = new MainWindow(controller);
+        try
+        {
+            main.Show();
+            main.Navigate(MainPage.ImageResizer);
+            var paths = Enumerable.Range(0, 250).Select(i => Path.Combine(folder.FullName, $"{i:000}.png")).ToArray();
+            CreateTestPng(paths[0], 80, 40);
+            foreach (var path in paths.Skip(1)) File.Copy(paths[0], path);
+            await main.ImageResizer.AddPathsAsync(paths);
+            void Layout() { main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout(); }
+            Layout();
+            var queue = main.ImageResizer.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.ItemCount == paths.Length);
+            Assert.InRange(queue.GetRealizedContainers().Count(), 1, 40);
+            var combo = main.ImageResizer.GetVisualDescendants().OfType<ComboBox>()
+                .Single(c => AutomationProperties.GetName(c) == "缩放比例");
+            combo.SelectedIndex = 5;
+            queue.ScrollIntoView(paths.Length - 1);
+            Layout();
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "249.png");
+            Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "80 × 40 → 160 × 80");
+            var remove = queue.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetName(b) == "移除 249.png");
+            remove.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            Layout();
+            Assert.Equal(249, queue.ItemCount);
+            Assert.DoesNotContain(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "249.png");
+            Assert.InRange(queue.GetRealizedContainers().Count(), 1, 40);
+            TaskToolbarTests.Preview(main, "resize-queue");
+        }
+        finally { main.Close(); folder.Delete(true); }
+    }
+
+    [AvaloniaFact]
     public async Task imageResizerViewLoadsQueueAndUpdatesTargetPreview()
     {
         if (!Avalonia.Application.Current!.Styles.OfType<FluentTheme>().Any())

@@ -281,6 +281,7 @@ public sealed class TaskToolbarTests
         window.Editor.Document.Commit(new RectangleAnnotationCommand(new(20, 20), new(30, 30), AnnotationStyle.Default));
 
         window.KeyPress(Key.None, RawInputModifiers.None, PhysicalKey.Comma, null);
+        await session.HistoryNavigation;
         Assert.Same(oldDisplay, window.Frame);
         Assert.Equal(oldSelection, session.State.Selection);
         Assert.Single(window.Editor.Document.Commands);
@@ -290,10 +291,12 @@ public sealed class TaskToolbarTests
         var editedSelection = new CaptureSelectionBounds(110, 90, 250, 180);
         session.Select(1, editedSelection);
         window.KeyPress(Key.OemPeriod, RawInputModifiers.None, PhysicalKey.Period, null);
+        await session.HistoryNavigation;
         Assert.Same(currentDisplay, window.Frame);
         Assert.Equal(currentSelection, session.State.Selection);
         Assert.Single(window.Editor.Document.Commands);
         window.KeyPress(Key.OemComma, RawInputModifiers.None, PhysicalKey.Comma, null);
+        await session.HistoryNavigation;
         Assert.Equal(editedSelection, session.State.Selection);
         Assert.Single(window.Editor.Document.Commands);
         Assert.True(window.Editor.Document.CanRedo);
@@ -334,13 +337,14 @@ public sealed class TaskToolbarTests
             var window = Assert.Single(session.Windows);
             Layout(window);
             window.KeyPress(Key.OemComma, RawInputModifiers.None, PhysicalKey.Comma, null);
-            for (var i = 0; i < 200 && ReferenceEquals(window.Frame, currentDisplay); i++) { Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
+            await session.HistoryNavigation.WaitAsync(TimeSpan.FromSeconds(3));
 
             Assert.NotSame(currentDisplay, window.Frame);
             Assert.Equal(scope.Frame.Png, window.Frame.Png);
             Assert.Equal(savedSelection, session.State.Selection);
             Assert.Single(window.Editor.Document.Commands);
             window.KeyPress(Key.OemPeriod, RawInputModifiers.None, PhysicalKey.Period, null);
+            await session.HistoryNavigation;
             Assert.Same(currentDisplay, window.Frame);
             session.Cancel();
         }
@@ -348,6 +352,54 @@ public sealed class TaskToolbarTests
         {
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task RapidHistoryKeysCoalesceDiskReadsAndKeepEditsAfterReload()
+    {
+        using var scope = await CaptureScope.StartAsync(null);
+        scope.Window.Close();
+        var controller = scope.Controller;
+        var folder = Directory.CreateTempSubdirectory("tbox-history-steps-");
+        var display = new CapturedDisplay(1, 0, 0, 1200, 720, scope.Frame.Png);
+        try
+        {
+            await controller.CaptureFrames.OpenAsync(folder.FullName);
+            for (var i = 0; i < 12; i++)
+                await controller.CaptureFrames.AddAsync(new CaptureFrame([display], 1,
+                    new CaptureSelectionBounds(100 + i, 80, 300, 200), new AnnotationDocument().Snapshot()));
+            await controller.CaptureFrames.OpenAsync(Path.Combine(folder.FullName, "other"));
+            await controller.CaptureFrames.OpenAsync(folder.FullName);
+            var oldest = controller.CaptureFrames.CompatibleWith([display])[^1];
+            var session = new CaptureSession(controller, [display], () => { });
+            session.Show();
+            var window = Assert.Single(session.Windows);
+            Layout(window);
+            for (var i = 0; i < 12; i++) session.StepHistory(window, true);
+            await session.HistoryNavigation.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(oldest.Selection, session.State.Selection);
+            var loaded = window.Frame;
+            var edited = new CaptureSelectionBounds(130, 80, 250, 200);
+            session.Select(1, edited);
+            window.Editor.Document.Commit(new RectangleAnnotationCommand(new(10, 10), new(20, 20), AnnotationStyle.Default));
+            session.StepHistory(window, false);
+            await session.HistoryNavigation;
+            session.StepHistory(window, true);
+            await session.HistoryNavigation;
+            Assert.NotSame(loaded, window.Frame);
+            Assert.Equal(edited, session.State.Selection);
+            Assert.Single(window.Editor.Document.Commands);
+            Assert.All(controller.CaptureFrames.CompatibleWith([display]), item => Assert.Null(item.Frame));
+            session.StepHistory(window, false);
+            session.StepHistory(window, true);
+            await session.HistoryNavigation;
+            Assert.Equal(edited, session.State.Selection);
+            session.StepHistory(window, false);
+            session.Cancel();
+            await session.HistoryNavigation;
+            Assert.Empty(session.Windows);
+        }
+        finally { folder.Delete(true); }
     }
 
     [AvaloniaTheory]
