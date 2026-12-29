@@ -133,7 +133,10 @@ internal sealed partial class SshPage
         }
         else if (d.PendingRemoval) body.Children.Add(Ui.Note("正在等待确认移除，此电脑暂时无法连接。"));
         else if (!_state.Online) body.Children.Add(Ui.Note("控制服务恢复并核验授权后才能复制 SSH 命令。"));
-        else body.Children.Add(Ui.Note("这台电脑未允许接收连接，或本机尚未配置对应的 SSH 别名。"));
+        else if (!d.Receive) body.Children.Add(Ui.Note("对方电脑未开启接收，请在那台电脑的「本机设置」中检查。"));
+        else if (!ValidAlias(d.Alias)) body.Children.Add(Ui.Note("这台电脑的 SSH 别名无效，请在那台电脑的「本机设置」中修改。"));
+        else if (!d.LocalAliasReady) body.Children.Add(Ui.Note("本机 SSH 别名不可用，请检查配置后刷新列表。"));
+        else body.Children.Add(Ui.Note("设备状态已变化，请刷新设备列表。"));
         if (active)
             Dialog("连接详情", body, Danger("断开连接", () => Run(new(SshPageAction.Disconnect, d.Id))), Ui.Primary("完成", CloseDialog));
         else

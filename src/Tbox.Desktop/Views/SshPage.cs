@@ -158,14 +158,13 @@ internal sealed partial class SshPage : UserControl
             list.Children.Add(blank);
         }
         panel.Children.Add(list);
-        if (_state.Online) panel.Children.Add(Ui.Note("点击「连接」打开系统终端。更多操作中可以复制 SSH 命令或使用 VS Code。"));
+        if (devices.Any(CanConnect)) panel.Children.Add(Ui.Note("点击「连接」打开系统终端。更多操作中可以复制 SSH 命令或使用 VS Code。"));
     }
 
     private bool Active(SshRemoteDevice d) => d.Session is { Length: > 0 } && (_state.Online || d.Route == "直连");
 
     private static bool ValidAlias(string alias) => SshOpenSsh.ValidAlias(alias);
-    // Receive includes the remote host grant and the local managed SSH alias.
-    private static bool HasManagedAlias(SshRemoteDevice d) => d.Receive && !d.PendingRemoval && ValidAlias(d.Alias);
+    private static bool HasManagedAlias(SshRemoteDevice d) => d.Receive && d.LocalAliasReady && !d.PendingRemoval && ValidAlias(d.Alias);
     private bool CanConnect(SshRemoteDevice d) => _state.Online && d.Online && HasManagedAlias(d);
 
     // A device may go offline without losing its alias. Never use a stale grant after a refresh or logout.
@@ -176,10 +175,12 @@ internal sealed partial class SshPage : UserControl
     {
         var active = Active(d);
         var canConnect = CanConnect(d);
+        var localProblem = d.Online && d.Receive && !d.LocalAliasReady;
         var state = d.PendingRemoval ? "待移除" : active ? d.Route ?? "已连接" : !_state.Online ? "待核验" :
-            !d.Online ? "离线" : !d.Receive ? "未允许连接" : !ValidAlias(d.Alias) ? "别名无效" : "在线";
-        var status = Status(state, active || canConnect, d.PendingRemoval || !_state.Online && !active);
-        status.Width = 80;
+            !d.Online ? "离线" : !d.Receive ? "未允许连接" : !ValidAlias(d.Alias) ? "别名无效" :
+            localProblem ? "本机配置异常" : "在线";
+        var status = Status(state, active || canConnect, d.PendingRemoval || !active && (!_state.Online || localProblem));
+        status.Width = 96;
         var connect = active ? Ui.Button("已连接", () => ShowDetails(d))
             : canConnect ? Ui.Primary("连接", () => Run(new(SshPageAction.Connect, d.Id))) : Ui.Button("连接", () => { });
         connect.Width = 70;

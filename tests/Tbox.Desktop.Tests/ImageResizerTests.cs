@@ -16,7 +16,7 @@ namespace Tbox.Desktop.Tests;
 public sealed class ImageResizerTests
 {
     // Two synthetic 8x6 frames (half-transparent red, then opaque blue), 200 ms each.
-    internal static byte[] AnimatedWebp() => Convert.FromBase64String(
+    private static byte[] AnimatedWebp() => Convert.FromBase64String(
         "UklGRo4AAABXRUJQVlA4WAoAAAASAAAABwAABQAAQU5JTQYAAAD/////AABBTk1GLAAAAAAAAAAAAAcAAAUAAMgAAAJWUDhM" +
         "FAAAAC8HQAEQBxD9jwIGAILwv20iov8hQU5NRi4AAAAAAAAAAAAHAAAFAADIAAAAVlA4TBUAAAAvB0ABAAdQwOh//wMAQfjfNhHR/xAA");
 
@@ -42,9 +42,10 @@ public sealed class ImageResizerTests
             }
             var results = await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(webp)!, ImageResizer.TryReadItem(bmp)!],
                 new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal));
-            Assert.False(results[0].Succeeded);
-            Assert.Contains("动图", results[0].ErrorMessage);
-            Assert.Equal(AnimatedWebp(), File.ReadAllBytes(webp));
+            Assert.True(results[0].Succeeded, results[0].ErrorMessage);
+            using var animation = SKCodec.Create(webp);
+            Assert.Equal(2, animation.FrameCount);
+            Assert.Equal((4, 3), (animation.Info.Width, animation.Info.Height));
             Assert.True(results[1].Succeeded, results[1].ErrorMessage);
             Assert.Equal(bmp, results[1].OutputPath);
             using var codec = SKCodec.Create(bmp);
@@ -54,6 +55,95 @@ public sealed class ImageResizerTests
             Assert.True(image.GetPixel(0, 0).Red > 200);
             Assert.True(image.GetPixel(0, 1).Blue > 200);
             Assert.Empty(folder.GetFiles("*.tmp"));
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(90)]
+    [InlineData(100)]
+    public async Task WebpResizingPreservesVariableDelaysLoopCountAndAlpha(int quality)
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-animated-resize-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "animation.webp");
+            var bytes = AnimatedWebp();
+            bytes[42] = 3; // Loop count.
+            bytes[64] = 40;
+            bytes[116] = 170;
+            File.WriteAllBytes(source, bytes);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(source)!],
+                new ImageResizeOptions(OutputFormat: ImageOutputFormat.Webp, Quality: quality)));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            Assert.Equal(bytes, File.ReadAllBytes(source));
+            Assert.Equal(3, File.ReadAllBytes(result.OutputPath!)[42]);
+            using var codec = SKCodec.Create(result.OutputPath);
+            Assert.Equal(2, codec.FrameCount);
+            Assert.Equal(new[] { 40, 170 }, codec.FrameInfo.Select(frame => frame.Duration));
+            using var pixels = new SKBitmap(4, 3, SKColorType.Bgra8888, SKAlphaType.Premul);
+            Assert.Equal(SKCodecResult.Success, codec.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(0)));
+            Assert.InRange((int)pixels.GetPixel(1, 1).Alpha, 127, 129);
+            Assert.True(pixels.GetPixel(1, 1).Red > 240);
+            Assert.Equal(SKCodecResult.Success, codec.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(1)));
+            Assert.Equal(255, pixels.GetPixel(1, 1).Alpha);
+            Assert.True(pixels.GetPixel(1, 1).Blue > 240);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task WebpPartialFramesKeepEarlierPixelsAndRepeatedFrames()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-webp-partial-");
+        try
+        {
+            // Place the second patch to the right of the first, then repeat it twice.
+            var original = AnimatedWebp();
+            original[24] = 15; // 16 x 6 canvas.
+            original[104] = 4; // Start the second 8 x 6 patch at x = 8.
+            byte[] bytes = [.. original, .. original[96..], .. original[96..]];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(4), bytes.Length - 8);
+            var path = Path.Combine(folder.FullName, "patch.webp");
+            File.WriteAllBytes(path, bytes);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(path)!],
+                new ImageResizeOptions(Quality: 100, Destination: ImageOutputDestination.OverwriteOriginal)));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            using var output = SKCodec.Create(path);
+            Assert.Equal((8, 3, 4), (output.Info.Width, output.Info.Height, output.FrameCount));
+            using var pixels = new SKBitmap(8, 3, SKColorType.Bgra8888, SKAlphaType.Premul);
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.Equal(SKCodecResult.Success, output.GetPixels(pixels.Info, pixels.GetPixels(), new SKCodecOptions(i)));
+                Assert.InRange((int)pixels.GetPixel(1, 1).Alpha, 127, 129);
+                Assert.True(pixels.GetPixel(1, 1).Red > 240);
+                if (i == 0) Assert.Equal(0, pixels.GetPixel(6, 1).Alpha);
+                else Assert.True(pixels.GetPixel(6, 1).Blue > 240);
+            }
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task AnimatedInputCannotBeFlattenedOrPartiallyOverwritten()
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-keep-animation-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "motion.webp");
+            var bytes = AnimatedWebp();
+            File.WriteAllBytes(path, bytes);
+            var item = ImageResizer.TryReadItem(path)!;
+            var options = new ImageResizeOptions(Destination: ImageOutputDestination.OverwriteOriginal);
+            var rejected = Assert.Single(await ImageResizer.ResizeBatchAsync([item], options with { OutputFormat = ImageOutputFormat.Png }));
+            Assert.False(rejected.Succeeded);
+            Assert.Contains("动图", rejected.ErrorMessage);
+            Assert.Equal(bytes, File.ReadAllBytes(path));
+            File.WriteAllBytes(path, bytes[..^8]);
+            var damaged = Assert.Single(await ImageResizer.ResizeBatchAsync([item], options));
+            Assert.False(damaged.Succeeded);
+            Assert.Equal(bytes[..^8], File.ReadAllBytes(path));
+            Assert.Single(folder.GetFiles());
         }
         finally { folder.Delete(true); }
     }
