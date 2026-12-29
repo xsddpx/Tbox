@@ -157,7 +157,7 @@ internal static class ImageResizer
 
         var origin = codec.EncodedOrigin;
         var (width, height) = OrientSize(codec.Info.Width, codec.Info.Height, origin);
-        var size = ImageResizePolicy.CalculateTargetSize(width, height, options);
+        var size = ImageResizePolicy.CalculateTargetSize(width, height, options, sourcePath);
         var quality = Math.Clamp(options.Quality, ImageResizePolicy.MinQuality, ImageResizePolicy.MaxQuality);
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var decoded = new SKBitmap(info);

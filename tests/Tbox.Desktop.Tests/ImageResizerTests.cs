@@ -70,6 +70,36 @@ public sealed class ImageResizerTests
         finally { folder.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(16383, 2)]
+    [InlineData(16384, 2)]
+    [InlineData(2, 16384)]
+    public async Task WebpDimensionsMatchPreviewAtTheEncoderLimit(int width, int height)
+    {
+        var folder = Directory.CreateTempSubdirectory("tbox-webp-limit-");
+        try
+        {
+            var source = Path.Combine(folder.FullName, "test.png");
+            CreateTestPng(source, 8, 4);
+            var options = new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: width, TargetHeight: height,
+                KeepAspectRatio: false, OutputFormat: ImageOutputFormat.Webp);
+            var preview = ImageResizePolicy.CalculateTargetSize(8, 4, options, source);
+            Assert.Equal(Math.Min(width, 16383), preview.Width);
+            Assert.Equal(Math.Min(height, 16383), preview.Height);
+            var result = Assert.Single(await ImageResizer.ResizeBatchAsync([ImageResizer.TryReadItem(source)!], options));
+            Assert.True(result.Succeeded, result.ErrorMessage);
+            using var output = SKBitmap.Decode(result.OutputPath);
+            Assert.Equal((preview.Width, preview.Height), (output.Width, output.Height));
+            var original = options with { OutputFormat = ImageOutputFormat.KeepOriginal };
+            var fromWebp = ImageResizer.TryReadItem(result.OutputPath!)!;
+            Assert.Equal(preview, ImageResizePolicy.CalculateTargetSize(fromWebp.Width, fromWebp.Height, original, fromWebp.SourcePath));
+            var again = Assert.Single(await ImageResizer.ResizeBatchAsync([fromWebp], original));
+            Assert.True(again.Succeeded, again.ErrorMessage);
+            Assert.Equal(preview, again.TargetSize);
+        }
+        finally { folder.Delete(true); }
+    }
+
     [Fact]
     public async Task OriginalFormatBatchSkipsApngAndStillResizesStaticPngAndAnimatedWebp()
     {
@@ -464,6 +494,19 @@ public sealed class ImageResizerTests
 
             texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
             Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 600 × 300"));
+
+            var banner = Path.Combine(tempDir, "banner.png");
+            CreateTestPng(banner, 8192, 512);
+            await main.ImageResizer.AddPathsAsync([banner]);
+            var format = main.CurrentPageView.GetVisualDescendants().OfType<ComboBox>()
+                .Single(c => AutomationProperties.GetName(c) == "输出格式");
+            format.SelectedIndex = 3;
+            main.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            main.UpdateLayout();
+            texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
+            Assert.Contains(texts, t => t is not null && t.Contains("8192 × 512 → 16383 × 1024"));
+            TaskToolbarTests.Preview(main, "webp-size-limit");
         }
         finally
         {

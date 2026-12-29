@@ -584,14 +584,30 @@ public sealed class MainWindowTests
             var paths = new List<string>();
             for (var index = 0; index < 6; index++)
             {
-                using var picture = DesktopController.RenderText($"capture {index}");
-                paths.Add(await new CaptureCache(directory).SaveAsync(picture.Png));
+                // Keep the distinguishing color across the thumbnail, including when the card crops its edges.
+                using var surface = new SkiaSharp.SKBitmap(320, 180);
+                using var canvas = new SkiaSharp.SKCanvas(surface);
+                using var gradient = SkiaSharp.SKShader.CreateLinearGradient(new(0, 0), new(320, 180),
+                    [new((byte)(index * 40), 130, 197), new((byte)(index * 40), 38, 105)], null, SkiaSharp.SKShaderTileMode.Clamp);
+                using var paint = new SkiaSharp.SKPaint { Shader = gradient };
+                canvas.DrawPaint(paint);
+                canvas.Flush();
+                using var png = surface.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                paths.Add(await new CaptureCache(directory).SaveAsync(png.ToArray()));
             }
             var main = scope.Controller.Main;
-            scope.Controller.ShowMain(); Layout(main);
+            scope.Controller.ShowMain();
+            await main.RecentRefresh;
+            Layout(main);
             Assert.Equal(Enumerable.Range(2, 4).Reverse().Select(i => paths[i]), main.RecentPaths);
             var thumbnails = main.CurrentPageView.GetVisualDescendants().OfType<Image>().Where(i => i.IsEffectivelyVisible && i.Width is double.NaN).ToArray();
             Assert.Equal(MainWindow.RecentCount, thumbnails.Length);
+            for (var i = 0; i < thumbnails.Length; i++)
+            {
+                using var image = Picture.FromBitmap(Assert.IsType<Bitmap>(thumbnails[i].Source));
+                Assert.Equal((byte)((5 - i) * 40), image.GetPixels()[2]);
+            }
+            TaskToolbarTests.Preview(main, "recent-captures");
             Assert.All(thumbnails, image => Assert.True(Math.Abs(image.Bounds.Width / image.Bounds.Height - 16.0 / 9) < .1, $"{image.Bounds}"));
 
             await scope.Controller.PinFileAsync(paths[5]);
@@ -625,9 +641,10 @@ public sealed class MainWindowTests
                 if (paths[index] is { } previous) File.Delete(previous);
                 paths[index] = await cache.SaveAsync(picture.Png);
             }
-            Bitmap[] Refresh()
+            async Task<Bitmap[]> RefreshAsync()
             {
                 main.Refresh();
+                await main.RecentRefresh;
                 Layout(main);
                 return main.CurrentPageView.GetVisualDescendants().OfType<Image>()
                     .Where(image => image.IsEffectivelyVisible && image.Width is double.NaN)
@@ -636,15 +653,15 @@ public sealed class MainWindowTests
 
             for (var i = 0; i < 4; i++) await Write(i, (byte)i);
             scope.Controller.ShowMain();
-            var initial = Refresh();
+            var initial = await RefreshAsync();
             Assert.Equal(4, initial.Length);
             await Write(4, 4);
-            var shifted = Refresh();
+            var shifted = await RefreshAsync();
             Assert.Equal(paths.Skip(1).Reverse(), main.RecentPaths);
             Assert.Equal(initial.Take(3), shifted.Skip(1));
 
             await Write(4, 99);
-            var replaced = Refresh();
+            var replaced = await RefreshAsync();
             Assert.NotSame(shifted[0], replaced[0]);
             Assert.Equal(shifted.Skip(1), replaced.Skip(1));
             using (var replacement = Picture.FromBitmap(replaced[0]))
@@ -652,16 +669,58 @@ public sealed class MainWindowTests
 
             File.Delete(paths[4]);
             paths[4] = await cache.SaveAsync(new byte[] { 1, 2, 3 });
-            Assert.Equal(replaced.Skip(1), Refresh());
+            Assert.Equal(replaced.Skip(1), await RefreshAsync());
             await Write(4, 42);
-            Assert.Equal(4, Refresh().Length);
+            Assert.Equal(4, (await RefreshAsync()).Length);
             File.Delete(paths[4]);
-            var afterDelete = Refresh();
+            var afterDelete = await RefreshAsync();
             Assert.Equal(paths.Take(4).Reverse(), main.RecentPaths);
             Assert.Equal(initial.Take(3), afterDelete.Take(3));
             Assert.NotSame(initial[3], afterDelete[3]);
         }
         finally { directory.Delete(true); }
+    }
+
+    [AvaloniaFact]
+    public async Task RecentCapturesSkipOtherPagesRetryUnlockedFilesAndDiscardObsoleteFolders()
+    {
+        var first = Directory.CreateTempSubdirectory("tbox-recent-source-");
+        var other = Directory.CreateTempSubdirectory("tbox-recent-target-");
+        try
+        {
+            using var scope = new Scope(new FakePlatform(), first.FullName);
+            var main = scope.Controller.Main;
+            scope.Controller.ShowMain();
+            await main.RecentRefresh;
+            main.Navigate(MainPage.ImageResizer);
+            using var picture = Picture.FromPixels([0, 0, 80, 255], 1, 1);
+            var path = await new CaptureCache(first.FullName).SaveAsync(picture.Png);
+            var idle = main.RecentRefresh;
+            main.Refresh();
+            Assert.Same(idle, main.RecentRefresh);
+            Assert.Empty(main.RecentPaths);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                main.Navigate(MainPage.Capture);
+                Assert.False(main.RecentRefresh.IsCompleted);
+                await main.RecentRefresh;
+                if (OperatingSystem.IsWindows()) Assert.Empty(main.RecentPaths);
+            }
+            main.Refresh();
+            await main.RecentRefresh;
+            Assert.Equal(path, Assert.Single(main.RecentPaths));
+            var second = await new CaptureCache(other.FullName).SaveAsync(picture.Png);
+            main.Refresh();
+            scope.Controller.UseCacheDirectoryForTests(other.FullName);
+            main.Refresh();
+            await main.RecentRefresh;
+            Assert.Equal(second, Assert.Single(main.RecentPaths));
+            main.Refresh();
+            main.Navigate(MainPage.Settings);
+            await main.RecentRefresh;
+            Assert.Equal(second, Assert.Single(main.RecentPaths));
+        }
+        finally { first.Delete(true); other.Delete(true); }
     }
 
     [AvaloniaFact]

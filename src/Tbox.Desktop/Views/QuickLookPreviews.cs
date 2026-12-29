@@ -12,6 +12,7 @@ using LibVLCSharp.Avalonia;
 using LibVLCSharp.Shared;
 using SkiaSharp;
 using Tbox.Core;
+using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
 
 namespace Tbox.Desktop.Views;
@@ -85,8 +86,9 @@ internal abstract class QuickLookPreview(string path, QuickLookContext context) 
 internal sealed class QuickLookImage(string path, QuickLookContext context) : QuickLookPreview(path, context)
 {
     private readonly Image _image = new() { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-    private readonly List<Bitmap> _bitmaps = [];
-    private DispatcherTimer? _animation;
+    private Bitmap? _still;
+    private CancellationTokenSource? _playbackStop;
+    internal Task Playback { get; private set; } = Task.CompletedTask;
     private (int Width, int Height) _pixels;
     private bool _systemCodec;
 
@@ -109,24 +111,17 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
-        if (QuickLookPolicy.IsAnimatable(Path) && await Task.Run(() => DecodeFrames(cancellationToken), cancellationToken) is { } frames)
+        if (QuickLookPolicy.IsAnimatable(Path) &&
+            await Task.Run(() => QuickLookAnimation.Open(Path, Context.MonitorWidth, Context.MonitorHeight, Context.Scale,
+                cancellationToken), cancellationToken) is { } animation)
         {
             if (_disposed || cancellationToken.IsCancellationRequested)
             {
-                foreach (var frame in frames) frame.Bitmap.Dispose();
+                animation.Dispose();
                 return;
             }
-            _bitmaps.AddRange(frames.Select(frame => frame.Bitmap));
-            _image.Source = frames[0].Bitmap;
-            var index = 0;
-            _animation = new DispatcherTimer { Interval = frames[0].Duration };
-            _animation.Tick += (_, _) =>
-            {
-                if (_disposed) return;
-                index = (index + 1) % frames.Count;
-                _image.Source = frames[index].Bitmap; _animation.Interval = frames[index].Duration;
-            };
-            _animation.Start();
+            _playbackStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Playback = PlayAsync(animation, _playbackStop);
             return;
         }
         // The window is at most 80% of the monitor, so decoding beyond the monitor's pixels adds nothing.
@@ -151,84 +146,47 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
             bitmap.Dispose();
             return;
         }
-        _bitmaps.Add(bitmap);
+        _still = bitmap;
         _image.Source = bitmap;
     }
 
-    private sealed record Frame(Bitmap Bitmap, TimeSpan Duration);
-
-    // Animated GIF and WebP, all frames decoded up front within a memory budget; larger animations show their first frame.
-    private List<Frame>? DecodeFrames(CancellationToken cancellationToken)
+    private async Task PlayAsync(QuickLookAnimation animation, CancellationTokenSource stop)
     {
-        using var codec = SKCodec.Create(Path);
-        if (codec is null || codec.FrameCount < 2) return null;
-        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        if ((long)info.BytesSize * codec.FrameCount > 384L * 1024 * 1024) return null;
-        var frames = codec.FrameInfo;
-        // Track the last frame that depends on each decoded frame so SKBitmaps can be freed as soon
-        // as they are no longer needed as RequiredFrame, cutting peak decode memory roughly in half.
-        var lastNeededBy = new int[frames.Length];
-        Array.Fill(lastNeededBy, -1);
-        for (var i = 0; i < frames.Length; i++)
-        {
-            var req = frames[i].RequiredFrame;
-            if (req >= 0 && req < i && i > lastNeededBy[req]) lastNeededBy[req] = i;
-        }
-        var decoded = new SKBitmap?[frames.Length];
-        var result = new List<Frame>(frames.Length);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var due = TimeSpan.Zero;
+        var token = stop.Token;
         try
         {
-            for (var index = 0; index < frames.Length; index++)
+            var frame = animation.First;
+            while (!token.IsCancellationRequested)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var bitmap = new SKBitmap(info);
-                var required = frames[index].RequiredFrame;
-                if (required >= 0 && required < index && decoded[required] is { } baseFrame) baseFrame.CopyTo(bitmap);
-                else bitmap.Erase(SKColors.Transparent);
-                var options = new SKCodecOptions(index, required);
-                var status = codec.GetPixels(info, bitmap.GetPixels(), options);
-                if (status is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) { bitmap.Dispose(); break; }
-                var avalonia = new WriteableBitmap(new PixelSize(info.Width, info.Height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-                using (var target = avalonia.Lock())
+                _image.Source = frame.Bitmap;
+                due += frame.Duration;
+                frame = await animation.NextAsync(token);
+                var remaining = due - clock.Elapsed;
+                if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token);
+                else
                 {
-                    unsafe
-                    {
-                        var src = (byte*)bitmap.GetPixels();
-                        var dst = (byte*)target.Address;
-                        var rowBytes = info.Width * 4;
-                        if (info.RowBytes == target.RowBytes)
-                        {
-                            var totalBytes = (long)info.RowBytes * info.Height;
-                            Buffer.MemoryCopy(src, dst, totalBytes, totalBytes);
-                        }
-                        else
-                        {
-                            for (var row = 0; row < info.Height; row++)
-                                Buffer.MemoryCopy(src + (long)row * info.RowBytes, dst + (long)row * target.RowBytes, target.RowBytes, rowBytes);
-                        }
-                    }
+                    // Carry small delays into the next deadline rather than slowing every loop.
+                    // After a long stall, resume from now instead of racing through skipped time.
+                    if (-remaining > frame.Duration) due = clock.Elapsed;
+                    await Task.Yield();
                 }
-                if (lastNeededBy[index] > index) decoded[index] = bitmap;
-                else bitmap.Dispose();
-                if (required >= 0 && required < index && lastNeededBy[required] <= index && decoded[required] is { } obsolete)
-                {
-                    obsolete.Dispose();
-                    decoded[required] = null;
-                }
-                // Browsers treat very short frame delays as 100 ms.
-                var duration = frames[index].Duration <= 10 ? 100 : frames[index].Duration;
-                result.Add(new Frame(avalonia, TimeSpan.FromMilliseconds(duration)));
             }
-            if (result.Count >= 2) return result;
-            foreach (var frame in result) frame.Bitmap.Dispose();
-            return null;
         }
-        catch
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception error)
         {
-            foreach (var frame in result) frame.Bitmap.Dispose();
-            throw;
+            AppLog.Write("QuickLook animation: " + error.Message);
+            if (!_disposed && !token.IsCancellationRequested) Fail();
         }
-        finally { foreach (var bitmap in decoded) bitmap?.Dispose(); }
+        finally
+        {
+            _image.Source = null;
+            _playbackStop = null;
+            animation.Dispose();
+            stop.Dispose();
+        }
     }
 
     private bool _disposed;
@@ -237,10 +195,9 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
     {
         if (_disposed) return;
         _disposed = true;
-        _animation?.Stop();
+        _playbackStop?.Cancel();
         _image.Source = null;
-        foreach (var bitmap in _bitmaps) bitmap.Dispose();
-        _bitmaps.Clear();
+        _still?.Dispose();
     }
 }
 

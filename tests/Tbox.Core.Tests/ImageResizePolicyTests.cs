@@ -6,6 +6,21 @@ namespace Tbox.Core.Tests;
 public sealed class ImageResizePolicyTests
 {
     [Theory]
+    [InlineData("photo.png", ImageOutputFormat.Webp, 16383)]
+    [InlineData("photo.WEBP", ImageOutputFormat.KeepOriginal, 16383)]
+    [InlineData("photo.webp", ImageOutputFormat.Png, 16384)]
+    [InlineData("photo.png", ImageOutputFormat.KeepOriginal, 16384)]
+    public void WebpLimitFollowsTheResolvedFormatAndPreservesAspectRatio(string file, ImageOutputFormat output, int limit)
+    {
+        var options = new ImageResizeOptions(ImageResizeMode.Dimensions, TargetWidth: 20000, OutputFormat: output);
+        Assert.Equal(new ImagePixelSize(limit, 8192), ImageResizePolicy.CalculateTargetSize(8, 4, options, file));
+        var tall = options with { TargetWidth = null, TargetHeight = 20000 };
+        Assert.Equal(new ImagePixelSize(8192, limit), ImageResizePolicy.CalculateTargetSize(4, 8, tall, file));
+        var scaled = options with { Mode = ImageResizeMode.Percentage, Percentage = 200 };
+        Assert.Equal(new ImagePixelSize(limit, 8192), ImageResizePolicy.CalculateTargetSize(10000, 5000, scaled, file));
+    }
+
+    [Theory]
     [InlineData("photo.png", true)]
     [InlineData("photo.JPG", true)]
     [InlineData("photo.jpeg", true)]
