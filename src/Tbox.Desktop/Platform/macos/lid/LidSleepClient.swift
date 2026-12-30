@@ -4,9 +4,9 @@ import ServiceManagement
 private let connectionLock = NSLock()
 private var connection: NSXPCConnection?
 
-private func resetConnection(_ expected: NSXPCConnection? = nil) {
+private func resetConnection(_ expected: NSXPCConnection?) {
     let stale: NSXPCConnection? = connectionLock.withLock {
-        if let expected, connection !== expected { return nil }
+        guard let expected, connection === expected else { return nil }
         let current = connection
         connection = nil
         return current
@@ -30,7 +30,8 @@ private func currentConnection() -> NSXPCConnection {
 
 private func sendApply(_ active: NSXPCConnection, _ hold: Bool, _ legacyChange: Bool) -> Int32 {
     let result = LidSleepReply()
-    guard let service = active.remoteObjectProxyWithErrorHandler({ _ in result.finish(-1) }) as? LidSleepService else { return -1 }
+    guard let service = active.remoteObjectProxyWithErrorHandler({ _ in result.finish(LidSleepReply.unavailable) }) as? LidSleepService
+    else { return LidSleepReply.unavailable }
     service.apply(hold, legacyChange: legacyChange, reply: result.finish)
     return result.wait()
 }
@@ -38,6 +39,11 @@ private func sendApply(_ active: NSXPCConnection, _ hold: Bool, _ legacyChange: 
 @_cdecl("tbox_lid_sleep_approved")
 public func lidSleepApproved() -> Int32 {
     SMAppService.daemon(plistName: lidSleepServicePlist).status == .enabled ? 1 : 0
+}
+
+@_cdecl("tbox_lid_sleep_open_settings")
+public func lidSleepOpenSettings() {
+    SMAppService.openSystemSettingsLoginItems()
 }
 
 @_cdecl("tbox_lid_sleep_request_approval")
@@ -61,7 +67,7 @@ public func lidSleepApply(_ hold: Int32, _ legacyChange: Int32) -> Int32 {
     let reused = connectionLock.withLock { connection != nil }
     var active = currentConnection()
     var status = sendApply(active, hold != 0, legacyChange != 0)
-    if status < 0 && reused {
+    if status == LidSleepReply.unavailable && reused {
         resetConnection(active)
         active = currentConnection()
         status = sendApply(active, hold != 0, legacyChange != 0)
@@ -72,18 +78,23 @@ public func lidSleepApply(_ hold: Int32, _ legacyChange: Int32) -> Int32 {
     return status
 }
 
-private final class LidSleepReply: @unchecked Sendable {
+final class LidSleepReply: @unchecked Sendable {
+    // The daemon returns -1 for a refused change. A missing reply says nothing about consent.
+    static let unavailable: Int32 = -2
     private let completed = DispatchSemaphore(value: 0)
     private let lock = NSLock()
-    private var status: Int32 = -1
+    private var status: Int32?
 
     func finish(_ result: Int32) {
-        lock.withLock { status = result }
-        completed.signal()
+        lock.withLock {
+            guard status == nil else { return }
+            status = result
+            completed.signal()
+        }
     }
 
-    func wait() -> Int32 {
-        guard completed.wait(timeout: .now() + 5) == .success else { return -1 }
-        return lock.withLock { status }
+    func wait(timeout: DispatchTime = .now() + 5) -> Int32 {
+        guard completed.wait(timeout: timeout) == .success else { return Self.unavailable }
+        return lock.withLock { status ?? Self.unavailable }
     }
 }

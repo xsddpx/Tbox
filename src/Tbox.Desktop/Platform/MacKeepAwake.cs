@@ -6,6 +6,7 @@ namespace Tbox.Desktop.Platform;
 internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
 {
     private const string HelperMarker = "/private/var/db/com.xsddpx.tbox.lid-sleep";
+    private const int ServiceUnavailable = -2; // LidSleepReply.unavailable
     private readonly string _legacyMarker = Path.Combine(stateDirectory, "keep-awake-sleep-disabled");
     private readonly SemaphoreSlim _sync = new(1, 1);
     private KeepAwakeRequest _applied = KeepAwakeRequest.None;
@@ -33,15 +34,16 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
             var needsRestore = legacyChange || File.Exists(HelperMarker);
             if (wantLid || needsRestore || _applied.Lid)
             {
-                if (NativeLidApproved() == 0)
+                if (await Task.Run(NativeLidApproved) == 0)
                 {
-                    _applied = _applied with { Lid = false };
-                    return new KeepAwakeResult(_applied, RequiresLidApproval: true);
+                    return Pending(LidServiceState.RequiresApproval);
                 }
 
                 var status = await Task.Run(() => NativeLidApply(wantLid ? 1 : 0, legacyChange ? 1 : 0));
+                if (status == ServiceUnavailable) return Pending(LidServiceState.Unavailable);
                 if (status < 0)
                 {
+                    _applied = _applied with { Lid = false };
                     var message = wantLid ? "后台组件未能开启合盖唤醒，请重试。" : "后台组件未能确认已恢复睡眠，请检查系统设置。";
                     return new KeepAwakeResult(_applied, message);
                 }
@@ -60,25 +62,33 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
         finally { _sync.Release(); }
     }
 
-    public async Task<string?> RestoreSystemSleepAsync()
+    private KeepAwakeResult Pending(LidServiceState state)
+    {
+        // No live connection means we cannot claim the lease, even if sleep is still disabled.
+        _applied = _applied with { Lid = false };
+        return new KeepAwakeResult(_applied, LidService: state);
+    }
+
+    public async Task<KeepAwakeResult> RestoreSystemSleepAsync()
     {
         await _sync.WaitAsync();
         try
         {
             var sleep = SystemSleep;
-            if (_disposed || sleep == SystemSleepStatus.Unknown) return "无法确认合盖睡眠状态，请重试。";
-            if (sleep == SystemSleepStatus.Normal) return null;
-            if (NativeLidApproved() == 0)
-                return RequestLidApproval() ?? "请在「登录项与扩展」中允许 Tbox 在后台运行，再点击恢复。";
+            if (_disposed || sleep == SystemSleepStatus.Unknown) return new(_applied, "无法确认合盖睡眠状态，请重试。");
+            if (sleep == SystemSleepStatus.Normal) return new(_applied);
+            if (await Task.Run(NativeLidApproved) == 0)
+                return new(_applied, RequestLidApproval() ?? "请在「登录项与扩展」中允许 Tbox 在后台运行，再点击恢复。");
 
             // Only an explicit user action may adopt an unmarked setting. The existing recovery
             // operation works with helpers still running from before an in-place upgrade.
             var status = await Task.Run(() => NativeLidApply(0, 1));
+            if (status == ServiceUnavailable) return Pending(LidServiceState.Unavailable);
             if (status != 0 || SystemSleep != SystemSleepStatus.Normal)
-                return "未能确认系统已允许睡眠，请检查后台权限后重试。";
+                return new(_applied, "未能确认系统已允许睡眠，请检查后台权限后重试。");
             _applied = _applied with { Lid = false };
             if (File.Exists(_legacyMarker)) ClearLegacyMarker();
-            return null;
+            return new(_applied);
         }
         finally { _sync.Release(); }
     }
@@ -94,6 +104,8 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
 
     public string? RequestLidApproval() =>
         NativeRequestLidApproval() == 0 ? null : "无法注册合盖唤醒后台组件。请从「应用程序」中打开 Tbox 后重试。";
+
+    public void OpenLidSettings() => NativeOpenLidSettings();
 
     public void Dispose()
     {
@@ -121,5 +133,6 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
     [DllImport("TboxNative", EntryPoint = "tbox_system_sleep_disabled")] private static extern int NativeSleepDisabled();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_approved")] private static extern int NativeLidApproved();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_request_approval")] private static extern int NativeRequestLidApproval();
+    [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_open_settings")] private static extern void NativeOpenLidSettings();
     [DllImport("TboxNative", EntryPoint = "tbox_lid_sleep_apply")] private static extern int NativeLidApply(int hold, int legacyChange);
 }
