@@ -116,6 +116,8 @@ bash scripts/install-macos.sh
 
 构建产物为 `TEMP/build.noindex/osx-arm64/Tbox.app`。打包脚本运行测试、构建、签名和验签，启动应用验证离线 OCR 与像素裁剪，再在 `artifacts/` 生成 ZIP 并登记哈希。安装脚本发现单份已有 Tbox 时沿用原路径，全新安装默认使用 `~/Applications/Tbox.app`。若系统和用户 Applications 目录各有一份，使用 `bash scripts/install-macos.sh --destination /Applications/Tbox.app`（或明确指定用户目录中的副本）选择要升级的实例。脚本先显示目标路径，覆盖前检查同一签名身份。升级后的权限检查见 [权限升级验证](macos-permission-upgrade-verification.md)。
 
+在装有正式版的 Mac 上，交互验收从固定安装位置启动。同一标识符的临时应用副本可能被系统记为登录项或合盖组件的来源。测试结束后只清理本轮副本，检查登录项、实际进程路径和合盖服务。若 `launchctl print system/com.xsddpx.tbox.lid-sleep` 持续报告启动失败，先核对签名和路径。经用户同意，先另存临时素材，再在系统设置的登录项中关闭并重新开启 Tbox 后台活动，重新打开已安装的应用。分别核对开关、`pmset -g` 的 `SleepDisabled` 和恢复记录。旧版服务仍在正常运行时无需重置授权。
+
 媒体检查使用合成视频。准备好媒体运行库后运行以下命令。
 
 ```sh

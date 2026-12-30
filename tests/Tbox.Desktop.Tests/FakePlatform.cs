@@ -168,17 +168,24 @@ internal sealed class FakeKeepAwake : IKeepAwake
     // Lets a test observe the state while a password prompt is open.
     public TaskCompletionSource? Authorization { get; set; }
     public bool RequiresLidApproval { get; set; }
+    public bool LidServiceUnavailable { get; set; }
+    public bool HasRecoveryMarker { get; set; }
     public int ApprovalRequests { get; private set; }
+    public int OpenSettingsRequests { get; private set; }
     public SystemSleepStatus SystemSleep { get; set; }
     public int RestoreRequests { get; private set; }
     public string? RestoreError { get; set; }
 
-    public Task<string?> RestoreSystemSleepAsync()
+    public Task<KeepAwakeResult> RestoreSystemSleepAsync()
     {
         RestoreRequests++;
+        if (LidServiceUnavailable)
+            return Task.FromResult(new KeepAwakeResult(Applied, LidService: LidServiceState.Unavailable));
         if (RestoreError is null) SystemSleep = SystemSleepStatus.Normal;
-        return Task.FromResult(RestoreError);
+        return Task.FromResult(new KeepAwakeResult(Applied, RestoreError));
     }
+
+    public void OpenLidSettings() => OpenSettingsRequests++;
 
     public string? RequestLidApproval()
     {
@@ -194,9 +201,25 @@ internal sealed class FakeKeepAwake : IKeepAwake
         Requests.Add(request);
         if (request.Lid != Applied.Lid && Authorization is { } pending) await pending.Task;
         if (request.System && RefuseSystem) return new KeepAwakeResult(Applied = KeepAwakeRequest.None, "系统拒绝保持唤醒。");
-        if (request.Lid && RequiresLidApproval)
-            return new KeepAwakeResult(Applied = request with { Lid = false }, RequiresLidApproval: true);
+        if (request.Lid || Applied.Lid || HasRecoveryMarker)
+        {
+            if (RequiresLidApproval)
+                return new KeepAwakeResult(Applied = request with { Lid = false }, LidService: LidServiceState.RequiresApproval);
+            if (LidServiceUnavailable)
+                return new KeepAwakeResult(Applied = request with { Lid = false }, LidService: LidServiceState.Unavailable);
+            if (!request.Lid && HasRecoveryMarker)
+            {
+                HasRecoveryMarker = false;
+                SystemSleep = SystemSleepStatus.Normal;
+            }
+        }
         var lid = request.Lid && !RefuseLid;
+        if (lid && LidNeedsAuthorization && SystemSleep == SystemSleepStatus.Normal &&
+            (!Applied.Lid || Applied.Display == request.Display))
+        {
+            HasRecoveryMarker = true;
+            SystemSleep = SystemSleepStatus.Disabled;
+        }
         Applied = request with { Lid = lid };
         return new KeepAwakeResult(Applied, request.Lid && !lid ? "已取消授权，合上盖子时仍会睡眠。" : null);
     }

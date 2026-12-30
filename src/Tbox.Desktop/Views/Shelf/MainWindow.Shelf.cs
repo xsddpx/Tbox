@@ -283,6 +283,7 @@ public sealed partial class MainWindow
         _shellReleased = true;
         if (_ssh is not null) _ssh.Changed -= OnDeviceChanged;
         _noticeTimer.Stop();
+        _lidMonitor.Stop();
         _bar?.Close();
         Shelf.Dispose();
     }

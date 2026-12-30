@@ -81,7 +81,7 @@ public sealed class DesktopController : IDisposable
     // What the system currently grants for keep awake; the settings hold what the user asked for.
     public KeepAwakeRequest KeepAwake { get; private set; } = KeepAwakeRequest.None;
     public bool KeepAwakeAuthorizing { get; private set; }
-    public bool KeepAwakeRequiresLidApproval { get; private set; }
+    public LidServiceState KeepAwakeLidService { get; private set; }
     public bool KeepAwakeHasLid => _keepAwake.HasLid;
     public bool KeepAwakeLidNeedsAuthorization => _keepAwake.LidNeedsAuthorization;
     public SystemSleepStatus SystemSleep => _keepAwake.SystemSleep;
@@ -1179,20 +1179,23 @@ public sealed class DesktopController : IDisposable
     // Separate from _moduleChanges: a macOS password prompt can stay open while other settings change.
     private readonly SemaphoreSlim _keepAwakeChanges = new(1);
 
-    public Task RefreshKeepAwakeApprovalAsync() => KeepAwakeRequiresLidApproval ? ApplyKeepAwakeAsync() : Task.CompletedTask;
+    public Task RefreshKeepAwakeApprovalAsync() =>
+        !IsQuitting && !KeepAwakeAuthorizing && KeepAwakeLidService != LidServiceState.Ready
+            ? ApplyKeepAwakeAsync() : Task.CompletedTask;
 
     public async Task RestoreSystemSleepAsync()
     {
         await _keepAwakeChanges.WaitAsync(_stop.Token);
         try
         {
-            if (IsQuitting || KeepAwakeRequest.From(_settings).Lid || SystemSleep != SystemSleepStatus.Disabled) return;
+            if (IsQuitting || KeepAwakeLidService != LidServiceState.Ready ||
+                KeepAwakeRequest.From(_settings).Lid || SystemSleep != SystemSleepStatus.Disabled) return;
             KeepAwakeAuthorizing = true;
             Main.Refresh();
-            var error = await _keepAwake.RestoreSystemSleepAsync();
-            if (error == null && SystemSleep == SystemSleepStatus.Normal)
-                KeepAwake = KeepAwake with { Lid = false };
-            Main.SetStatus(error ?? "");
+            var result = await _keepAwake.RestoreSystemSleepAsync();
+            KeepAwakeLidService = result.LidService;
+            KeepAwake = result.Applied;
+            Main.SetStatus(result.Message ?? "");
         }
         finally
         {
@@ -1204,7 +1207,12 @@ public sealed class DesktopController : IDisposable
 
     public async Task RequestKeepAwakeApprovalAsync()
     {
-        if (!KeepAwakeRequiresLidApproval) return;
+        if (IsQuitting || KeepAwakeAuthorizing || KeepAwakeLidService == LidServiceState.Ready) return;
+        if (KeepAwakeLidService == LidServiceState.Unavailable)
+        {
+            _keepAwake.OpenLidSettings();
+            return;
+        }
         if (_keepAwake.RequestLidApproval() is { } error) Main.SetStatus(error);
         else await ApplyKeepAwakeAsync();
     }
@@ -1216,17 +1224,20 @@ public sealed class DesktopController : IDisposable
         {
             var request = KeepAwakeRequest.From(_settings);
             if (!_keepAwake.HasLid) request = request with { Lid = false };
-            KeepAwakeAuthorizing = _keepAwake.LidNeedsAuthorization && request.Lid != KeepAwake.Lid;
+            KeepAwakeAuthorizing = _keepAwake.LidNeedsAuthorization &&
+                (request.Lid != KeepAwake.Lid || KeepAwakeLidService != LidServiceState.Ready ||
+                 request.Lid && SystemSleep != SystemSleepStatus.Disabled);
             if (KeepAwakeAuthorizing) Main.Refresh();
             KeepAwakeResult result;
             try { result = await _keepAwake.ApplyAsync(request); }
             finally { KeepAwakeAuthorizing = false; }
             KeepAwake = result.Applied;
-            KeepAwakeRequiresLidApproval = result.RequiresLidApproval;
+            KeepAwakeLidService = result.LidService;
             if (result.Message is { } message) Main.SetStatus(message);
-            // Keep the saved preference while approval is pending. A denied system request still switches off.
+            // Pending approval or a lost connection is not a rejection of the user's preference.
             var refusedSystem = request.System && !result.Applied.System;
-            var refusedLid = request.System && result.Applied.System && request.Lid && !result.Applied.Lid && !result.RequiresLidApproval;
+            var refusedLid = request.System && result.Applied.System && request.Lid && !result.Applied.Lid &&
+                result.LidService == LidServiceState.Ready;
             if ((refusedSystem || refusedLid) && SettingsLoadWarning is null)
             {
                 try

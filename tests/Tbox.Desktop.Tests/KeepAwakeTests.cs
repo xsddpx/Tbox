@@ -117,13 +117,7 @@ public sealed class KeepAwakeTests
             scope.Main.Width = width;
             Layout(scope.Main);
             Assert.InRange(restore.TranslatePoint(default, scope.Main)!.Value.X, 0, width - restore.Bounds.Width);
-            if (Environment.GetEnvironmentVariable("TBOX_UI_PREVIEWS") is { Length: > 0 } directory)
-            {
-                Directory.CreateDirectory(directory);
-                using var preview = new Avalonia.Media.Imaging.RenderTargetBitmap(new PixelSize(width, (int)scope.Main.Bounds.Height), new Vector(96, 96));
-                preview.Render(scope.Main);
-                preview.Save(Path.Combine(directory, $"sleep-recovery-{width}.png"));
-            }
+            SavePreview(scope.Main, $"sleep-recovery-{width}");
         }
         scope.Main.Navigate(MainPage.Capture);
         awake.SystemSleep = SystemSleepStatus.Unknown;
@@ -222,7 +216,7 @@ public sealed class KeepAwakeTests
         using var scope = new Scope(platform);
         await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
         scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
-        Assert.True(scope.Controller.KeepAwakeRequiresLidApproval);
+        Assert.Equal(LidServiceState.RequiresApproval, scope.Controller.KeepAwakeLidService);
         Assert.Equal(new KeepAwakeRequest(true, true, false), platform.KeepAwake.Applied);
         Assert.True((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
         Assert.Equal(0, platform.KeepAwake.ApprovalRequests);
@@ -237,7 +231,7 @@ public sealed class KeepAwakeTests
         platform.KeepAwake.RequiresLidApproval = false;
         await scope.Controller.RefreshKeepAwakeApprovalAsync();
         Layout(scope.Main);
-        Assert.False(scope.Controller.KeepAwakeRequiresLidApproval);
+        Assert.Equal(LidServiceState.Ready, scope.Controller.KeepAwakeLidService);
         Assert.True(platform.KeepAwake.Applied.Lid);
         Assert.False(approval.IsEffectivelyVisible);
 
@@ -245,6 +239,179 @@ public sealed class KeepAwakeTests
         Assert.Equal(KeepAwakeRequest.None, platform.KeepAwake.Applied);
         Assert.Equal(1, platform.KeepAwake.ApprovalRequests);
         Assert.True((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
+    }
+
+    [AvaloniaFact]
+    public async Task LosingAnApprovedServiceKeepsTheChoiceAndRetriesOnceOnReturnWithoutRequestingApproval()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true, LidServiceUnavailable = true } });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        var lid = Switch(scope.Main, "合上盖子时保持唤醒");
+        lid.IsChecked = true;
+        await WaitAsync(() => scope.Controller.KeepAwakeLidService == LidServiceState.Unavailable);
+        Layout(scope.Main);
+        Assert.True((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
+        Assert.Equal(new KeepAwakeRequest(true, true, false), awake.Applied);
+        Assert.False(lid.IsChecked);
+        Assert.Contains("合盖组件未连接", Texts(scope.Main));
+        Assert.Contains("合盖唤醒尚未开启", Texts(scope.Main));
+        Assert.Contains(Texts(scope.Main), text => text?.Contains("请先另存临时素材") == true);
+        Assert.DoesNotContain("合盖唤醒待授权", Texts(scope.Main));
+        var settings = VisibleButton(scope.Main, "前往系统设置");
+        var cancel = VisibleButton(scope.Main, "取消开启");
+        foreach (var width in new[] { 680, 800, 1280 })
+        {
+            scope.Main.Width = width;
+            Layout(scope.Main);
+            foreach (var control in new Control[] { settings, cancel, lid })
+                Assert.InRange(control.TranslatePoint(default, scope.Main)!.Value.X, 0, width - control.Bounds.Width);
+        }
+
+        settings.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(1, awake.OpenSettingsRequests);
+        Assert.Equal(0, awake.ApprovalRequests);
+        awake.LidServiceUnavailable = false;
+        awake.Authorization = new();
+        var count = awake.Requests.Count;
+        var retry = scope.Controller.RefreshKeepAwakeApprovalAsync();
+        Assert.True(scope.Controller.KeepAwakeAuthorizing);
+        Assert.False(cancel.IsEffectivelyEnabled);
+        var second = scope.Controller.RefreshKeepAwakeApprovalAsync();
+        awake.Authorization.SetResult();
+        await Task.WhenAll(retry, second); Layout(scope.Main);
+        Assert.Equal(count + 1, awake.Requests.Count);
+        Assert.True(awake.Applied.Lid);
+        Assert.True(lid.IsChecked);
+        Assert.False(cancel.IsEffectivelyVisible);
+        Assert.False(settings.IsEffectivelyVisible);
+        Assert.DoesNotContain("合盖组件未连接", Texts(scope.Main));
+    }
+
+    [AvaloniaFact]
+    public async Task CancellingAPendingChoiceDoesNotResumeLidWakeWhenTheServiceReturns()
+    {
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true, LidServiceUnavailable = true } });
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        var awake = scope.Platform.KeepAwake;
+        SavePreview(scope.Main, "lid-unavailable");
+        awake.SystemSleep = SystemSleepStatus.Unknown;
+        await scope.Controller.SetKeepAwakeDisplayAsync(false); Layout(scope.Main);
+        Assert.Contains("无法确认合盖睡眠状态", Texts(scope.Main));
+        Assert.False(awake.Applied.Display);
+        VisibleButton(scope.Main, "取消开启").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        await WaitAsync(() => !scope.Controller.Settings.KeepAwakeLidClosed);
+        awake.LidServiceUnavailable = false;
+        await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
+        Assert.False((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
+        Assert.Equal(new KeepAwakeRequest(true, false, false), awake.Applied);
+        Assert.Equal(0, awake.RestoreRequests);
+        Assert.Equal(0, awake.ApprovalRequests);
+    }
+
+    [AvaloniaFact]
+    public async Task AnExternalSleepChangeClearsTheLiveIndicatorWithoutReassertingUntilTheUserRetries()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true } });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        var lid = Switch(scope.Main, "合上盖子时保持唤醒");
+        Assert.True(lid.IsChecked);
+        Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
+
+        awake.SystemSleep = SystemSleepStatus.Normal;
+        scope.Main.Navigate(MainPage.Tools);
+        scope.Main.Navigate(MainPage.KeepAwake);
+        await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
+        Assert.Single(awake.Requests);
+        Assert.True((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
+        Assert.False(lid.IsChecked);
+        Assert.True(lid.IsEffectivelyEnabled);
+        Assert.Contains("系统已允许合盖睡眠", Texts(scope.Main));
+        Assert.DoesNotContain(Texts(scope.Main), t => t?.Contains("合盖不睡眠") == true);
+        Assert.DoesNotContain("前往系统设置", Texts(scope.Main));
+        await scope.Controller.SetKeepAwakeDisplayAsync(false); Layout(scope.Main);
+        Assert.Equal(SystemSleepStatus.Normal, awake.SystemSleep);
+        Assert.False(lid.IsChecked);
+        Assert.True(VisibleButton(scope.Main, "取消开启").IsEffectivelyEnabled);
+
+        awake.SystemSleep = SystemSleepStatus.Unknown;
+        scope.Main.Refresh(); Layout(scope.Main);
+        Assert.Contains("无法确认合盖睡眠状态", Texts(scope.Main));
+        Assert.False(lid.IsChecked);
+        Assert.Equal(0, awake.RestoreRequests);
+        awake.SystemSleep = SystemSleepStatus.Normal;
+        scope.Main.Refresh(); Layout(scope.Main);
+        lid.IsChecked = true;
+        await WaitAsync(() => awake.SystemSleep == SystemSleepStatus.Disabled);
+        Layout(scope.Main);
+        Assert.True(lid.IsChecked);
+        Assert.Contains("已开启 · 合盖不睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("取消开启", Texts(scope.Main));
+        Assert.Equal(0, awake.ApprovalRequests);
+    }
+
+    [AvaloniaFact]
+    public async Task UnreachableServiceWithARecoveryMarkerWarnsUntilOnlyTheOwnedChangeIsUndone()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform
+        {
+            KeepAwake =
+            { LidNeedsAuthorization = true, SystemSleep = SystemSleepStatus.Disabled, HasRecoveryMarker = true, LidServiceUnavailable = true }
+        });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); scope.Main.Width = 680; Layout(scope.Main);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        Assert.Contains("合盖组件未连接", Texts(scope.Main));
+        Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("取消开启", Texts(scope.Main));
+        SavePreview(scope.Main, "lid-recovery-680");
+        await scope.Controller.RestoreSystemSleepAsync();
+        await scope.Controller.SetKeepAwakeLidAsync(true);
+        Layout(scope.Main);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        Assert.False(Switch(scope.Main, "合上盖子时保持唤醒").IsChecked);
+        Assert.True(VisibleButton(scope.Main, "取消开启").IsEffectivelyEnabled);
+        await scope.Controller.SetKeepAwakeAsync(false);
+        Assert.True(awake.HasRecoveryMarker);
+        Assert.True(VisibleButton(scope.Main, "前往系统设置").IsEffectivelyEnabled);
+        Assert.False(Switch(scope.Main, "合上盖子时保持唤醒").IsEffectivelyEnabled);
+        awake.LidServiceUnavailable = false;
+        await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
+        Assert.False(awake.HasRecoveryMarker);
+        Assert.Equal(0, awake.RestoreRequests);
+        Assert.Equal(0, awake.ApprovalRequests);
+        Assert.Contains("电脑会按系统设置睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("合盖组件未连接", Texts(scope.Main));
+    }
+
+    [AvaloniaFact]
+    public async Task ReturningFromSettingsNeverReplaysAnExplicitGlobalRestore()
+    {
+        using var scope = new Scope(new FakePlatform
+        {
+            KeepAwake =
+            { LidNeedsAuthorization = true, SystemSleep = SystemSleepStatus.Disabled, LidServiceUnavailable = true }
+        });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings());
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        await scope.Controller.RestoreSystemSleepAsync(); Layout(scope.Main);
+        Assert.Equal(LidServiceState.Unavailable, scope.Controller.KeepAwakeLidService);
+        Assert.Contains("系统仍禁止合盖睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
+        awake.LidServiceUnavailable = false;
+        await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
+        Assert.Equal(1, awake.RestoreRequests);
+        Assert.Equal(SystemSleepStatus.Disabled, awake.SystemSleep);
+        Assert.True(VisibleButton(scope.Main, "恢复系统睡眠").IsEffectivelyEnabled);
     }
 
     [AvaloniaFact]
@@ -301,6 +468,19 @@ public sealed class KeepAwakeTests
 
     private static ToggleSwitch Switch(MainWindow window, string name) =>
         Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToggleSwitch>(), t => AutomationProperties.GetName(t) == name);
+
+    private static Button VisibleButton(MainWindow window, string name) =>
+        Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), b => b.IsEffectivelyVisible && Equals(b.Content, name));
+
+    private static void SavePreview(Window window, string name)
+    {
+        if (Environment.GetEnvironmentVariable("TBOX_UI_PREVIEWS") is not { Length: > 0 } directory) return;
+        Directory.CreateDirectory(directory);
+        using var preview = new Avalonia.Media.Imaging.RenderTargetBitmap(
+            new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height), new Vector(96, 96));
+        preview.Render(window);
+        preview.Save(Path.Combine(directory, name + ".png"));
+    }
 
     private static void Layout(Window window) { window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout(); }
 
