@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using Tbox.Core;
@@ -79,6 +81,14 @@ internal static class SmokeTest
     {
         if (!main.ToolsOpen || main.CurrentPage != MainPage.Shelf)
             throw new InvalidOperationException("工具搜索未保留暂存台。");
+        var header = main.GetVisualDescendants().OfType<Views.ShelfHeader>().Single();
+        var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+        var favorites = main.Tools.Favorites().Select(t => t.Title).ToArray();
+        var expected = favorites.Take(buttons.Length - 4).Prepend("暂存台").Concat(["全部工具", "设置", "收起为浮动工具条"]);
+        if (!buttons.Select(AutomationProperties.GetName).SequenceEqual(expected) ||
+            (favorites.Length > 0 && buttons.Length == 4) ||
+            buttons.Any(b => b.Content is not Views.LineIcon || ToolTip.GetTip(b) is null))
+            throw new InvalidOperationException("顶部图标和已选快捷方式不一致。");
         main.RunTool(ShelfAction.Resize);
         main.UpdateLayout();
         if (main.ToolsOpen || main.CurrentPage != MainPage.ImageResizer)

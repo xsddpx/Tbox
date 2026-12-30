@@ -21,7 +21,7 @@ internal sealed partial class ShelfView
         var items = Session.Items.Where(item => _choosing is null || Supports(item, _choosing.Value)).ToList();
         var pages = Math.Max(1, (items.Count + PageSize - 1) / PageSize);
         _page = Math.Clamp(_page, 0, pages - 1);
-        var title = _choosing is { } op ? $"选择素材 · {ShelfTools.Get(op).Title}" : $"暂存台  /  {items.Count}";
+        var title = _choosing is { } op ? $"选择素材 · {ShelfTools.Get(op).Title}" : $"{ShelfTools.Get(ShelfAction.Library).Title}  /  {items.Count}";
         var tools = Row();
         var multi = _choosing is null;
         if (multi)
@@ -308,7 +308,7 @@ internal sealed partial class ShelfView
         Shortcut("复制素材", command + "C");
         Shortcut("另存为", command + "S");
         Shortcut("移除当前素材", "Delete");
-        Shortcut("网格全选", command + "A");
+        Shortcut("全选素材", command + "A");
         Shortcut("撤销移除", command + "Z");
         Shortcut("收起或返回", "Esc");
         Shortcut("截图", ShortcutLabels.Capture, MainPage.Capture);

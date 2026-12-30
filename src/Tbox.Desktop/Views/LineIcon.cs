@@ -9,7 +9,7 @@ internal enum IconKind
     Back, Settings, Folder, Capture, Pin, Ocr, Chevron, Record, Long, Eye, EyeOff, Jump, Gear, Copy, Model, Translate, Grip,
     Rectangle, Ellipse, Line, Polyline, Arrow, Number, Pen, Highlighter, Mosaic, Text, Eraser,
     Undo, Redo, Save, Close, Check, FullScreen, Play, Pause, Stop, Minus, Plus, More, Update, Help, Keyboard, Theme, Startup, Bell, Info, Warn, Sliders, Image, Speaker, Mute,
-    QuickLook, OpenFile, Unpin, File,
+    QuickLook, OpenFile, Unpin, File, Clipboard, WindowTopmost, ContactSheet, Library,
     Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Favorite, History, Left, Collapse, Expand, FolderAdd
 }
 
@@ -28,6 +28,10 @@ internal sealed class LineIcon : Control
         {
             IconKind.Stack => "M2 7L12 2L22 7L12 12Z M2 12L12 17L22 12 M2 17L12 22L22 17",
             IconKind.Grid => "M3 3H10V10H3Z M14 3H21V10H14Z M3 14H10V21H3Z M14 14H21V21H14Z",
+            IconKind.Library => "M3 7H17V21H3Z M7 3H21V17 M3 16L8 11L12 15L14 13L17 16",
+            IconKind.ContactSheet => "M2 5H22V19H2Z M2 12H22 M8.7 5V19 M15.3 5V19",
+            IconKind.Clipboard => "M8 5H5V21H19V5H16 M8 3H16V7H8Z M8 12H16 M8 16H13",
+            IconKind.WindowTopmost => "M3 4H21V20H3Z M3 8H21 M12 17V11 M9 14L12 11L15 14",
             IconKind.Cut => "M8 6A3 3 0 1 1 2 6A3 3 0 1 1 8 6 M8 18A3 3 0 1 1 2 18A3 3 0 1 1 8 18 M7 8L20 20 M7 16L20 4",
             IconKind.Convert => "M4 12Q4 4 12 4H18 M15 1L18 4L15 7 M20 12Q20 20 12 20H6 M9 17L6 20L9 23 M10 9L15 12L10 15Z",
             IconKind.Search => "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21",

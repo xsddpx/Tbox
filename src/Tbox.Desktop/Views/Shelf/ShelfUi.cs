@@ -1,8 +1,10 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Tbox.Desktop.Models;
 
 namespace Tbox.Desktop.Views;
 
@@ -52,24 +54,32 @@ internal static class ShelfUi
         Margin = new Thickness(4, 0)
     };
 
+    internal const double ToolbarSize = 36;
+    internal static SurfaceButton ToolbarButton(string name, IconKind icon, Action click)
+    {
+        var button = Button(name, icon, click, false, iconSize: 20);
+        button.Width = button.Height = ToolbarSize;
+        return button;
+    }
+
     internal static SurfaceButton Button(string name, IconKind icon, Action click, bool label = true,
-        bool primary = false, bool raised = false, bool stacked = false, string? caption = null)
+        bool primary = false, bool raised = false, bool stacked = false, string? caption = null, double? iconSize = null)
     {
         var color = primary ? OnLime : label ? Text : Muted;
-        var glyph = Glyph(icon, stacked ? 22 : 18, color);
-        var content = new StackPanel
-        {
-            Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal,
-            Spacing = stacked ? 5 : 7,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Children = { glyph }
-        };
+        var glyph = Glyph(icon, iconSize ?? (stacked ? 22 : 18), color);
+        Control content = glyph;
         if (label)
         {
             var title = Label(caption ?? name, 13, color, primary);
             title.HorizontalAlignment = HorizontalAlignment.Center;
-            content.Children.Add(title);
+            content = new StackPanel
+            {
+                Orientation = stacked ? Orientation.Vertical : Orientation.Horizontal,
+                Spacing = stacked ? 5 : 7,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children = { glyph, title }
+            };
         }
         var button = new SurfaceButton(name, click)
         {
@@ -101,6 +111,52 @@ internal static class ShelfUi
     {
         Grid.SetRow(control, row); Grid.SetColumn(control, column);
         return control;
+    }
+}
+
+// The header and the compact floating bar share icon size, hit area, state and spoken hints.
+internal sealed class ShelfShortcut : Grid
+{
+    internal ShelfTool? Tool { get; }
+    private readonly SurfaceButton _button;
+    private readonly Border _activity = new()
+    {
+        Background = ShelfUi.Lime, Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
+        Margin = new Thickness(0, 2, 1, 0), IsVisible = false, IsHitTestVisible = false
+    };
+    private readonly Border _underline = new()
+    {
+        Height = 2, Background = ShelfUi.Lime, CornerRadius = new CornerRadius(1),
+        Margin = new Thickness(6, 0), VerticalAlignment = VerticalAlignment.Bottom,
+        IsVisible = false, IsHitTestVisible = false
+    };
+
+    internal ShelfShortcut(string name, IconKind icon, Action run, ShelfTool? tool = null)
+    {
+        Tool = tool;
+        _button = ShelfUi.ToolbarButton(name, icon, run);
+        _button.VerticalAlignment = VerticalAlignment.Center;
+        Children.Add(_button);
+        Children.Add(_underline);
+        Children.Add(_activity);
+    }
+
+    internal void Select(bool selected)
+    {
+        _underline.IsVisible = selected;
+        ((LineIcon)_button.Content!).Stroke = selected ? ShelfUi.Lime : ShelfUi.Muted;
+    }
+
+    internal void Update(bool captureEnabled, IReadOnlyDictionary<MainPage, string> activities)
+    {
+        if (Tool is null) return;
+        var activity = Tool.Page is { } page ? activities.GetValueOrDefault(page) : null;
+        var hint = Tool.Hint(captureEnabled, activity);
+        _button.Opacity = Tool.RequiresCapture && !captureEnabled ? .55 : 1;
+        _activity.IsVisible = activity is not null;
+        ToolTip.SetTip(_button, hint);
+        AutomationProperties.SetHelpText(_button, hint);
     }
 }
 
