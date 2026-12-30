@@ -26,9 +26,11 @@ internal sealed class ShelfToolPicker : UserControl
         VerticalContentAlignment = VerticalAlignment.Center,
         MinHeight = 38
     };
-    private readonly StackPanel _list = new() { Spacing = 5, Margin = new Thickness(0, 0, 8, 6) };
+    private readonly StackPanel _list = new() { Spacing = 2, Margin = new Thickness(0, 0, 8, 3) };
     private readonly ScrollViewer _scroll;
-    private readonly List<(ShelfTool Tool, Border Host)> _buttons = [];
+    private readonly SurfaceButton _more;
+    private readonly List<(ShelfTool Tool, Border Host, SurfaceButton Entry, LineIcon Icon)> _buttons = [];
+    private bool _showActions;
     private int _active;
     private string? _lastContent;
 
@@ -58,8 +60,19 @@ internal sealed class ShelfToolPicker : UserControl
             }
         };
         _scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _list };
-        var note = Label("点星标可把工具放到最前。顶部最多显示 3 个收藏，截图、录屏和设置单独保留。", 12, Muted);
-        note.Margin = new Thickness(0, 8, 0, 0);
+        _more = new SurfaceButton("更多操作", () =>
+        {
+            _showActions = !_showActions;
+            _scroll.Offset = default;
+            Refresh();
+            _search.Focus();
+        }) { Padding = new Thickness(9, 4), CornerRadius = new CornerRadius(8), MinHeight = 32 };
+        var footer = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"),
+            Margin = new Thickness(4, 4, 0, 0),
+            Children = { Label("点星标添加或移除快捷方式，拖动顶部图标排序", 12, Muted), At(_more, column: 1) }
+        };
         var shade = new Border { Background = Brush.Parse("#93090911") };
         shade.PointerPressed += (_, e) =>
         {
@@ -79,7 +92,7 @@ internal sealed class ShelfToolPicker : UserControl
             Child = new Grid
             {
                 RowDefinitions = new("Auto,*,Auto"),
-                Children = { header, At(_scroll, 1), At(note, 2) }
+                Children = { header, At(_scroll, 1), At(footer, 2) }
             }
         };
         HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -91,11 +104,12 @@ internal sealed class ShelfToolPicker : UserControl
     public IEnumerable<ShelfTool> Favorites()
     {
         foreach (var id in ShelfTools.FavoriteIds(_controller.Settings.FavoriteTools))
-            if (_tools.FirstOrDefault(t => t.Action.ToString() == id) is { } tool) yield return tool;
+            if (_tools.FirstOrDefault(t => t.Action.ToString() == id) is { CanFavorite: true } tool) yield return tool;
     }
 
     internal void Open()
     {
+        _showActions = false;
         _search.Text = "";
         _lastContent = null;
         _scroll.Offset = default;
@@ -108,52 +122,63 @@ internal sealed class ShelfToolPicker : UserControl
         var query = _search.Text?.Trim() ?? "";
         var favorites = Favorites().ToArray();
         var enabled = _controller.Settings.ScreenPasteEnabled;
-        var key = query + "|" + enabled + "|" + string.Join(',', favorites.Select(t => t.Action))
+        var key = query + "|" + _showActions + "|" + enabled + "|" + string.Join(',', favorites.Select(t => t.Action))
             + "|" + string.Join(',', _tools.Select(t => _owner.Attention(t.Page)));
         if (_lastContent == key) return;
         _lastContent = key;
         var offset = _scroll.Offset;
         _active = 0; _buttons.Clear(); _list.Children.Clear();
-        var matches = _tools.Where(t => t.Matches(query));
+        _more.IsVisible = query.Length == 0;
+        var moreTitle = _showActions ? "返回工具" : "更多操作";
+        AutomationProperties.SetName(_more, moreTitle);
+        ToolTip.SetTip(_more, moreTitle);
+        _more.Content = _showActions ? Row(Glyph(IconKind.Back, 16), Label(moreTitle)) : Row(Label(moreTitle), Glyph(IconKind.Chevron, 16));
         if (query.Length > 0)
-            Group("搜索结果", matches.OrderByDescending(t => t.Title.Equals(query, StringComparison.OrdinalIgnoreCase))
+            Group("搜索结果", _tools.Where(t => t.Matches(query)).OrderByDescending(t => t.Title.Equals(query, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(t => t.Title.StartsWith(query, StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(favorites.Contains));
         else
         {
-            if (favorites.Length > 0) Group("收藏", favorites);
-            foreach (var group in matches.Except(favorites).GroupBy(t => t.Category)) Group(group.Key, group);
+            if (!_showActions && favorites.Length > 0) Group("快捷方式", favorites);
+            var items = _showActions ? _tools.Where(t => !t.InDirectory) : _tools.Where(t => t.InDirectory).Except(favorites);
+            foreach (var group in items.GroupBy(t => t.Category)) Group(group.Key, group);
         }
         if (_buttons.Count == 0) _list.Children.Add(Label("没有匹配的工具", 14, Muted));
         _scroll.Offset = query.Length == 0 ? offset : default;
+        UpdateActivityHints(_owner.Activities());
         Highlight(false);
 
         void Group(string name, IEnumerable<ShelfTool> tools)
         {
             var section = Label(name, 12, Muted);
-            section.Margin = new Thickness(4, 6, 0, 0);
+            section.Margin = new Thickness(4, 5, 0, 0);
             var grid = new UniformGrid { Columns = 3 };
             foreach (var tool in tools)
             {
                 var favorite = favorites.Contains(tool);
-                var star = Button((favorite ? "取消收藏" : "收藏") + tool.Title, IconKind.Star,
-                    () => _controller.Run(() => _controller.ToggleFavoriteToolAsync(tool.Action)), false);
-                star.Content = Glyph(favorite ? IconKind.Favorite : IconKind.Star, 15, favorite ? Lime : Muted);
+                var icon = Glyph(tool.Icon, 20, Muted);
+                var content = Row(icon, Label(tool.Title));
                 var entry = new SurfaceButton(tool.Title, () => _owner.RunTool(tool.Action))
                 {
                     Padding = new Thickness(8, 7, 0, 7),
                     CornerRadius = new CornerRadius(9),
-                    Content = Row(Glyph(tool.Icon, 17, Muted), Label(tool.Title))
+                    Content = content
                 };
                 entry.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
                 entry.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.ActiveSurface);
-                star.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
-                if (tool.RequiresCapture && !enabled)
+                var cell = new Grid { ColumnDefinitions = new("*,Auto"), Children = { entry } };
+                if (tool.CanFavorite)
                 {
-                    ToolTip.SetTip(entry, ShelfTool.EnableHint);
-                    entry.Content = Row(Glyph(tool.Icon, 17, Muted), Label(tool.Title), Label("已关", 12, Muted));
+                    var star = Button((favorite ? "取消收藏" : "收藏") + tool.Title, IconKind.Star,
+                        () => _controller.Run(() => _controller.ToggleFavoriteToolAsync(tool.Action)), false);
+                    ToolTip.SetTip(star, (favorite ? "从快捷栏移除" : "加入快捷栏") + " · " + tool.Title);
+                    star.Content = Glyph(favorite ? IconKind.Favorite : IconKind.Star, 15, favorite ? Lime : Muted);
+                    star.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
+                    cell.Children.Add(At(star, column: 1));
                 }
-                if (_owner.Attention(tool.Page) is { } attention && entry.Content is StackPanel content)
+                if (tool.RequiresCapture && !enabled)
+                    content.Children.Add(Label("已关", 12, Muted));
+                if (_owner.Attention(tool.Page) is { } attention)
                     content.Children.Add(new Border { Width = 6, Height = 6, Background = Brush.Parse(attention), CornerRadius = new CornerRadius(3) });
                 var host = new Border
                 {
@@ -163,14 +188,27 @@ internal sealed class ShelfToolPicker : UserControl
                     BorderBrush = Brushes.Transparent,
                     BorderThickness = new Thickness(1),
                     Padding = new Thickness(1),
-                    Child = new Grid { ColumnDefinitions = new("*,Auto"), Children = { entry, At(star, column: 1) } }
+                    Child = cell
                 };
                 grid.Children.Add(host);
-                _buttons.Add((tool, host));
+                _buttons.Add((tool, host, entry, icon));
             }
             if (grid.Children.Count == 0) return;
             _list.Children.Add(section);
             _list.Children.Add(grid);
+        }
+    }
+
+    internal void UpdateActivityHints(IReadOnlyDictionary<MainPage, string> activities)
+    {
+        foreach (var (tool, _, entry, icon) in _buttons)
+        {
+            var activity = tool.Page is { } page ? activities.GetValueOrDefault(page) : null;
+            var hint = tool.Hint(_controller.Settings.ScreenPasteEnabled, activity);
+            ToolTip.SetTip(entry, hint);
+            AutomationProperties.SetHelpText(entry, hint);
+            var color = activity is null ? Muted : Lime;
+            if (icon.Stroke != color) icon.Stroke = color;
         }
     }
 

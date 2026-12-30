@@ -134,7 +134,7 @@ public sealed partial class MainWindow : Window
             { Ui.Description("激活方法"), _quickLookMethod, _shortcuts[HotkeyAction.QuickLook] } });
         _quickLookSettings = QuickLookSettingsRows();
         _awakeHero = new ToolBanner(IconKind.Awake, "", "", action: new Panel { Children = { _restoreSleep, _cancelLidRequest } }, status: _awakeStatus);
-        _topmostHero = new ToolBanner(IconKind.Pin, "", "", _shortcuts[HotkeyAction.WindowTopmost]);
+        _topmostHero = new ToolBanner(IconKind.WindowTopmost, "", "", _shortcuts[HotkeyAction.WindowTopmost]);
         _topmostClear = Ui.Link("解除全部", () => controller.WindowTopmost?.Clear(), "解除全部窗口置顶");
         _topmostScreenPermission = Ui.WarningBar(IconKind.Warn, "需要屏幕录制权限", "允许后 Tbox 才能在浮窗中显示窗口画面",
             Ui.Primary("去授权", controller.RequestTopmostScreenPermission, "允许窗口置顶录制屏幕"));
@@ -617,7 +617,7 @@ public sealed partial class MainWindow : Window
         SurfaceButton? ocr = null;
         var cards = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*"), ColumnSpacing = 2, Children =
         {
-            (_pinFeature = Feature("贴出剪贴板", IconKind.Pin, ShortcutLabels.Pin, () => _controller.Run(_controller.PinClipboardAsync))),
+            (_pinFeature = Feature("贴出剪贴板", IconKind.Clipboard, ShortcutLabels.Pin, () => _controller.Run(_controller.PinClipboardAsync))),
             Ui.Column(Feature("长截图", IconKind.Long, null, () => _controller.Run(_controller.LongCaptureAsync)), 1),
             Ui.Column(Feature("录屏", IconKind.Record, null, () => _controller.Run(_controller.RecordRegionAsync)), 2),
             Ui.Column(ocr = Feature("识别文字", IconKind.Ocr, null, () => ocrMenu.ShowAt(ocr!)), 3)

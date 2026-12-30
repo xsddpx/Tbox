@@ -310,6 +310,7 @@ public sealed class MainWindowTests
         foreach (var (label, page) in new[] { ("文件夹跳转", MainPage.Folders), ("翻译", MainPage.Translation), ("保持唤醒", MainPage.KeepAwake), ("SSH 互连", MainPage.Ssh), ("设置", MainPage.Settings), ("截图与贴图", MainPage.Capture) })
         {
             Click(main, "全部工具", header: true);
+            if (page == MainPage.Settings) Click(main, "更多操作");
             Click(main, label);
             Assert.Equal(page, main.CurrentPage);
             if (page == MainPage.Ssh)
@@ -1209,7 +1210,7 @@ public sealed class MainWindowTests
         public DesktopController Controller { get; }
         internal PinSessionStore PinSessions => new(_settings);
         private readonly string _settings;
-        public Scope(FakePlatform platform, string? directory = null)
+        public Scope(FakePlatform platform, string? directory = null, ISshPageService? ssh = null)
         {
             // Headless tests do not run AppBuilder's internal lifetime setup.
             typeof(ClassicDesktopStyleApplicationLifetime).GetInterfaces().Single(i => i.Name == "ISetupApplicationLifetime")
@@ -1217,14 +1218,16 @@ public sealed class MainWindowTests
             _settings = Path.Combine(Path.GetTempPath(), "tbox-main-settings-" + Guid.NewGuid().ToString("N"));
             Controller = new DesktopController(platform, Lifetime, Path.Combine(_settings, "settings.json"));
             Controller.UseCacheDirectoryForTests(directory ?? Path.Combine(_settings, "cache"));
-            Controller.Main = new MainWindow(Controller);
+            Controller.Main = new MainWindow(Controller, ssh);
         }
-        public async Task InitializeAsync(HotkeyBindings? hotkeys = null, bool screenshotTakeover = false, bool folderHotkey = false)
+        public async Task InitializeAsync(HotkeyBindings? hotkeys = null, bool screenshotTakeover = false, bool folderHotkey = false,
+            string[]? favoriteTools = null)
         {
             await new JsonSettingsStore(Path.Combine(_settings, "settings.json")).SaveAsync(new AppSettings
             {
                 ScreenCaptureCacheDirectory = Path.Combine(_settings, "cache"),
                 Hotkeys = hotkeys,
+                FavoriteTools = favoriteTools,
                 FolderJumpHotkeyEnabled = folderHotkey,
                 TakeOverSystemScreenshotShortcut = screenshotTakeover
             });

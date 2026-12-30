@@ -59,7 +59,7 @@ public sealed partial class MainWindow
             if (!_updating) _controller.Run(() => _controller.SetShelfCollapseAfterPinAsync(_pinSwitch.IsChecked == true));
         };
         Activated += (_, _) => Shelf.RefreshPlayback();
-        Deactivated += (_, _) => { Shelf.CancelCardGesture(); Shelf.PausePlayback(); };
+        Deactivated += (_, _) => { _header.CancelDrag(); Shelf.CancelCardGesture(); Shelf.PausePlayback(); };
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Shelf.RefreshPlayback(); };
         _barSwitch.IsCheckedChanged += (_, _) =>
         {
@@ -130,30 +130,33 @@ public sealed partial class MainWindow
         RefreshActivities();
     }
 
-    internal IEnumerable<(MainPage Page, string Label, IconKind Icon)> Activities()
+    internal IReadOnlyDictionary<MainPage, string> Activities()
     {
-        if (_exportPercent is { } video) yield return (MainPage.VideoConverter, $"视频导出 {video}%", IconKind.Film);
-        if (_resizePercent is { } image) yield return (MainPage.ImageResizer, $"图片缩放 {image}%", IconKind.ImageResize);
-        if (_controller.KeepAwake.System) yield return (MainPage.KeepAwake, "保持唤醒已开启", IconKind.Awake);
+        var active = new Dictionary<MainPage, string>();
+        if (_exportPercent is { } video) active[MainPage.VideoConverter] = $"视频导出 {video}%";
+        if (_resizePercent is { } image) active[MainPage.ImageResizer] = $"图片缩放 {image}%";
+        if (_controller.KeepAwake.System) active[MainPage.KeepAwake] = "保持唤醒已开启";
         if (_ssh?.State is { SignedIn: true, Online: true } state)
         {
             var count = state.Devices.Count(d => !string.IsNullOrEmpty(d.Session));
-            if (count > 0) yield return (MainPage.Ssh, $"SSH 活跃通道 · {count} 台设备", IconKind.Ssh);
-            else if (state.Local.Receive) yield return (MainPage.Ssh, "SSH 接收已开启", IconKind.Ssh);
+            if (count > 0) active[MainPage.Ssh] = $"SSH 活跃通道 · {count} 台设备";
+            else if (state.Local.Receive) active[MainPage.Ssh] = "SSH 接收已开启";
         }
+        return active;
     }
 
     private void RefreshActivities()
     {
         if (_shellReleased) return;
-        var active = Activities().ToArray();
-        var shortcuts = ShelfTools.QuickAccess(Tools.Favorites()).ToArray();
+        var active = Activities();
+        var shortcuts = Tools.Favorites().ToArray();
         var enabled = _controller.Settings.ScreenPasteEnabled;
-        var key = $"{enabled}|{ShortcutLabels.Capture}|" + string.Join(',', shortcuts.Select(t => t.Action))
-            + "|" + string.Join('|', active.Select(item => item.Label));
+        var key = $"{enabled}|{ShortcutLabels.Capture}|{ShortcutLabels.Pin}|" + string.Join(',', shortcuts.Select(t => t.Action))
+            + "|" + string.Join('|', active.Values);
         if (key == _activityKey) return;
         _activityKey = key;
         _header.Refresh(enabled, shortcuts, active);
+        if (ToolsOpen) Tools.UpdateActivityHints(active);
         if (BarVisible) _bar!.Sync();
     }
 
@@ -167,6 +170,7 @@ public sealed partial class MainWindow
     internal void OpenTools(ToolFocus? previous = null)
     {
         if (ToolsOpen || _controller.IsQuitting) return;
+        _header.CancelDrag();
         StopRecordingShortcut();
         _focusBeforeTools = previous ?? CaptureToolFocus();
         Shelf.CancelCardGesture();
@@ -174,6 +178,9 @@ public sealed partial class MainWindow
         _shell.Children.Add(Tools);
         Tools.Open();
     }
+
+    internal void MoveShortcut(ShelfAction source, ShelfAction target) =>
+        _controller.Run(() => _controller.MoveFavoriteToolAsync(source, target));
 
     internal void CloseTools(bool restoreFocus = true)
     {
@@ -257,6 +264,7 @@ public sealed partial class MainWindow
     private void ShellKeys(object? sender, KeyEventArgs e)
     {
         if (e.Handled || _shortcuts.Values.Any(row => row.Recorder.IsRecording)) return;
+        if (e.Key == Key.Escape && _header.CancelDrag()) { e.Handled = true; return; }
         var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         if (e.Key == Key.K && e.KeyModifiers == command)
         {

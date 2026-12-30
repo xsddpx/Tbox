@@ -1160,6 +1160,17 @@ public sealed class DesktopController : IDisposable
         return settings with { FavoriteTools = favorites.ToArray() };
     });
 
+    internal Task MoveFavoriteToolAsync(ShelfAction source, ShelfAction target) => UpdateSettingsAsync(settings =>
+    {
+        // Use the target's original position so a move works in both directions. Resolve by
+        // ID because the stored list can also contain shortcuts unavailable on this platform.
+        var favorites = ShelfTools.FavoriteIds(settings.FavoriteTools).ToList();
+        var index = favorites.IndexOf(target.ToString());
+        if (index < 0 || !favorites.Remove(source.ToString())) return settings;
+        favorites.Insert(index, source.ToString());
+        return settings with { FavoriteTools = favorites.ToArray() };
+    });
+
     public async Task SetFailureNotificationsAsync(bool enabled)
     {
         await UpdateSettingsAsync(settings => settings with { ShowFailureNotifications = enabled });

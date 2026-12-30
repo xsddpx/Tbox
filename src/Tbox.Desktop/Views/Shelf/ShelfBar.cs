@@ -84,14 +84,15 @@ internal sealed class ShelfBar : Window
     internal void Sync()
     {
         if (!_controller.Settings.ShelfBarAutoHide) _small = false;
-        // Preserve the original floating bar until the user customizes favorites.
-        var favorites = _controller.Settings.FavoriteTools is null ? [] : _owner.Tools.Favorites().Take(3).ToArray();
-        var actions = favorites.Length == 0 ? new[] { ShelfAction.Capture, ShelfAction.Record, ShelfAction.Import }
-            : favorites.Select(tool => tool.Action).ToArray();
-        var activities = _owner.Activities().ToArray();
-        var key = $"{_small}|{_owner.Shelf.Session.Items.Count}|{_controller.Settings.ScreenPasteEnabled}|" +
-            string.Join(',', actions) + string.Join(',', activities.Select(a => a.Label));
-        if (key == _key) return;
+        var favorites = _owner.Tools.Favorites().Take(3).ToArray();
+        var activities = _owner.Activities();
+        var key = $"{_small}|{_owner.Shelf.Session.Items.Count}|" + string.Join(',', favorites.Select(t => t.Action));
+        if (_key == key)
+        {
+            foreach (var shortcut in _row.Children.OfType<ShelfShortcut>())
+                shortcut.Update(_controller.Settings.ScreenPasteEnabled, activities);
+            return;
+        }
         _key = key;
         _row.Children.Clear();
         var home = ShelfUi.Button("展开暂存台", IconKind.Expand, () => Open(MainPage.Shelf), false);
@@ -111,34 +112,23 @@ internal sealed class ShelfBar : Window
         _row.Children.Add(home);
         if (_small) return;
         _row.Children.Add(Separator());
-        foreach (var action in actions)
+        foreach (var tool in favorites)
         {
-            var tool = ShelfTools.Get(action);
-            var run = ShelfUi.Button(tool.Title, tool.Icon, () =>
+            var shortcut = new ShelfShortcut(tool.Title, tool.Icon, () =>
             {
-                if (action is not (ShelfAction.Capture or ShelfAction.Long or ShelfAction.Record or ShelfAction.PastePin))
+                if (tool.Action is not (ShelfAction.Capture or ShelfAction.Long or ShelfAction.Record or ShelfAction.PastePin))
                     Open(MainPage.Shelf);
-                _controller.Run(() => _owner.Shelf.RunToolAsync(action, fromTools: true));
-            }, false);
-            if (tool.RequiresCapture && !_controller.Settings.ScreenPasteEnabled)
-            {
-                ToolTip.SetTip(run, ShelfTool.EnableHint);
-                run.Opacity = .65;
-            }
-            _row.Children.Add(run);
+                _controller.Run(() => _owner.Shelf.RunToolAsync(tool.Action, fromTools: true));
+            }, tool);
+            shortcut.Update(_controller.Settings.ScreenPasteEnabled, activities);
+            _row.Children.Add(shortcut);
         }
-        foreach (var task in activities)
-        {
-            var button = ShelfUi.Button(task.Label, task.Icon, () => Open(task.Page), false);
-            button.Content = Glyph(task.Icon, 16, Lime);
-            _row.Children.Add(button);
-        }
-        _row.Children.Add(ShelfUi.Button("全部工具", IconKind.Grid, () =>
+        _row.Children.Add(ToolbarButton("全部工具", IconKind.Grid, () =>
         {
             Open(MainPage.Shelf);
             _owner.OpenTools();
-        }, false));
-        _row.Children.Add(ShelfUi.Button("隐藏浮动工具条", IconKind.Close, Hide, false));
+        }));
+        _row.Children.Add(ToolbarButton("隐藏浮动工具条", IconKind.Close, Hide));
         Dispatcher.UIThread.Post(Constrain, DispatcherPriority.Loaded);
     }
 

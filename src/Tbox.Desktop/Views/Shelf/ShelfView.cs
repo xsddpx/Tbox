@@ -487,8 +487,9 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private Control Footer()
     {
         var browse = _display == Display.Cards;
-        var left = browse ? Button("查看暂存台全部素材", IconKind.Grid, () => Show(Display.Grid),
-            caption: $"素材网格   {Session.Items.Count}  ›") : Button("回到卡片", IconKind.Back, Home);
+        var library = ShelfTools.Get(ShelfAction.Library);
+        var left = browse ? Button("查看暂存台全部素材", library.Icon, () => Show(Display.Grid),
+            caption: $"{library.Title}   {Session.Items.Count}  ›") : Button("回到卡片", IconKind.Back, Home);
         var right = Row();
         if (Session.CanUndo) right.Children.Add(Button("撤销移除", IconKind.Undo, UndoRemove, false));
         right.Children.Add(Button(_private ? "恢复预览" : "隐藏预览", _private ? IconKind.EyeOff : IconKind.Eye, TogglePrivacy, false));
