@@ -84,6 +84,8 @@ public sealed partial class MainWindow : Window
     private readonly Button _restoreSleep = new() { Content = "恢复系统睡眠", IsVisible = false };
     private readonly ContentControl _awakeStatus = new();
     private readonly ToolBanner _awakeHero;
+    private readonly DispatcherTimer _lidMonitor = new() { Interval = TimeSpan.FromSeconds(3) };
+    private SystemSleepStatus _lastSleep;
     // 通用
     private readonly ToggleSwitch _startupToggle = Switch("开机时启动");
     private readonly ToggleSwitch _failureToggle = Switch("失败时提示");
@@ -174,7 +176,13 @@ public sealed partial class MainWindow : Window
                 if (source != row.Recorder && source?.GetVisualAncestors().Contains(row.Recorder) != true)
                     row.Recorder.Stop();
         }, RoutingStrategies.Tunnel);
-        Deactivated += (_, _) => StopRecordingShortcut();
+        _lidMonitor.Tick += (_, _) =>
+        {
+            if (!IsActive || !IsVisible || CurrentPage != MainPage.KeepAwake || controller.IsQuitting)
+                _lidMonitor.Stop();
+            else if (_lastSleep != controller.SystemSleep) RefreshKeepAwake();
+        };
+        Deactivated += (_, _) => { StopRecordingShortcut(); _lidMonitor.Stop(); };
         Closing += (_, args) =>
         {
             StopRecordingShortcut();
@@ -219,6 +227,7 @@ public sealed partial class MainWindow : Window
     internal void Navigate(MainPage page)
     {
         StopRecordingShortcut();
+        if (page != MainPage.KeepAwake) _lidMonitor.Stop();
         if (CurrentPage == MainPage.Settings && page != MainPage.Settings) _models.Leave();
         if (CurrentPage == MainPage.Translation && page != MainPage.Translation) _translation.Leave();
         if (CurrentPage == MainPage.VideoConverter && page != MainPage.VideoConverter) Converter.Pause();
@@ -339,27 +348,44 @@ public sealed partial class MainWindow : Window
         var needsApproval = _controller.KeepAwakeLidService == LidServiceState.RequiresApproval;
         var unavailable = _controller.KeepAwakeLidService == LidServiceState.Unavailable;
         var pending = needsApproval || unavailable;
-        var sleep = _controller.KeepAwakeHasLid && (pending || !request.Lid && !authorizing)
+        // A successful helper reply can be followed by a separate change to the global power policy.
+        // Observe it only while this page is active. Never reassert a setting from the timer.
+        var verifyLid = _controller.KeepAwakeLidNeedsAuthorization && request.Lid && applied.Lid;
+        var sleep = _controller.KeepAwakeHasLid && (pending || verifyLid || !request.Lid && !authorizing)
             ? _controller.SystemSleep : SystemSleepStatus.Normal;
+        _lastSleep = sleep;
+        if (verifyLid && IsActive && IsVisible && !_controller.IsQuitting) _lidMonitor.Start();
+        else _lidMonitor.Stop();
+        var unconfirmed = verifyLid && sleep != SystemSleepStatus.Disabled;
         _updating = true;
         _awakeToggle.IsChecked = request.System;
         _awakeDisplayToggle.IsChecked = request.Display;
         _awakeLidToggle.IsChecked = _controller.KeepAwakeHasLid && request.Lid
-            && (!_controller.KeepAwakeLidNeedsAuthorization || applied.Lid);
+            && (!_controller.KeepAwakeLidNeedsAuthorization || applied.Lid && !unconfirmed);
         _updating = false;
         _awakeDisplayToggle.IsEnabled = request.System;
         _awakeLidToggle.IsEnabled = request.System && _controller.KeepAwakeHasLid && !authorizing;
         _awakeLidApproval.IsVisible = _controller.KeepAwakeHasLid && pending;
         _awakeLidApproval.IsEnabled = !authorizing;
-        _cancelLidRequest.IsVisible = pending && request.Lid;
+        _cancelLidRequest.IsVisible = (pending || unconfirmed) && request.Lid;
         _cancelLidRequest.IsEnabled = !authorizing;
         _awakeLid.SetDescription(!_controller.KeepAwakeHasLid ? "这台电脑没有可合上的盖子"
             : authorizing ? "正在应用合盖设置…"
+            : unconfirmed ? "点击开关重试，或取消已保存的开启请求"
             : pending && sleep != SystemSleepStatus.Normal ? "确认能睡眠后再放进包里，以免过热"
             : unavailable ? "尚未生效，返回 Tbox 后会自动重试"
             : needsApproval ? "请在「登录项与扩展」中允许 Tbox 在后台运行"
             : "笔记本合盖后继续运行。放进包里前请关闭，以免过热");
-        _restoreSleep.IsVisible = sleep == SystemSleepStatus.Disabled && !pending;
+        _restoreSleep.IsVisible = sleep == SystemSleepStatus.Disabled && !pending && !request.Lid;
+        if (unconfirmed)
+        {
+            _awakeStatus.Content = Ui.Status(authorizing ? "正在应用合盖设置…" : "合盖唤醒未确认", DesignTokens.AttentionDot);
+            _awakeHero.Title.Text = sleep == SystemSleepStatus.Normal ? "系统已允许合盖睡眠" : "无法确认合盖睡眠状态";
+            _awakeHero.Detail.Text = sleep == SystemSleepStatus.Normal
+                ? "系统睡眠设置已更改。需要合盖后继续运行时，请重新打开下方开关。"
+                : "当前无法读取系统设置。确认能睡眠后再把电脑放进包里。";
+            return;
+        }
         if (unavailable)
         {
             _awakeStatus.Content = Ui.Status(authorizing ? "正在重试…" : "合盖组件未连接", DesignTokens.AttentionDot);
@@ -372,7 +398,7 @@ public sealed partial class MainWindow : Window
             _awakeHero.Detail.Text = "请先另存临时素材。在「登录项」中关闭再开启 Tbox 后台活动，然后重新打开 Tbox。";
             return;
         }
-        if (sleep != SystemSleepStatus.Normal)
+        if (sleep != SystemSleepStatus.Normal && !verifyLid)
         {
             _awakeStatus.Content = Ui.Status(applied.System ? "保持唤醒已开启" : "保持唤醒已关闭", DesignTokens.AttentionDot);
             _awakeHero.Title.Text = sleep == SystemSleepStatus.Disabled ? "系统仍禁止合盖睡眠" : "无法确认合盖睡眠状态";

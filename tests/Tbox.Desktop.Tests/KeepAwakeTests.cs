@@ -313,6 +313,50 @@ public sealed class KeepAwakeTests
     }
 
     [AvaloniaFact]
+    public async Task AnExternalSleepChangeClearsTheLiveIndicatorWithoutReassertingUntilTheUserRetries()
+    {
+        if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
+        using var scope = new Scope(new FakePlatform { KeepAwake = { LidNeedsAuthorization = true } });
+        var awake = scope.Platform.KeepAwake;
+        await scope.InitializeAsync(new AppSettings { KeepAwakeEnabled = true, KeepAwakeLidClosed = true });
+        scope.Controller.ShowMain(MainPage.KeepAwake); Layout(scope.Main);
+        var lid = Switch(scope.Main, "合上盖子时保持唤醒");
+        Assert.True(lid.IsChecked);
+        Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
+
+        awake.SystemSleep = SystemSleepStatus.Normal;
+        scope.Main.Navigate(MainPage.Tools);
+        scope.Main.Navigate(MainPage.KeepAwake);
+        await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
+        Assert.Single(awake.Requests);
+        Assert.True((await scope.ReadSettingsAsync()).KeepAwakeLidClosed);
+        Assert.False(lid.IsChecked);
+        Assert.True(lid.IsEffectivelyEnabled);
+        Assert.Contains("系统已允许合盖睡眠", Texts(scope.Main));
+        Assert.DoesNotContain(Texts(scope.Main), t => t?.Contains("合盖不睡眠") == true);
+        Assert.DoesNotContain("前往系统设置", Texts(scope.Main));
+        await scope.Controller.SetKeepAwakeDisplayAsync(false); Layout(scope.Main);
+        Assert.Equal(SystemSleepStatus.Normal, awake.SystemSleep);
+        Assert.False(lid.IsChecked);
+        Assert.True(VisibleButton(scope.Main, "取消开启").IsEffectivelyEnabled);
+
+        awake.SystemSleep = SystemSleepStatus.Unknown;
+        scope.Main.Refresh(); Layout(scope.Main);
+        Assert.Contains("无法确认合盖睡眠状态", Texts(scope.Main));
+        Assert.False(lid.IsChecked);
+        Assert.Equal(0, awake.RestoreRequests);
+        awake.SystemSleep = SystemSleepStatus.Normal;
+        scope.Main.Refresh(); Layout(scope.Main);
+        lid.IsChecked = true;
+        await WaitAsync(() => awake.SystemSleep == SystemSleepStatus.Disabled);
+        Layout(scope.Main);
+        Assert.True(lid.IsChecked);
+        Assert.Contains("已开启 · 合盖不睡眠", Texts(scope.Main));
+        Assert.DoesNotContain("取消开启", Texts(scope.Main));
+        Assert.Equal(0, awake.ApprovalRequests);
+    }
+
+    [AvaloniaFact]
     public async Task UnreachableServiceWithARecoveryMarkerWarnsUntilOnlyTheOwnedChangeIsUndone()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());

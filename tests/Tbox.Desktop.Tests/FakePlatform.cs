@@ -214,6 +214,12 @@ internal sealed class FakeKeepAwake : IKeepAwake
             }
         }
         var lid = request.Lid && !RefuseLid;
+        if (lid && LidNeedsAuthorization && SystemSleep == SystemSleepStatus.Normal &&
+            (!Applied.Lid || Applied.Display == request.Display))
+        {
+            HasRecoveryMarker = true;
+            SystemSleep = SystemSleepStatus.Disabled;
+        }
         Applied = request with { Lid = lid };
         return new KeepAwakeResult(Applied, request.Lid && !lid ? "已取消授权，合上盖子时仍会睡眠。" : null);
     }

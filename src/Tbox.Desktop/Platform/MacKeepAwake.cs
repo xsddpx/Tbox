@@ -27,9 +27,12 @@ internal sealed class MacKeepAwake(string stateDirectory) : IKeepAwake
         try
         {
             if (_disposed) return new KeepAwakeResult(KeepAwakeRequest.None);
+            var changingDisplay = request.Display != _applied.Display;
             var held = NativeKeepAwake(request.System ? 1 : 0, request.Display ? 1 : 0);
             _applied = new KeepAwakeRequest((held & 1) != 0, (held & 2) != 0, _applied.Lid);
             var wantLid = _applied.System && request.Lid && HasLid;
+            // Changing display brightness policy must not undo an external change to lid sleep.
+            if (changingDisplay && wantLid && _applied.Lid) return new KeepAwakeResult(_applied);
             var legacyChange = File.Exists(_legacyMarker);
             var needsRestore = legacyChange || File.Exists(HelperMarker);
             if (wantLid || needsRestore || _applied.Lid)

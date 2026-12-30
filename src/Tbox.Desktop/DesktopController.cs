@@ -1225,7 +1225,8 @@ public sealed class DesktopController : IDisposable
             var request = KeepAwakeRequest.From(_settings);
             if (!_keepAwake.HasLid) request = request with { Lid = false };
             KeepAwakeAuthorizing = _keepAwake.LidNeedsAuthorization &&
-                (request.Lid != KeepAwake.Lid || KeepAwakeLidService != LidServiceState.Ready);
+                (request.Lid != KeepAwake.Lid || KeepAwakeLidService != LidServiceState.Ready ||
+                 request.Lid && SystemSleep != SystemSleepStatus.Disabled);
             if (KeepAwakeAuthorizing) Main.Refresh();
             KeepAwakeResult result;
             try { result = await _keepAwake.ApplyAsync(request); }
