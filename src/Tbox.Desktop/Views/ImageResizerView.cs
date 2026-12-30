@@ -15,7 +15,7 @@ using Tbox.Desktop.Models;
 
 namespace Tbox.Desktop.Views;
 
-internal sealed class ImageResizerView : UserControl
+internal sealed partial class ImageResizerView : UserControl
 {
     private static readonly FilePickerFileType ImageFileType = new("图片文件")
     {
@@ -34,15 +34,17 @@ internal sealed class ImageResizerView : UserControl
     private readonly DesktopController _controller;
     private readonly AvaloniaList<ImageQueueItem> _items = [];
     private readonly Dictionary<string, ImageResizeItemResult> _results = new(StringComparer.OrdinalIgnoreCase);
-    private sealed record QueueRow(ImageQueueItem Item, TextBlock Detail, Button Remove);
+    private sealed record QueueRow(ImageQueueItem Item, TextBlock Detail, Button Remove, Border Host, StackPanel Info);
     private readonly Dictionary<string, QueueRow> _rowDetails = new(StringComparer.OrdinalIgnoreCase);
     private bool _preparing;
 
     private readonly ContentControl _leftBody = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
     private readonly Control _emptyDropzone;
     private readonly Rectangle _dropSurface;
-    private readonly DockPanel _queueDock;
-    private readonly ItemsControl _queueList;
+    private readonly Grid _queueDock;
+    private readonly Border _previewCanvas;
+    private readonly ScrollViewer _queueScroll;
+    private readonly TextBlock _title = Ui.Text("图片缩放", DesignTokens.PageTitle);
     private readonly TextBlock _queueSummary = Ui.Description("");
     private readonly Button _headerAdd;
     private readonly Button _headerClear;
@@ -81,9 +83,10 @@ internal sealed class ImageResizerView : UserControl
     {
         _controller = controller;
 
-        var title = Ui.Text("图片缩放", DesignTokens.PageTitle);
-        title.FontWeight = FontWeight.SemiBold;
-        title.VerticalAlignment = VerticalAlignment.Center;
+        _title.FontWeight = FontWeight.SemiBold;
+        _title.VerticalAlignment = VerticalAlignment.Center;
+        _queueSummary.VerticalAlignment = VerticalAlignment.Center;
+        _queueSummary.IsVisible = false;
 
         _headerAdd = Ui.Button("添加图片…", () => _controller.Run(PickFilesAsync));
         _headerClear = Ui.Button("清空", ClearQueue);
@@ -97,7 +100,7 @@ internal sealed class ImageResizerView : UserControl
             ColumnDefinitions = new("*,Auto"),
             MinHeight = 34,
             Margin = new Thickness(0, 0, 0, 12),
-            Children = { Ui.WindowDragRegion(title), Ui.Column(headerActions, 1) }
+            Children = { Ui.WindowDragRegion(Ui.Row(_title, _queueSummary)), Ui.Column(headerActions, 1) }
         };
 
         // Empty dropzone (left card)
@@ -140,29 +143,26 @@ internal sealed class ImageResizerView : UserControl
         _emptyDropzone = new Grid { Children = { _dropSurface, dropContent } };
 
         // Loaded queue view (left card)
-        var queueHeader = new Grid
-        {
-            ColumnDefinitions = new("*,Auto"),
-            Margin = new Thickness(4, 2, 4, 8),
-            Children = { _queueSummary }
-        };
-        _queueSummary.VerticalAlignment = VerticalAlignment.Center;
-        _queueList = new ItemsControl
+        var queueList = new ItemsControl
         {
             ItemsSource = _items,
             ItemsPanel = new FuncTemplate<Panel?>(() => new VirtualizingStackPanel()),
             ItemTemplate = new FuncDataTemplate<ImageQueueItem?>((item, _) => item is null ? null : CreateRow(item))
         };
-        var scroll = new ScrollViewer
+        _queueScroll = new ScrollViewer
         {
-            Content = _queueList,
+            Content = queueList,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        _queueDock = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(queueHeader, Dock.Top);
-        _queueDock.Children.Add(queueHeader);
-        _queueDock.Children.Add(scroll);
+        _previewCanvas = PreviewCanvas();
+        _queueDock = new Grid
+        {
+            RowDefinitions = new("Auto,*,Auto"),
+            Children = { _previewCanvas, ShelfUi.At(_queueScroll, 1), ShelfUi.At(_thumbnails, 2) }
+        };
+        _queueDock.AttachedToVisualTree += (_, _) => ResumePreviews();
+        _queueDock.DetachedFromVisualTree += (_, _) => ReleasePreviews();
         _leftBody.Content = _emptyDropzone;
 
         var leftCard = new Border
@@ -461,6 +461,7 @@ internal sealed class ImageResizerView : UserControl
             if (unique.Count == 0) return;
 
             _items.AddRange(unique);
+            _previewPath = unique[0].SourcePath;
             if (HasStagedInput) _destinationCombo.SelectedIndex = 1;
             else if (fromShelf && _destinationCombo.SelectedIndex == 2) _destinationCombo.SelectedIndex = 0;
             _results.Clear();
@@ -524,9 +525,21 @@ internal sealed class ImageResizerView : UserControl
         {
             _results.Clear();
             _progress.IsVisible = false;
-            _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
+            UpdatePreviewLayout();
         }
+        ShowDestinationHint();
         RefreshQueueEstimates();
+    }
+
+    private void ShowDestinationHint()
+    {
+        if (_running || _items.Count == 0 || _results.Count != 0) return;
+        _status.Text = _destinationCombo.SelectedIndex switch
+        {
+            1 => string.IsNullOrWhiteSpace(_customOutputDirectory) ? "请选择保存目录" : "将保存到指定目录",
+            2 => "开始前会再次确认覆盖原图",
+            _ => $"将保存到原图旁的 {ImageResizePolicy.DefaultSubfolderName} 文件夹"
+        };
     }
 
     // Off-screen items pick up the current options and batch status when scrolled into view.
@@ -571,6 +584,9 @@ internal sealed class ImageResizerView : UserControl
         var hasItems = _items.Count > 0;
         _headerAdd.IsVisible = hasItems;
         _headerClear.IsVisible = hasItems;
+        _title.Text = hasItems ? "待处理图片" : "图片缩放";
+        _queueSummary.IsVisible = hasItems;
+        UpdatePreviewLayout();
         _leftBody.Content = hasItems ? _queueDock : _emptyDropzone;
 
         if (!hasItems)
@@ -579,10 +595,9 @@ internal sealed class ImageResizerView : UserControl
             return;
         }
 
-        _queueSummary.Text = $"共 {_items.Count} 张图片";
+        _queueSummary.Text = $"{_items.Count} 张";
         RefreshQueueEstimates();
-        if (!_running && _results.Count == 0)
-            _status.Text = $"已就绪，将处理 {_items.Count} 张图片";
+        ShowDestinationHint();
     }
 
     private Border CreateRow(ImageQueueItem item)
@@ -593,14 +608,9 @@ internal sealed class ImageResizerView : UserControl
         var detail = Ui.Caption("");
         var info = new StackPanel { Spacing = 2, Children = { name, detail } };
         var remove = Ui.IconButton(IconKind.Close, $"移除 {item.FileName}", () => RemoveItem(item.SourcePath));
-        var row = new QueueRow(item, detail, remove);
         var border = new Border
         {
-            Margin = new Thickness(0, 0, 0, 6),
-            Padding = new Thickness(10, 8),
             CornerRadius = new CornerRadius(DesignTokens.ControlRadius),
-            Background = RowBackground,
-            BorderBrush = RowBorder,
             BorderThickness = new Thickness(1),
             Child = new Grid
             {
@@ -608,9 +618,11 @@ internal sealed class ImageResizerView : UserControl
                 Children = { info, Ui.Column(remove, 1) }
             }
         };
+        var row = new QueueRow(item, detail, remove, border, info);
         border.AttachedToVisualTree += (_, _) =>
         {
             _rowDetails[item.SourcePath] = row;
+            ArrangeRow(row);
             UpdateRow(row, BuildOptions());
         };
         border.DetachedFromVisualTree += (_, _) =>
@@ -649,7 +661,11 @@ internal sealed class ImageResizerView : UserControl
             UpdateRow(row, BuildOptions());
     }
 
-    internal void CancelPendingWork() => _batchCancellation?.Cancel();
+    internal void CancelPendingWork()
+    {
+        _batchCancellation?.Cancel();
+        ReleasePreviews();
+    }
 
     private void RemoveItem(string sourcePath)
     {

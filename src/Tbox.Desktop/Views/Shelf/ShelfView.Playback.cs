@@ -40,7 +40,7 @@ internal sealed partial class ShelfView
 
     internal void RefreshPlayback()
     {
-        if (!Active || _private || _display != Display.Cards || !_owner.IsActive ||
+        if (!Active || _private || _display != Display.Cards || !_owner.IsActive || _owner.ToolsOpen ||
             _owner.WindowState == WindowState.Minimized || Session.Current is not { CanConvert: true } item)
         {
             PausePlayback();

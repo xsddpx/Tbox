@@ -77,7 +77,7 @@ public sealed class SettingsTests
                     Assert.Equal(["使用 Tbox 账号登录", "使用 GitHub 登录", "使用 Google 登录"], actions);
                     Assert.Empty(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                 }
-                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer or MainPage.Shelf or MainPage.Tools))
+                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer or MainPage.Shelf))
                 {
                     var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                     Assert.True(banner.IsEffectivelyVisible);
@@ -98,9 +98,7 @@ public sealed class SettingsTests
                         .Where(name => name is "宫格图" or "MP4" or "GIF" or "WebP").ToArray();
                     Assert.Equal(["宫格图", "MP4", "GIF", "WebP"], order);
                 }
-                if (page == MainPage.Tools)
-                    Assert.Single(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "搜索工具或操作");
-                else if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
+                if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
                     Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
                 else if (page == MainPage.Settings)
                     AssertModelPageOffersAKeyField(window);
@@ -123,6 +121,16 @@ public sealed class SettingsTests
                     preview.Render(window); preview.Save(Path.Combine(directory, $"main-{page}-{width}.png"));
                 }
             }
+            window.OpenTools(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            Assert.Single(window.Tools.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "搜索工具或操作");
+            Assert.Equal(window.ClientSize, window.Tools.Bounds.Size);
+            foreach (var button in window.Tools.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
+            {
+                var position = button.TranslatePoint(default, window)!.Value;
+                Assert.InRange(position.X, 0, width - button.Bounds.Width);
+            }
+            TaskToolbarTests.Preview(window, $"main-Tools-{width}");
+            window.CloseTools();
         }
         controller.Dispose(); window.Close();
     }

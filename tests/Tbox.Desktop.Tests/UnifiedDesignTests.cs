@@ -178,13 +178,17 @@ public sealed class UnifiedDesignTests
                 main.Navigate(page); main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout();
                 var buttons = main.CurrentPageView.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
                 Assert.True(buttons.Count(b => b.Classes.Contains("accent")) <= 1, page.ToString());
-                var isShelf = page is MainPage.Shelf or MainPage.Tools;
+                var isShelf = page == MainPage.Shelf;
                 Assert.Equal(ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
                 if (!isShelf)
                     Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
                 Assert.All(buttons.Where(b => b.GetType() == typeof(Button)), b => Assert.True(b.MinHeight <= 36, AutomationProperties.GetName(b)));
                 Preview(main, $"main-{page}");
             }
+            main.OpenTools(); main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout();
+            Assert.Equal(ThemeVariant.Dark, main.Tools.ActualThemeVariant);
+            Assert.DoesNotContain(main.Tools.GetVisualDescendants().OfType<Button>(), button => button.Classes.Contains("accent"));
+            Preview(main, "main-Tools");
         }
         finally { controller.Dispose(); main.Close(); }
     }

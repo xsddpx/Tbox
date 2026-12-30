@@ -57,7 +57,7 @@ internal sealed class LineIcon : Control
             IconKind.Eye => "M2.5 12 Q12 2 21.5 12 Q12 22 2.5 12 Z M12 9.2 A2.8 2.8 0 1 1 11.99 9.2 Z",
             IconKind.EyeOff => "M3 3 L21 21 M10 5.8 Q17 4.8 21.5 12 Q20.6 13.6 19 15.2 M6.4 6.9 Q4 8.6 2.5 12 Q8 21 16.2 17.4 M9.9 9.9 A2.8 2.8 0 0 0 14 14",
             IconKind.Jump => "M3 6 L9 6 L11 8 L21 8 L21 20 L3 20 Z M9 14 H15 M13 12 L15 14 L13 16",
-            IconKind.Gear => "M12 9 A3 3 0 1 1 11.99 9 Z M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7.1 7.1 M16.9 16.9 L18.7 18.7 M5.3 18.7 L7.1 16.9 M16.9 7.1 L18.7 5.3",
+            IconKind.Gear => "M10 2 H14 L14.6 4.5 L17 5.6 L19.2 4.5 L21.3 8 L19.4 9.8 V14.2 L21.3 16 L19.2 19.5 L17 18.4 L14.6 19.5 L14 22 H10 L9.4 19.5 L7 18.4 L4.8 19.5 L2.7 16 L4.6 14.2 V9.8 L2.7 8 L4.8 4.5 L7 5.6 L9.4 4.5 Z M12 8.5 A3.5 3.5 0 1 1 11.99 8.5 Z",
             IconKind.Copy => "M9 9 H19 V19 H9 Z M15 9 V5 H5 V15 H9",
             IconKind.Rectangle => "M4 6 H20 V18 H4 Z",
             IconKind.Ellipse => "M12 5 A8 7 0 1 1 11.99 5 Z",

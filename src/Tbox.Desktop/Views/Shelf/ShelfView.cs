@@ -186,7 +186,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             var next = FillPreviewsAsync(_visible.ToArray(), _refresh);
             PreviewReady = PreviewReady.IsCompleted ? next : Task.WhenAll(PreviewReady, next);
         }
-        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor) editor.Focus(); }, DispatcherPriority.Loaded);
+        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor && !_owner.ToolsOpen) editor.Focus(); }, DispatcherPriority.Loaded);
     }
 
     private async Task FillPreviewsAsync((ShelfItem Item, Image Image, TextBlock? Detail)[] cards, CancellationTokenSource source)
@@ -438,10 +438,10 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             (ShelfAction.Trim, "裁剪片段"), (ShelfAction.Frame, "提取单帧")]),
         ShelfKind.Animation => Strip([(ShelfAction.Video, "视频转换"), (ShelfAction.Grid, "宫格图"),
             (ShelfAction.Frame, "提取单帧"), (ShelfAction.Pin, "贴出首帧")]),
-        ShelfKind.Text => Strip([(ShelfAction.Translate, "翻译"), (ShelfAction.Pin, "贴到屏幕"),
+        ShelfKind.Text => Strip([(ShelfAction.Translate, "翻译此段"), (ShelfAction.Pin, "贴到屏幕"),
             (ShelfAction.Text, "编辑"), (null, "复制")]),
         _ => Strip([(ShelfAction.Pin, "贴到屏幕"), (ShelfAction.Annotate, "标注"),
-            (ShelfAction.Resize, "图片缩放"), (ShelfAction.Recognize, "识别文字"), (null, "复制")])
+            (ShelfAction.Resize, "缩放此图"), (ShelfAction.Recognize, "识别文字"), (null, "复制")])
     };
 
     private Control Strip((ShelfAction? Action, string Name)[] actions, bool more = true)
@@ -487,13 +487,12 @@ internal sealed partial class ShelfView : UserControl, IDisposable
     private Control Footer()
     {
         var browse = _display == Display.Cards;
-        var left = browse ? Button("查看暂存台全部素材", IconKind.Stack, () => Show(Display.Grid),
-            caption: $"暂存台   {Session.Items.Count}  ›") : Button("回到卡片", IconKind.Back, Home);
+        var left = browse ? Button("查看暂存台全部素材", IconKind.Grid, () => Show(Display.Grid),
+            caption: $"素材网格   {Session.Items.Count}  ›") : Button("回到卡片", IconKind.Back, Home);
         var right = Row();
         if (Session.CanUndo) right.Children.Add(Button("撤销移除", IconKind.Undo, UndoRemove, false));
         right.Children.Add(Button(_private ? "恢复预览" : "隐藏预览", _private ? IconKind.EyeOff : IconKind.Eye, TogglePrivacy, false));
         right.Children.Add(Button("快捷键", IconKind.Keyboard, () => Show(Display.Shortcuts), false));
-        right.Children.Add(Button("设置", IconKind.Sliders, () => _owner.Navigate(MainPage.Settings), false));
         right.Spacing = 3;
         var hint = browse && Session.Current is not null && !_private
             ? Row(KeyCap("←"), KeyCap("→"), Label("切换", 12, Muted), KeyCap("Space"), Label(Session.Current.CanConvert ? "播放 / 暂停" : "预览", 12, Muted))

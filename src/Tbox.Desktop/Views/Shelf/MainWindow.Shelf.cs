@@ -1,12 +1,10 @@
 using Avalonia;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Tbox.Core;
@@ -25,32 +23,19 @@ public sealed partial class MainWindow
     private readonly ToggleSwitch _pinSwitch = Switch("贴图后收起暂存台");
     private readonly ToggleSwitch _barSwitch = Switch("浮动条自动收起");
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private readonly Border _attentionDot = new()
-    {
-        Width = 7,
-        Height = 7,
-        CornerRadius = new CornerRadius(4),
-        HorizontalAlignment = HorizontalAlignment.Right,
-        VerticalAlignment = VerticalAlignment.Top,
-        IsHitTestVisible = false
-    };
-    private readonly StackPanel _tasks = Row();
-    private SurfaceButton _back = null!, _take = null!, _record = null!, _allTools = null!, _preferences = null!;
+    private readonly Grid _shell = new() { Background = ShelfUi.Canvas };
+    private ShelfHeader _header = null!;
+    internal readonly record struct ToolFocus(Control? Target, int Start = 0, int End = 0);
+    private ToolFocus _focusBeforeTools;
     private ShelfBar? _bar;
-    private MainPage _previousPage;
     private string? _activityKey;
     private int? _exportPercent, _resizePercent;
     private bool _shellReleased;
 
     internal string? Attention(MainPage? page) => page.HasValue ? _attention.GetValueOrDefault(page.Value) : null;
     internal bool BarVisible => _bar?.IsVisible == true;
+    internal bool ToolsOpen => Tools.Parent is not null;
     internal bool ShelfIsActive => CurrentPage == MainPage.Shelf && IsVisible && !_controller.IsQuitting;
-
-    private void AdjustHeader()
-    {
-        if (_allTools.Content is StackPanel { Children.Count: > 2 } content)
-            content.Children[2].IsVisible = ClientSize.Width >= 750 || _tasks.Children.Count < 3;
-    }
 
     private void BuildShell()
     {
@@ -81,38 +66,18 @@ public sealed partial class MainWindow
             if (!_updating) _controller.Run(() => _controller.SetShelfBarAutoHideAsync(_barSwitch.IsChecked == true));
         };
         _pages[MainPage.Shelf] = Page(Shelf);
-        _pages[MainPage.Tools] = Page(Tools);
-        var version = Label("v" + Version, 10.5, Muted);
-        var brand = Row(new Image { Source = _brand, Width = 34, Height = 34 },
-            new StackPanel { Spacing = 0, Children = { Label("Tbox", 18, bold: true), version } });
-        _back = ShelfUi.Button("返回暂存台", IconKind.Back, ShowShelf, false);
-        _take = ShelfUi.Button("区域截图", IconKind.Capture, () => _controller.Run(() => Shelf.RunToolAsync(ShelfAction.Capture)), caption: "截图");
-        _record = ShelfUi.Button("区域录屏", IconKind.Record, () => _controller.Run(() => Shelf.RunToolAsync(ShelfAction.Record)), caption: "录屏");
-        _allTools = ShelfUi.Button("全部工具", IconKind.Grid, OpenTools, raised: true);
-        ((StackPanel)_allTools.Content!).Children.Add(KeyCap(ShortcutLabels.Command + "K"));
-        var search = new Grid { Children = { _allTools, _attentionDot } };
-        _preferences = ShelfUi.Button("设置", IconKind.Sliders, () => Navigate(MainPage.Settings), false);
-        var collapse = ShelfUi.Button("收起为浮动工具条", IconKind.Collapse, CollapseToBar, false);
-        var actions = Row(_take, _record, Separator(), search, _preferences, collapse);
-        actions.Spacing = 3;
-        var header = new Grid
+        _header = new ShelfHeader(this);
+        var header = new Border
         {
-            ColumnDefinitions = new("Auto,Auto,*,Auto,Auto"),
-            Margin = new Thickness(18, 29, 14, 5),
-            Height = 46,
-            Children = { _back, At(Ui.WindowDragRegion(brand), column: 1), At(Ui.WindowDragRegion(), column: 2),
-                At(_tasks, column: 3), At(actions, column: 4) }
+            BorderBrush = Brush.Parse(DesignTokens.Hairline),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = _header
         };
-        _tasks.Margin = new Thickness(0, 0, 6, 0);
-        _tasks.Spacing = 2;
         DockPanel.SetDock(header, Dock.Top);
         _workSurface.Child = _body;
-        Content = new Grid
-        {
-            Background = ShelfUi.Canvas,
-            Children = { new DockPanel { Children = { header, _status, _workSurface } }, Ui.TitleBarDragRegion() }
-        };
-        SizeChanged += (_, _) => AdjustHeader();
+        _shell.Children.Add(new DockPanel { Children = { header, _status, _workSurface } });
+        _shell.Children.Add(Ui.TitleBarDragRegion());
+        Content = _shell;
         AddHandler(KeyDownEvent, ShellKeys, RoutingStrategies.Tunnel);
         if (_ssh is not null) _ssh.Changed += OnDeviceChanged;
         _translation.SendResultToShelf = (text, incomplete) => Shelf.AddText(text, incomplete ? "部分译文" : "译文", _translationParent);
@@ -129,13 +94,10 @@ public sealed partial class MainWindow
     private void UpdateShell()
     {
         var shelf = CurrentPage == MainPage.Shelf;
-        var tools = CurrentPage == MainPage.Tools;
-        _back.IsVisible = !shelf;
-        _allTools.IsEnabled = !tools;
-        _preferences.IsVisible = !shelf;
+        _header.SelectPage(CurrentPage);
         _workSurface.Background = ShelfUi.Canvas;
-        _workSurface.CornerRadius = new CornerRadius(shelf || tools ? 0 : 14);
-        _workSurface.Margin = shelf || tools ? default : new Thickness(10, 3, 10, 10);
+        _workSurface.CornerRadius = new CornerRadius(shelf ? 0 : 14);
+        _workSurface.Margin = shelf ? default : new Thickness(10, 3, 10, 10);
         _body.Foreground = ShelfUi.Text;
     }
 
@@ -147,26 +109,16 @@ public sealed partial class MainWindow
         _playSwitch.IsChecked = _controller.Settings.ShelfAutoPlay;
         _pinSwitch.IsChecked = _controller.Settings.ShelfCollapseAfterPin;
         _updating = false;
-        var enabled = _controller.Settings.ScreenPasteEnabled;
-        if (_take.Content is StackPanel panel && panel.Children[1] is TextBlock label)
-        {
-            label.Text = enabled ? "截图" : "截图已关";
-            label.Foreground = enabled ? ShelfUi.Text : ShelfUi.Muted;
-        }
-        AutomationProperties.SetName(_take, enabled ? "区域截图" : "截图已关，打开截图与贴图设置");
-        ToolTip.SetTip(_take, enabled ? $"截图 · {ShortcutLabels.Capture}" : ShelfTool.EnableHint);
-        ToolTip.SetTip(_record, enabled ? "录屏" : ShelfTool.EnableHint);
         Shelf.SettingsChanged();
-        if (CurrentPage == MainPage.Tools) Tools.Refresh();
         RefreshActivities();
         if (BarVisible) _bar!.Sync();
     }
 
     private void RefreshAttention()
     {
-        _attentionDot.IsVisible = _attention.Values.Any(color => color is not null);
-        _attentionDot.Background = Brush.Parse(_attention.Values.Contains(DesignTokens.Recording)
-            ? DesignTokens.Recording : DesignTokens.AttentionDot);
+        _header.SetAttention(_attention.Values.Contains(DesignTokens.Recording) ? DesignTokens.Recording
+            : _attention.Values.Any(color => color is not null) ? DesignTokens.AttentionDot : null);
+        if (ToolsOpen) Tools.Refresh();
     }
 
     private void OnDeviceChanged() => Dispatcher.UIThread.Post(RefreshActivities);
@@ -195,24 +147,69 @@ public sealed partial class MainWindow
     {
         if (_shellReleased) return;
         var active = Activities().ToArray();
-        var key = string.Join('|', active.Select(item => item.Label));
+        var shortcuts = ShelfTools.QuickAccess(Tools.Favorites()).ToArray();
+        var enabled = _controller.Settings.ScreenPasteEnabled;
+        var key = $"{enabled}|{ShortcutLabels.Capture}|" + string.Join(',', shortcuts.Select(t => t.Action))
+            + "|" + string.Join('|', active.Select(item => item.Label));
         if (key == _activityKey) return;
         _activityKey = key;
-        _tasks.Children.Clear();
-        foreach (var (page, label, icon) in active)
-        {
-            var button = ShelfUi.Button(label, icon, () => Navigate(page), false);
-            button.Content = Glyph(icon, 16, Lime);
-            _tasks.Children.Add(button);
-        }
-        AdjustHeader();
+        _header.Refresh(enabled, shortcuts, active);
         if (BarVisible) _bar!.Sync();
     }
 
-    internal void OpenTools() => Navigate(MainPage.Tools);
-    internal void BackFromTools() => Navigate(_previousPage);
+    internal ToolFocus CaptureToolFocus() => FocusManager?.GetFocusedElement() switch
+    {
+        TextBox input => new(input, input.SelectionStart, input.SelectionEnd),
+        Control target => new(target),
+        _ => default
+    };
+
+    internal void OpenTools(ToolFocus? previous = null)
+    {
+        if (ToolsOpen || _controller.IsQuitting) return;
+        StopRecordingShortcut();
+        _focusBeforeTools = previous ?? CaptureToolFocus();
+        Shelf.CancelCardGesture();
+        Shelf.PausePlayback();
+        _shell.Children.Add(Tools);
+        Tools.Open();
+    }
+
+    internal void CloseTools(bool restoreFocus = true)
+    {
+        if (!ToolsOpen) return;
+        _shell.Children.Remove(Tools);
+        var (target, start, end) = _focusBeforeTools;
+        _focusBeforeTools = default;
+        if (!IsVisible) return;
+        if (restoreFocus && target is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } &&
+            TopLevel.GetTopLevel(target) == this && target.Focus() && target is TextBox input)
+        {
+            input.SelectionStart = start;
+            input.SelectionEnd = end;
+        }
+        Shelf.RefreshPlayback();
+    }
+
+    internal void RunTool(ShelfAction action)
+    {
+        var dismiss = ToolsOpen;
+        var tool = ShelfTools.Get(action);
+        var samePage = tool.Page == CurrentPage && action != ShelfAction.Models;
+        CloseTools(restoreFocus: samePage);
+        if (samePage) return;
+        _controller.Run(async () =>
+        {
+            // Give the compositor time to remove the search surface before a normal capture.
+            if (dismiss && action == ShelfAction.Capture && _controller.Settings.ScreenPasteEnabled)
+                await Task.Delay(100);
+            if (!_controller.IsQuitting) await Shelf.RunToolAsync(action, fromTools: true);
+        });
+    }
+
     internal void ShowShelf()
     {
+        CloseTools(restoreFocus: false);
         Shelf.Home();
         if (CurrentPage != MainPage.Shelf) Navigate(MainPage.Shelf);
     }
@@ -253,7 +250,7 @@ public sealed partial class MainWindow
 
     internal void OpenModelSettings()
     {
-        Navigate(MainPage.Settings);
+        if (CurrentPage != MainPage.Settings) Navigate(MainPage.Settings);
         Dispatcher.UIThread.Post(() => _models.BringIntoView(), DispatcherPriority.Loaded);
     }
 
@@ -264,10 +261,10 @@ public sealed partial class MainWindow
         if (e.Key == Key.K && e.KeyModifiers == command)
         {
             e.Handled = true;
-            if (CurrentPage == MainPage.Tools) BackFromTools(); else OpenTools();
+            if (ToolsOpen) CloseTools(); else OpenTools();
             return;
         }
-        if (CurrentPage == MainPage.Tools) { Tools.HandleKey(e); return; }
+        if (ToolsOpen) { Tools.HandleKey(e); return; }
         if (CurrentPage == MainPage.Shelf) { Shelf.HandleKey(e, command); return; }
         if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && e.Source is Visual visual &&
             !visual.GetSelfAndVisualAncestors().Any(c => c is TextBox or ComboBox or Popup or Slider))
