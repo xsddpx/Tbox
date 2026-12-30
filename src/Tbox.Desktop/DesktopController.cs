@@ -1154,9 +1154,9 @@ public sealed class DesktopController : IDisposable
 
     internal Task ToggleFavoriteToolAsync(ShelfAction action) => UpdateSettingsAsync(settings =>
     {
-        var favorites = (settings.FavoriteTools ?? []).Where(id => id is not null && Enum.IsDefined(typeof(ShelfAction), id))
-            .Distinct(StringComparer.Ordinal).ToList();
-        if (!favorites.Remove(action.ToString())) favorites.Add(action.ToString());
+        var favorites = ShelfTools.FavoriteIds(settings.FavoriteTools)
+            .Where(id => id is not null && Enum.IsDefined(typeof(ShelfAction), id)).ToList();
+        if (!favorites.Remove(action.ToString())) favorites.Insert(0, action.ToString());
         return settings with { FavoriteTools = favorites.ToArray() };
     });
 

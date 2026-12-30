@@ -325,7 +325,7 @@ public sealed class KeepAwakeTests
         Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
 
         awake.SystemSleep = SystemSleepStatus.Normal;
-        scope.Main.Navigate(MainPage.Tools);
+        scope.Main.OpenTools();
         scope.Main.Navigate(MainPage.KeepAwake);
         await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
         Assert.Single(awake.Requests);
@@ -434,9 +434,10 @@ public sealed class KeepAwakeTests
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var scope = new Scope(new FakePlatform());
         await scope.InitializeAsync(new AppSettings());
-        scope.Controller.ShowMain(MainPage.Tools); Layout(scope.Main);
-        var item = Assert.Single(scope.Main.GetVisualDescendants().OfType<Button>(),
-            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "保持唤醒" && b.GetVisualAncestors().Contains(scope.Main.CurrentPageView));
+        scope.Controller.ShowMain();
+        scope.Main.OpenTools(); Layout(scope.Main);
+        var item = Assert.Single(scope.Main.Tools.GetVisualDescendants().OfType<Button>(),
+            b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "保持唤醒");
         item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Layout(scope.Main);
         Assert.Equal(MainPage.KeepAwake, scope.Main.CurrentPage);
         Assert.Contains(Texts(scope.Main), t => t == "未开启");

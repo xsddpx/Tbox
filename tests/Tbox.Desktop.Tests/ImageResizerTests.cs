@@ -364,7 +364,8 @@ public sealed class ImageResizerTests
             main.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
             var texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
-            Assert.Contains("共 2 张图片", texts);
+            Assert.Contains("待处理图片", texts);
+            Assert.Contains("2 张", texts);
             Assert.Equal(original, await File.ReadAllBytesAsync(first));
         }
         finally
@@ -542,7 +543,9 @@ public sealed class ImageResizerTests
 
             Assert.Equal(ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
             var texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
-            Assert.Contains("共 1 张图片", texts);
+            Assert.Contains("待处理图片", texts);
+            Assert.Contains("1 张", texts);
+            Assert.Contains("将保存到原图旁的 resized 文件夹", texts);
             Assert.Contains(texts, t => t is not null && t.Contains("300 × 150 → 150 × 75"));
 
             var pctCombo = main.CurrentPageView.GetVisualDescendants().OfType<ComboBox>()
@@ -571,6 +574,8 @@ public sealed class ImageResizerTests
             main.UpdateLayout();
             texts = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
             Assert.Contains(texts, t => t is not null && t.Contains("8192 × 512 → 16383 × 1024"));
+            await main.ImageResizer.PreviewReady;
+            main.UpdateLayout();
             TaskToolbarTests.Preview(main, "webp-size-limit");
         }
         finally

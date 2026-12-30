@@ -1,8 +1,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Themes.Fluent;
@@ -18,7 +20,7 @@ using Scope = Tbox.Desktop.Tests.MainWindowTests.Scope;
 
 namespace Tbox.Desktop.Tests;
 
-public sealed class ShelfViewTests
+public sealed partial class ShelfViewTests
 {
     private static KeyModifiers Command => OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
     private static void Layout(Window window)
@@ -46,6 +48,16 @@ public sealed class ShelfViewTests
 
     private static Button Find(Visual parent, string label) =>
         Assert.Single(Buttons(parent), button => AutomationProperties.GetName(button) == label);
+
+    private static ShelfHeader Header(MainWindow main) => Assert.Single(main.GetVisualDescendants().OfType<ShelfHeader>());
+
+    private static void ClickAt(MainWindow main, Button button)
+    {
+        var center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), main)!.Value;
+        main.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+        main.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+        Layout(main);
+    }
 
     private static void Click(Window window, string label)
     {
@@ -105,7 +117,7 @@ public sealed class ShelfViewTests
     {
         var all = ShelfTools.ForPlatform(true, true);
         Assert.Equal(Enum.GetValues<ShelfAction>().Order(), all.Select(item => item.Action).Order());
-        Assert.Equal(Enum.GetValues<MainPage>().Except([MainPage.Shelf, MainPage.Tools]).Order(),
+        Assert.Equal(Enum.GetValues<MainPage>().Except([MainPage.Shelf]).Order(),
             all.Select(tool => tool.Page).OfType<MainPage>().Distinct().Order());
         var minimal = ShelfTools.ForPlatform(false, false);
         Assert.DoesNotContain(minimal, tool => tool.Action is ShelfAction.QuickLook or ShelfAction.Topmost);
@@ -395,6 +407,14 @@ public sealed class ShelfViewTests
         Click(main, "选择 旅行手记 03.png");
         Assert.True(Find(main, "缩放 2 张").IsEnabled);
         TaskToolbarTests.Preview(main, "shelf-grid");
+        KeyDown(main, Key.K, Command); Layout(main);
+        TaskToolbarTests.Preview(main, "shelf-tools");
+        KeyDown(main, Key.Escape); Layout(main);
+        Assert.True(Find(main, "缩放 2 张").IsEnabled);
+        ClickAt(main, Find(Header(main), "保持唤醒"));
+        ClickAt(main, Find(Header(main), "暂存台"));
+        await view.PreviewReady; Layout(main);
+        Assert.True(Find(main, "缩放 2 张").IsEnabled);
         Click(main, "下一页");
         await view.PreviewReady; Layout(main);
         Assert.Equal(3, Loaded());
@@ -430,20 +450,24 @@ public sealed class ShelfViewTests
         var main = await ShowAsync(scope);
         main.Navigate(MainPage.ImageResizer);
         KeyDown(main, Key.K, Command); Layout(main);
-        Assert.Equal(MainPage.Tools, main.CurrentPage);
+        Assert.True(main.ToolsOpen);
+        Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
         var search = Assert.Single(main.Tools.GetVisualDescendants().OfType<TextBox>());
         search.Text = "resize"; Layout(main);
-        Assert.True(Find(main, "图片缩放").IsEnabled);
+        Assert.True(Find(main.Tools, "图片缩放").IsEnabled);
         KeyDown(search, Key.Escape); Layout(main);
+        Assert.False(main.ToolsOpen);
         Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
         main.OpenTools(); Layout(main);
+        Click(main, "取消收藏图片缩放");
+        await UntilAsync(() => !main.Tools.Favorites().Any(t => t.Action == ShelfAction.Resize));
         Click(main, "收藏图片缩放");
-        await UntilAsync(() => main.Tools.Favorites().Any());
+        await UntilAsync(() => main.Tools.Favorites().First().Action == ShelfAction.Resize);
         await scope.Controller.SetShelfBarAutoHideAsync(true);
         await scope.Controller.SetShelfAutoPlayAsync(false);
         await scope.Controller.SetShelfCollapseAfterPinAsync(false);
         var settings = await scope.ReadSettingsAsync();
-        Assert.Equal(["Resize"], settings.FavoriteTools!);
+        Assert.Equal(["Resize", "Translate", "Awake"], settings.FavoriteTools!);
         Assert.True(settings.ShelfBarAutoHide);
         Assert.False(settings.ShelfAutoPlay);
         Assert.False(settings.ShelfCollapseAfterPin);
@@ -578,8 +602,9 @@ public sealed class ShelfViewTests
         main.OpenTools();
         var path = Poster(scope, 0);
         await view.AddExportAsync(path, "result.png", null, temporary: true);
-        Assert.Equal(MainPage.Tools, main.CurrentPage);
-        main.BackFromTools();
+        Assert.True(main.ToolsOpen);
+        Assert.Equal(MainPage.Shelf, main.CurrentPage);
+        main.CloseTools();
         Layout(main);
         Assert.Equal(draft.Text, Assert.Single(view.GetVisualDescendants().OfType<TextBox>()).Text);
         Click(main, "加入暂存台");
@@ -748,7 +773,11 @@ public sealed class ShelfViewTests
         KeyDown(main, Key.Left);
         await view.PreviewReady; Layout(main);
         Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("960 × 540") == true);
+        var content = view.Content;
         main.OpenTools();
+        Assert.Same(content, view.Content);
+        main.Navigate(MainPage.ImageResizer);
+        Assert.False(main.ToolsOpen);
         Assert.Null(view.Content);
     }
 

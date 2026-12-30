@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Tbox.Core;
+using Tbox.Desktop.Models;
 
 namespace Tbox.Desktop;
 
@@ -49,6 +51,7 @@ internal static class SmokeTest
             controller.Main.OpenTools();
             await Task.Delay(100);
             Render(controller.Main, Path.Combine(directory, "all-tools.png"));
+            await VerifyQuickAccessAsync(controller.Main, directory);
             controller.Main.ShowShelf();
             var recording = args.Contains("--verify-recording")
                 ? await RecordingSmokeTest.RunAsync(controller.Platform, controller.Main, directory) : null;
@@ -59,7 +62,7 @@ internal static class SmokeTest
             controller.Main.Hide();
             await WriteResultAsync(directory, JsonSerializer.Serialize(new
             {
-                success = true, nativeOcr = true, pixelCrop = true, uiRendered = true, shelf = true,
+                success = true, nativeOcr = true, pixelCrop = true, uiRendered = true, shelf = true, quickAccess = true,
                 screenPermission = controller.Platform.HasScreenPermission, captureVerified, displayCount, recognizedText = ocr.Text,
                 recording, toolbar, modelServices, translation
             }, new JsonSerializerOptions { WriteIndented = true }));
@@ -70,6 +73,28 @@ internal static class SmokeTest
             Environment.ExitCode = 1;
         }
         finally { controller.Quit(); }
+    }
+
+    internal static async Task VerifyQuickAccessAsync(Views.MainWindow main, string directory)
+    {
+        if (!main.ToolsOpen || main.CurrentPage != MainPage.Shelf)
+            throw new InvalidOperationException("工具搜索未保留暂存台。");
+        main.RunTool(ShelfAction.Resize);
+        main.UpdateLayout();
+        if (main.ToolsOpen || main.CurrentPage != MainPage.ImageResizer)
+            throw new InvalidOperationException("从搜索打开图片缩放失败。");
+        await main.ImageResizer.AddPathsAsync([Path.Combine(directory, "ocr-fixture.png")]);
+        main.UpdateLayout();
+        await main.ImageResizer.PreviewReady;
+        main.UpdateLayout();
+        if (!main.ImageResizer.GetVisualDescendants().OfType<Avalonia.Controls.Image>()
+            .Any(image => image.IsEffectivelyVisible && image.Source is not null))
+            throw new InvalidOperationException("图片缩放未显示导入的测试图片。");
+        main.OpenTools();
+        main.CloseTools();
+        if (main.ToolsOpen || main.CurrentPage != MainPage.ImageResizer)
+            throw new InvalidOperationException("关闭搜索后丢失了原工作区。");
+        Render(main, Path.Combine(directory, "quick-resize.png"));
     }
 
     private static void Render(Avalonia.Controls.Window window, string path)

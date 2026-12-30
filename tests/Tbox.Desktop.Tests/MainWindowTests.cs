@@ -295,10 +295,9 @@ public sealed class MainWindowTests
         var card = Assert.Single(main.CurrentPageView.GetVisualDescendants().OfType<UpdateCard>());
         var behavior = Assert.Single(headings, t => t.Text == "应用行为");
         Assert.True(card.TranslatePoint(new Point(0, card.Bounds.Height), main)!.Value.Y <= behavior.TranslatePoint(default, main)!.Value.Y);
-        var version = Assert.Single(main.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"v{MainWindow.Version}");
-        var brand = Assert.Single(main.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Tbox");
-        Assert.Same(brand.Parent, version.Parent);
-        Assert.True(version.TranslatePoint(default, main)!.Value.Y >= brand.TranslatePoint(new Point(0, brand.Bounds.Height), main)!.Value.Y);
+        Assert.Single(card.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"Tbox {MainWindow.Version}");
+        Assert.Single(card.GetVisualDescendants().OfType<Image>());
+        Assert.DoesNotContain(main.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"v{MainWindow.Version}" || t.Text == "Tbox");
         main.Navigate(MainPage.Capture);
         Layout(main);
         var actions = new[] { "贴出剪贴板", "长截图", "录屏", "识别文字" }.Select(label => Find(main, label)).ToArray();
@@ -1178,7 +1177,7 @@ public sealed class MainWindowTests
     private static Button Find(MainWindow window, string label, bool header = false)
     {
         window.UpdateLayout();
-        var page = window.CurrentPageView;
+        Visual page = window.ToolsOpen ? window.Tools : window.CurrentPageView;
         var buttons = header
             ? window.GetVisualDescendants().OfType<Button>().Where(b => !b.GetVisualAncestors().Contains(page))
             : page.GetVisualDescendants().OfType<Button>();
@@ -1199,7 +1198,7 @@ public sealed class MainWindowTests
         var dot = Find(window, page == "截图" ? "截图与贴图" : page)
             .GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Width == 6);
         var color = (dot?.Background as ISolidColorBrush)?.Color;
-        window.BackFromTools();
+        window.CloseTools();
         Layout(window);
         return color;
     }

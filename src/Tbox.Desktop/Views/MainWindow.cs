@@ -8,7 +8,6 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Tbox.Core;
@@ -31,7 +30,6 @@ public sealed partial class MainWindow : Window
     private readonly record struct RecentFile(string Path, DateTime ModifiedUtc, DateTime CreatedUtc, long Length);
     private RecentFile[] _recentFiles = [];
     private Dictionary<RecentFile, Bitmap> _thumbnails = [];
-    private readonly Bitmap _brand;
     private bool _updating;
     private bool _initialSizeApplied;
 
@@ -114,7 +112,6 @@ public sealed partial class MainWindow : Window
         MinWidth = MinimumWidth; MinHeight = MinimumHeight;
         RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ExtendClientAreaToDecorationsHint = true; ExtendClientAreaTitleBarHeightHint = 34;
-        using (var asset = AssetLoader.Open(new Uri("avares://Tbox.Desktop/Assets/StoreLogo.png"))) _brand = new Bitmap(asset);
 
         _capturePermissionButton = Ui.Primary("去授权", controller.RequestPermission, "允许屏幕录制");
         _capturePermission = Ui.WarningBar(IconKind.Capture, "需要屏幕录制权限",
@@ -192,12 +189,26 @@ public sealed partial class MainWindow : Window
                 Hide();
             }
         };
-        Closed += (_, _) => { ReleaseShell(); ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); _brand.Dispose(); };
+        Closed += (_, _) => { ReleaseShell(); ImageResizer.CancelPendingWork(); _translation.Dispose(); _models.Dispose(); _update.Release(); ReleaseThumbnails(); };
         PropertyChanged += (_, args) =>
         {
             if (args.Property != IsVisibleProperty) return;
-            if (IsVisible) { RefreshRecent(); if (CurrentPage == MainPage.Shelf) Shelf.Open(); }
-            else { Shelf.Suspend(); StopRecentRefresh(); _models.Leave(); _translation.Leave(); Converter.Pause(); }
+            if (IsVisible)
+            {
+                RefreshRecent();
+                if (CurrentPage == MainPage.Shelf) Shelf.Open();
+                if (CurrentPage == MainPage.ImageResizer) ImageResizer.ResumePreviews();
+            }
+            else
+            {
+                CloseTools(restoreFocus: false);
+                Shelf.Suspend();
+                ImageResizer.ReleasePreviews();
+                StopRecentRefresh();
+                _models.Leave();
+                _translation.Leave();
+                Converter.Pause();
+            }
         };
         Activated += (_, _) =>
         {
@@ -226,6 +237,7 @@ public sealed partial class MainWindow : Window
 
     internal void Navigate(MainPage page)
     {
+        CloseTools(restoreFocus: false);
         StopRecordingShortcut();
         if (page != MainPage.KeepAwake) _lidMonitor.Stop();
         if (CurrentPage == MainPage.Settings && page != MainPage.Settings) _models.Leave();
@@ -233,12 +245,10 @@ public sealed partial class MainWindow : Window
         if (CurrentPage == MainPage.VideoConverter && page != MainPage.VideoConverter) Converter.Pause();
         if (page != MainPage.Capture) StopRecentRefresh();
         if (CurrentPage == MainPage.Shelf && page != MainPage.Shelf) Shelf.Suspend();
-        if (page == MainPage.Tools && CurrentPage != MainPage.Tools) _previousPage = CurrentPage;
         CurrentPage = page;
         _body.Content = _pages[page];
         UpdateShell();
         if (page == MainPage.Shelf && IsVisible) Shelf.Open();
-        if (page == MainPage.Tools) Tools.Open();
         SetStatus("");
         if (page == MainPage.Capture) RefreshRecent();
         if (page == MainPage.WindowTopmost) RefreshWindowTopmost();

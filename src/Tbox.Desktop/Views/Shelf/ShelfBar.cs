@@ -84,7 +84,8 @@ internal sealed class ShelfBar : Window
     internal void Sync()
     {
         if (!_controller.Settings.ShelfBarAutoHide) _small = false;
-        var favorites = _owner.Tools.Favorites().Take(3).ToArray();
+        // Preserve the original floating bar until the user customizes favorites.
+        var favorites = _controller.Settings.FavoriteTools is null ? [] : _owner.Tools.Favorites().Take(3).ToArray();
         var actions = favorites.Length == 0 ? new[] { ShelfAction.Capture, ShelfAction.Record, ShelfAction.Import }
             : favorites.Select(tool => tool.Action).ToArray();
         var activities = _owner.Activities().ToArray();
@@ -132,7 +133,11 @@ internal sealed class ShelfBar : Window
             button.Content = Glyph(task.Icon, 16, Lime);
             _row.Children.Add(button);
         }
-        _row.Children.Add(ShelfUi.Button("全部工具", IconKind.Grid, () => Open(MainPage.Tools), false));
+        _row.Children.Add(ShelfUi.Button("全部工具", IconKind.Grid, () =>
+        {
+            Open(MainPage.Shelf);
+            _owner.OpenTools();
+        }, false));
         _row.Children.Add(ShelfUi.Button("隐藏浮动工具条", IconKind.Close, Hide, false));
         Dispatcher.UIThread.Post(Constrain, DispatcherPriority.Loaded);
     }

@@ -100,7 +100,7 @@ internal sealed partial class ShelfView
         if (items.Count == 0 || items.Any(item => !item.CanResize)) return;
         var paths = new List<string>();
         foreach (var item in items) paths.Add(await PathForTransferAsync(item));
-        if (_disposed || _private || !_owner.IsVisible || _owner.CurrentPage is not (MainPage.Shelf or MainPage.Tools)) return;
+        if (_disposed || _private || !_owner.IsVisible || _owner.ToolsOpen || _owner.CurrentPage != MainPage.Shelf) return;
         _owner.Navigate(MainPage.ImageResizer);
         await _owner.ImageResizer.AddPathsAsync(paths, fromShelf: true);
     }
@@ -180,7 +180,7 @@ internal sealed partial class ShelfView
         PresentResult(reveal);
     }
 
-    private bool ConverterInFront => _owner.IsVisible && _owner.CurrentPage == MainPage.VideoConverter &&
+    private bool ConverterInFront => _owner.IsVisible && !_owner.ToolsOpen && _owner.CurrentPage == MainPage.VideoConverter &&
         _owner.WindowState != WindowState.Minimized;
 
     // A background export must not interrupt a different tool, an edit or a collapsed window.

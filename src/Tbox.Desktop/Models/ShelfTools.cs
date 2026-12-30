@@ -21,6 +21,14 @@ internal sealed record ShelfTool(ShelfAction Action, string Title, IconKind Icon
 
 internal static class ShelfTools
 {
+    // Null means the user has never edited favorites. An explicit empty list stays empty.
+    public static IEnumerable<string> FavoriteIds(string[]? saved) =>
+        (saved ?? [nameof(ShelfAction.Resize), nameof(ShelfAction.Translate), nameof(ShelfAction.Awake)])
+        .Distinct(StringComparer.Ordinal);
+
+    public static IEnumerable<ShelfTool> QuickAccess(IEnumerable<ShelfTool> favorites) =>
+        favorites.Where(t => t.Action is not (ShelfAction.Capture or ShelfAction.Record or ShelfAction.Settings)).Take(3);
+
     private static readonly ShelfTool[] All =
     [
         new(ShelfAction.Capture, "区域截图", IconKind.Capture, "屏幕", "截图 截屏 框选 screen capture jt jietu"),
