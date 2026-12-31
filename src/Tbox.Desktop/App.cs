@@ -34,10 +34,11 @@ public sealed class App : Application
             platform = OperatingSystem.IsMacOS() ? new MacPlatformServices()
                 : throw new PlatformNotSupportedException("当前支持 macOS 和 Windows。Windows 请使用 Windows 目标构建。");
 #endif
-            _controller = new DesktopController(platform, lifetime);
-            // Only the normal app lifetime owns the device grant and network helper.
-            // Package smoke tests and isolated window previews must not open the user's keychain.
-            var ssh = lifetime.Args?.Contains("--smoke-test") == true ? null : new Ssh.SshPageClient();
+            // Verification uses its own settings, pins, model services and cache.
+            // Do not read the installed profile or start a second tray or device client.
+            var smoke = lifetime.Args?.Contains("--smoke-test") == true ? Directory.CreateTempSubdirectory("tbox-verify-") : null;
+            _controller = new DesktopController(platform, lifetime, smoke is null ? null : Path.Combine(smoke.FullName, "settings.json"));
+            var ssh = smoke is null ? new Ssh.SshPageClient() : null;
             var main = new MainWindow(_controller, ssh);
             // Not lifetime.MainWindow: Avalonia shows that window at startup, and Tbox starts in the tray.
             _controller.Main = main;
@@ -54,14 +55,21 @@ public sealed class App : Application
                 (() => $"隐藏 / 显示贴图   {ShortcutLabels.Toggle}", _controller.TogglePins), (null, () => { }),
                 (() => "退出 Tbox", _controller.Quit)
             ];
-            if (OperatingSystem.IsMacOS()) CreateStatusItem(_controller, menu);
-            else CreateTrayIcon(_controller, menu);
-            _controller.ShortcutsChanged += () => RetitleMenu(menu);
+            if (smoke is null)
+            {
+                if (OperatingSystem.IsMacOS()) CreateStatusItem(_controller, menu);
+                else CreateTrayIcon(_controller, menu);
+                _controller.ShortcutsChanged += () => RetitleMenu(menu);
+            }
             lifetime.Exit += (_, _) =>
             {
                 ssh?.Dispose();
                 if (activation is not null) activation.Activated -= OnActivated;
                 _tray?.Dispose(); _statusItem?.Dispose(); _controller.Dispose();
+                if (smoke is null) return;
+                try { smoke.Delete(recursive: true); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { AppLog.Write("Smoke profile cleanup: " + error.GetType().Name); }
             };
             lifetime.ShutdownRequested += (_, e) =>
             {

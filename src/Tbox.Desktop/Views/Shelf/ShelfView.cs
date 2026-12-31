@@ -186,7 +186,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             var next = FillPreviewsAsync(_visible.ToArray(), _refresh);
             PreviewReady = PreviewReady.IsCompleted ? next : Task.WhenAll(PreviewReady, next);
         }
-        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor && !_owner.ToolsOpen) editor.Focus(); }, DispatcherPriority.Loaded);
+        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor && !_owner.SettingsOpen) editor.Focus(); }, DispatcherPriority.Loaded);
     }
 
     private async Task FillPreviewsAsync((ShelfItem Item, Image Image, TextBlock? Detail)[] cards, CancellationTokenSource source)
@@ -494,6 +494,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         if (Session.CanUndo) right.Children.Add(Button("撤销移除", IconKind.Undo, UndoRemove, false));
         right.Children.Add(Button(_private ? "恢复预览" : "隐藏预览", _private ? IconKind.EyeOff : IconKind.Eye, TogglePrivacy, false));
         right.Children.Add(Button("快捷键", IconKind.Keyboard, () => Show(Display.Shortcuts), false));
+        right.Children.Add(Button("收起为浮动工具条", IconKind.Collapse, _owner.CollapseToBar, false));
         right.Spacing = 3;
         var hint = browse && Session.Current is not null && !_private
             ? Row(KeyCap("←"), KeyCap("→"), Label("切换", 12, Muted), KeyCap("Space"), Label(Session.Current.CanConvert ? "播放 / 暂停" : "预览", 12, Muted))

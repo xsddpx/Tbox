@@ -46,10 +46,16 @@ internal abstract class QuickLookPreview(string path, QuickLookContext context) 
     public static QuickLookPreview Create(string path, QuickLookContext context)
     {
         var directory = Directory.Exists(path);
-        return QuickLookPolicy.Classify(path, directory, context.Source.ImageExtensions, context.Source.HasPreviewHandler) switch
+        var settings = context.Settings;
+        if (!directory && !settings.PreviewAudio && QuickLookPolicy.IsAudio(path)) return new QuickLookInfo(path, context, thumbnailAllowed: false);
+        var kind = QuickLookPolicy.Classify(path, directory, context.Source.ImageExtensions, context.Source.HasPreviewHandler);
+        return kind switch
         {
             QuickLookKind.PreviewHandler => new QuickLookShellHandler(path, context),
             QuickLookKind.Office => new QuickLookOfficeView(path, context),
+            QuickLookKind.Image or QuickLookKind.Svg when !settings.PreviewImages => new QuickLookInfo(path, context, thumbnailAllowed: false),
+            QuickLookKind.Text or QuickLookKind.Markdown when !settings.PreviewText => new QuickLookInfo(path, context, thumbnailAllowed: false),
+            QuickLookKind.Audio => new QuickLookVideo(path, context, audioOnly: true),
             QuickLookKind.Image => new QuickLookImage(path, context),
             QuickLookKind.Video => new QuickLookVideo(path, context),
             QuickLookKind.Pdf => new QuickLookPdf(path, context),
@@ -57,7 +63,7 @@ internal abstract class QuickLookPreview(string path, QuickLookContext context) 
             QuickLookKind.Text => new QuickLookText(path, context),
             QuickLookKind.Markdown => new QuickLookMarkdown(path, context),
             QuickLookKind.Svg => new QuickLookSvg(path, context),
-            _ when !directory && SniffText(path) => new QuickLookText(path, context),
+            _ when !directory && settings.PreviewText && SniffText(path) => new QuickLookText(path, context),
             _ => new QuickLookInfo(path, context)
         };
     }
@@ -222,10 +228,10 @@ internal sealed class QuickLookImage(string path, QuickLookContext context) : Qu
     }
 }
 
-internal sealed class QuickLookVideo(string path, QuickLookContext context) : QuickLookPreview(path, context)
+internal sealed class QuickLookVideo(string path, QuickLookContext context, bool audioOnly = false) : QuickLookPreview(path, context)
 {
     private const double ControlsHeight = 48;
-    private readonly VideoView _video = new();
+    private readonly VideoView? _video = audioOnly ? null : new();
     private readonly Slider _position = new() { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _time = new() { FontSize = 12, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center, Text = "00:00 / 00:00" };
     private readonly TextBlock _error = new() { FontSize = 14, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, IsVisible = false,
@@ -240,6 +246,8 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     private MediaPlayer? _player;
     private bool _updating, _disposed, _replaying;
     private bool? _lastPlaying;
+    private readonly TextBlock _audioHint = Ui.Description("点击播放或按空格键试听");
+    internal bool IsPlaying => _player?.IsPlaying == true;
     private string? _lastTimeText;
     internal Task DisposalTask { get; private set; } = Task.CompletedTask;
 
@@ -251,6 +259,7 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
         var engine = await Context.Engine();
         if (_disposed || cancellationToken.IsCancellationRequested) return null;
         var media = new LibVLCSharp.Shared.Media(engine, Path, FromType.FromPath);
+        if (audioOnly) media.AddOption(":no-video");
         try
         {
             await media.Parse(MediaParseOptions.ParseLocal, 3000, cancellationToken);
@@ -270,6 +279,7 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
             _media = media;
         }
         BuildView();
+        if (audioOnly) return (QuickLookPolicy.InfoWidth * Context.Scale, QuickLookPolicy.InfoHeight * Context.Scale);
         foreach (var track in media.Tracks)
         {
             if (track.TrackType != TrackType.Video || track.Data.Video.Width == 0 || track.Data.Video.Height == 0) continue;
@@ -284,14 +294,21 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
 
     private void BuildView()
     {
-        _play = Ui.IconButton(IconKind.Pause, "播放 / 暂停", TogglePlayback);
+        _play = Ui.IconButton(audioOnly ? IconKind.Play : IconKind.Pause, "播放 / 暂停", TogglePlayback);
         var controls = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Height = ControlsHeight, MaxWidth = 800,
             Margin = new Thickness(16, 0), Children = { _play, Ui.Column(_position, 1), Ui.Column(_time, 2) }
         };
         DockPanel.SetDock(controls, Dock.Bottom);
-        var canvas = new Grid { Background = Brush.Parse(DesignTokens.MediaCanvas), Children = { _video, _error } };
+        var canvas = new Grid { Background = Brush.Parse(DesignTokens.MediaCanvas) };
+        if (_video is not null) canvas.Children.Add(_video);
+        else canvas.Children.Add(new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Spacing = 14,
+            Children = { ShelfUi.Glyph(IconKind.Speaker, 48, IconBrush), _audioHint }
+        });
+        canvas.Children.Add(_error);
         View = new DockPanel { Children = { controls, canvas } };
         _position.ValueChanged += (_, _) => { if (!_updating && _player is { IsSeekable: true } player) player.Time = (long)_position.Value; };
         _timer.Tick += (_, _) => Update();
@@ -314,6 +331,13 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
             _error.Text = $"你的设备不支持 {System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant()} 格式。";
             _error.IsVisible = true;
         });
+        if (_video is null)
+        {
+            // Opening an audio file should not make sound until the user presses Play.
+            player.Media = _media;
+            Update();
+            return;
+        }
         _video.MediaPlayer = player;
         // Peek plays videos automatically and does not loop them.
         player.Play(_media);
@@ -361,7 +385,7 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
     private void Update()
     {
         if (_player is not { } player || _disposed || _replaying) return;
-        var length = Math.Max(0, player.Length);
+        var length = Math.Max(0, player.Length > 0 ? player.Length : _media?.Duration ?? 0);
         var time = Math.Max(0, player.Time);
         _updating = true;
         _position.Maximum = Math.Max(1, length); _position.Value = time;
@@ -374,6 +398,7 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
         {
             _lastPlaying = playing;
             _play.Content = playing ? _pauseIcon : _playIcon;
+            if (audioOnly) _audioHint.Text = playing ? "正在播放" : "点击播放或按空格键试听";
         }
         if (state is VLCState.Paused or VLCState.Ended or VLCState.Stopped or VLCState.Error)
             _timer.Stop();
@@ -391,7 +416,7 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context) : Qu
             media = _media; _media = null;
         }
         _timer.Stop();
-        _video.MediaPlayer = null;
+        if (_video is not null) _video.MediaPlayer = null;
         // Stopping LibVLC can block for a moment; the file handle is released when it returns.
         DisposalTask = Task.Run(() =>
         {
@@ -589,7 +614,7 @@ internal sealed class QuickLookArchiveView(string path, QuickLookContext context
 }
 
 // Peek's UnsupportedFilePreview, also used for folders: icon on the left, name and details on the right.
-internal sealed class QuickLookInfo(string path, QuickLookContext context) : QuickLookPreview(path, context)
+internal sealed class QuickLookInfo(string path, QuickLookContext context, bool thumbnailAllowed = true) : QuickLookPreview(path, context)
 {
     private readonly CancellationTokenSource _stop = new();
     private Bitmap? _icon;
@@ -604,7 +629,9 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context) : Qui
         var info = directory ? (FileSystemInfo)new DirectoryInfo(Path) : new FileInfo(Path);
         if (!info.Exists) throw new FileNotFoundException("文件不存在。", Path);
         var type = Context.Source.TypeName(Path, directory);
-        var thumbnail = await Context.Source.ThumbnailAsync(Path, (int)Math.Round(180 * Context.Scale), thumbnailOnly: false, cancellationToken);
+        var thumbnail = thumbnailAllowed
+            ? await Context.Source.ThumbnailAsync(Path, (int)Math.Round(180 * Context.Scale), thumbnailOnly: false, cancellationToken)
+            : null;
         if (_disposed || cancellationToken.IsCancellationRequested)
         {
             thumbnail?.Dispose();

@@ -501,7 +501,7 @@ public sealed class ImageResizerTests
             Assert.InRange(queue.GetRealizedContainers().Count(), 1, 40);
             var combo = main.ImageResizer.GetVisualDescendants().OfType<ComboBox>()
                 .Single(c => AutomationProperties.GetName(c) == "缩放比例");
-            combo.SelectedIndex = 5;
+            combo.SelectedItem = "200%";
             queue.ScrollIntoView(paths.Length - 1);
             Layout();
             Assert.Contains(queue.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "249.png");
@@ -550,7 +550,7 @@ public sealed class ImageResizerTests
 
             var pctCombo = main.CurrentPageView.GetVisualDescendants().OfType<ComboBox>()
                 .Single(c => AutomationProperties.GetName(c) == "缩放比例");
-            pctCombo.SelectedIndex = 6; // 自定义…
+            pctCombo.SelectedIndex = pctCombo.ItemCount - 1; // 自定义…
             Dispatcher.UIThread.RunJobs();
             main.UpdateLayout();
 

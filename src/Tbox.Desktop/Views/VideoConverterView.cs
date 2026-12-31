@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -22,7 +21,9 @@ internal sealed class VideoConverterView : UserControl
     private readonly Button? _restart;
     private readonly Button _choose;
     private readonly Control _empty;
-    private readonly Rectangle _dropSurface;
+    private readonly MediaImportArea _drop;
+    private readonly Action<bool> _enableFormats;
+    private RecordingExportFormat? _preferredFormat;
     private CancellationTokenSource? _importCancellation;
     private Task _importTask = Task.CompletedTask;
     private bool _busy, _closing;
@@ -33,7 +34,7 @@ internal sealed class VideoConverterView : UserControl
     {
         _controller = controller;
         _savedRecording = savedRecording ?? (() => Task.CompletedTask);
-        _choose = Ui.Button("选择文件…", () => controller.Run(PickAsync));
+        _choose = Ui.Primary("选择文件", () => controller.Run(PickAsync), "选择文件…");
         _choose.HorizontalAlignment = HorizontalAlignment.Center;
         var title = Ui.Text("视频转换", DesignTokens.PageTitle); title.FontWeight = FontWeight.SemiBold; title.VerticalAlignment = VerticalAlignment.Center;
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 34,
@@ -44,36 +45,14 @@ internal sealed class VideoConverterView : UserControl
             _restart.Content = Ui.Row(new LineIcon(IconKind.Record) { Width = 16, Height = 16 }, new TextBlock { Text = "重新录屏" });
             header.Children.Add(Ui.Column(_restart, 1));
         }
-        var options = Ui.Text("导出设置", 16); options.FontWeight = FontWeight.SemiBold;
-        var isStandalone = restartRecording is null;
-        var save = Ui.Primary(isStandalone ? "保存宫格图…" : "保存视频…", () => { }); save.IsEnabled = false;
-        save.HorizontalAlignment = HorizontalAlignment.Stretch; save.HorizontalContentAlignment = HorizontalAlignment.Center;
-        save.Resources["ButtonBackgroundDisabled"] = Brush.Parse(DesignTokens.Disabled);
-        save.Resources["ButtonForegroundDisabled"] = Brush.Parse(DesignTokens.DisabledText);
-        save.Classes.Remove("accent");
-        _dropSurface = new Rectangle { Fill = Brush.Parse(DesignTokens.Canvas), Stroke = Brush.Parse(DesignTokens.DropStroke), StrokeThickness = 1,
-            StrokeDashArray = [5, 4], RadiusX = 9, RadiusY = 9, IsHitTestVisible = false };
-        var emptyTitle = Ui.Text("拖入视频或动图", 18); emptyTitle.FontWeight = FontWeight.SemiBold;
-        var dropContent = new StackPanel { Spacing = 8, Margin = new Thickness(9),
-            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Children =
-            { Ui.IconChip(IconKind.Film, ToolTone.Grey, 50, 25), emptyTitle, new TextBlock { Text = "支持 MP4、MOV、WebM、GIF、WebP 等", TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center, Foreground = Brush.Parse(DesignTokens.Hint), FontSize = 12 }, _choose } };
-        foreach (var child in dropContent.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
-        var formats = Ui.Segmented(isStandalone ? ["宫格图", "MP4", "GIF", "WebP"] : ["MP4", "GIF", "WebP", "宫格图"], 0, _ => { }, out _, out var enableFormats, equalWidth: true);
-        enableFormats(false);
-        var rate = new ComboBox { ItemsSource = new[] { "30 FPS" }, SelectedIndex = 0, IsEnabled = false, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-        var size = new ComboBox { ItemsSource = new[] { "100%" }, SelectedIndex = 0, IsEnabled = false, MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-        var emptySettings = new DockPanel { LastChildFill = true, Children =
-        {
-            new StackPanel { Spacing = 5, Children = { Ui.Description("等待导入素材"), save } },
-            new StackPanel { Spacing = 8, Children = { options, Ui.Description("格式"), formats, Setting("帧率", rate), Setting("尺寸", size) } }
-        } };
-        DockPanel.SetDock(emptySettings.Children[0], Dock.Bottom);
-        _empty = Workspace(new Border { Padding = new Thickness(10), Background = Brush.Parse(DesignTokens.Surface),
-            BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new(11),
-            Child = new Grid { Children = { _dropSurface, dropContent } } },
-            new Border { Background = Brush.Parse(DesignTokens.Surface), Padding = new Thickness(13), CornerRadius = new(11),
-                BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), Child = emptySettings });
+        var standalone = restartRecording is null;
+        var names = standalone ? VideoConversionEditor.ConverterFormatNames : VideoConversionEditor.RecordingFormatNames;
+        var choices = standalone ? VideoConversionEditor.ConverterFormats : VideoConversionEditor.RecordingFormats;
+        _drop = new MediaImportArea(IconKind.Film, "拖入视频或动图", "MP4、MOV、WebM、GIF、WebP 等", _choose);
+        var formats = Ui.Segmented(names, 0, i => _preferredFormat = choices[i], out _, out _enableFormats, equalWidth: true);
+        formats.Padding = new Thickness(4, 6);
+        formats.Margin = new Thickness(0, 7, 0, 0);
+        _empty = _drop.WithOptions("导出格式", formats);
         _body.Content = _empty;
         _status.IsVisible = false;
         Grid.SetRow(_body, 1); Grid.SetRow(_status, 2);
@@ -82,7 +61,7 @@ internal sealed class VideoConverterView : UserControl
         Loaded += (_, _) => Editor?.Start();
         DragDrop.SetAllowDrop(layout, true);
         layout.AddHandler(DragDrop.DragOverEvent, OnDragOver);
-        layout.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Highlight(false));
+        layout.AddHandler(DragDrop.DragLeaveEvent, (_, _) => _drop.Highlight(false));
         layout.AddHandler(DragDrop.DropEvent, OnDrop);
     }
 
@@ -91,13 +70,13 @@ internal sealed class VideoConverterView : UserControl
     {
         var canDrop = !_busy && !_closing && args.Data.Contains(DataFormats.Files);
         args.DragEffects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
-        Highlight(canDrop);
+        _drop.Highlight(canDrop);
         args.Handled = true;
     }
 
     private void OnDrop(object? sender, DragEventArgs args)
     {
-        Highlight(false);
+        _drop.Highlight(false);
         args.Handled = true;
         if (!_busy && !_closing && args.Data.GetFiles()?.FirstOrDefault()?.TryGetLocalPath() is { } path)
             _controller.Run(() => ImportAsync(path));
@@ -133,15 +112,6 @@ internal sealed class VideoConverterView : UserControl
             Children = { media, Ui.Column(splitter, 1), Ui.Column(grip, 1), Ui.Column(export, 2) }
         };
     }
-
-    private static Grid Setting(string name, Control control)
-    {
-        var label = Ui.Description(name);
-        label.VerticalAlignment = VerticalAlignment.Center;
-        return new Grid { ColumnDefinitions = new("*,1.4*"), ColumnSpacing = 5, Children = { label, Ui.Column(control, 1) } };
-    }
-
-    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
     private async Task PickAsync()
     {
@@ -213,7 +183,7 @@ internal sealed class VideoConverterView : UserControl
         Editor = new VideoConversionEditor(_controller, workspace, source, () => _controller.Run(async () =>
         {
             if (!_busy) await RemoveByUserAsync();
-        }), _savedRecording, format, parent);
+        }), _savedRecording, format ?? _preferredFormat, parent);
         Editor.BusyChanged += SetBusy;
         _body.Content = Editor;
         if (this.IsLoaded) Editor.Start();
@@ -253,6 +223,7 @@ internal sealed class VideoConverterView : UserControl
     {
         _busy = busy || _reading;
         _choose.IsEnabled = !_busy && !_closing;
+        _enableFormats(_choose.IsEnabled);
         if (_restart is not null) _restart.IsEnabled = _choose.IsEnabled;
     }
 }

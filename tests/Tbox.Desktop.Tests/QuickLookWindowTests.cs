@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Tbox.Core;
+using Tbox.Desktop.Models;
 using Tbox.Desktop.Platform;
 using Tbox.Desktop.Views;
 using Xunit;
@@ -15,6 +16,77 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class QuickLookWindowTests
 {
+    [AvaloniaFact]
+    public async Task PreviewFiltersPersistAndDisabledTypesOnlyShowFileInformation()
+    {
+        await using var scope = new MainWindowTests.Scope(new FakePlatform());
+        await scope.InitializeAsync();
+        var controller = scope.Controller;
+        controller.ShowMain(MainPage.QuickLook);
+        var main = controller.Main;
+        main.UpdateLayout();
+        foreach (var title in new[] { "图片", "文本", "音频" })
+        {
+            var toggle = Assert.Single(main.CurrentPageView.GetVisualDescendants().OfType<ToggleSwitch>(),
+                item => Avalonia.Automation.AutomationProperties.GetName(item) == title);
+            Assert.True(toggle.IsChecked);
+            toggle.IsChecked = false;
+        }
+        // Issue the three changes without waiting between clicks. Later writes
+        // must apply to the most recently saved options, even on a slow disk.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (controller.Settings.QuickLook is not { PreviewImages: false, PreviewText: false, PreviewAudio: false })
+            await Task.Delay(10, timeout.Token);
+        var settings = (await scope.ReadSettingsAsync()).QuickLook;
+        Assert.False(settings.PreviewImages || settings.PreviewText || settings.PreviewAudio);
+        var context = new QuickLookContext(new FakeQuickLook(), 1, 1920, 1080, () => throw new InvalidOperationException(), settings);
+        foreach (var path in new[] { "test.png", "test.svg", "test.txt", "test.md", "test.MP3" })
+        {
+            using var info = QuickLookPreview.Create(path, context);
+            Assert.IsType<QuickLookInfo>(info);
+        }
+        using var audio = QuickLookPreview.Create("test.flac", context with { Settings = new() });
+        Assert.IsType<QuickLookVideo>(audio);
+        using var pdf = QuickLookPreview.Create("test.pdf", context);
+        Assert.IsType<QuickLookPdf>(pdf);
+    }
+
+    [AvaloniaFact]
+    public async Task BuiltInAudioWaitsForPlayAndReleasesTheLocalFile()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("tbox-quick-audio-");
+        var path = Path.Combine(directory.FullName, "silence.wav");
+        try
+        {
+            using (var wav = new BinaryWriter(File.Create(path)))
+            {
+                wav.Write("RIFF"u8); wav.Write(32036); wav.Write("WAVEfmt "u8); wav.Write(16);
+                wav.Write((short)1); wav.Write((short)1); wav.Write(8000); wav.Write(16000);
+                wav.Write((short)2); wav.Write((short)16); wav.Write("data"u8); wav.Write(32000); wav.Write(new byte[32000]);
+            }
+            LibVLCSharp.Shared.Core.Initialize();
+            using var engine = new LibVLCSharp.Shared.LibVLC("--aout=dummy", "--no-metadata-network-access");
+            var context = new QuickLookContext(new FakeQuickLook(), 1, 1920, 1080, () => Task.FromResult(engine), new());
+            var preview = Assert.IsType<QuickLookVideo>(QuickLookPreview.Create(path, context));
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+                await preview.MeasureAsync(timeout.Token);
+                await preview.LoadAsync(timeout.Token);
+                Assert.False(preview.IsPlaying);
+                preview.TogglePlayback();
+                while (!preview.IsPlaying) await Task.Delay(10, timeout.Token);
+                preview.TogglePlayback();
+                while (preview.IsPlaying) await Task.Delay(10, timeout.Token);
+            }
+            finally { preview.Dispose(); await preview.DisposalTask; }
+            using var exclusive = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.Equal(32044, exclusive.Length);
+        }
+        finally { directory.Delete(true); }
+    }
+
     [AvaloniaFact]
     public async Task ActivationOpensTheSelectionWalksTheFolderAndClosesOnTheSecondPress()
     {
@@ -196,7 +268,7 @@ public sealed class QuickLookWindowTests
     public async Task TextFollowsTheSizeLimitAndWrapSetting()
     {
         using var scope = await Scope.CreateAsync();
-        await scope.Controller.SetQuickLookAsync(scope.Controller.Settings.QuickLook with { MaxTextFileSizeKb = 1, WrapText = true, TextFontSize = 20 });
+        await scope.Controller.SetQuickLookAsync(current => current with { MaxTextFileSizeKb = 1, WrapText = true, TextFontSize = 20 });
         var big = scope.File("big.log", new string('x', 3000));
         scope.Source.Selection = new QuickLookSelection([big], false);
         await scope.ActivateAsync();
@@ -256,7 +328,7 @@ public sealed class QuickLookWindowTests
     public async Task DeleteWithoutConfirmationMovesToTheNextItem()
     {
         using var scope = await Scope.CreateAsync();
-        await scope.Controller.SetQuickLookAsync(scope.Controller.Settings.QuickLook with { ConfirmFileDelete = false });
+        await scope.Controller.SetQuickLookAsync(current => current with { ConfirmFileDelete = false });
         var (a, b) = (scope.File("a.txt"), scope.File("b.txt"));
         scope.Source.Selection = new QuickLookSelection([a, b], true);
         await scope.ActivateAsync();
@@ -275,10 +347,10 @@ public sealed class QuickLookWindowTests
     public async Task SettingsSwitchTheActivationAndTurnTheHookOff()
     {
         using var scope = await Scope.CreateAsync();
-        await scope.Controller.SetQuickLookAsync(scope.Controller.Settings.QuickLook with { SpaceToActivate = false });
+        await scope.Controller.SetQuickLookAsync(current => current with { SpaceToActivate = false });
         Assert.False(scope.Source.SpaceToActivate);
         Assert.Equal("Ctrl+Space", scope.Source.Shortcut!.Display(false));
-        await scope.Controller.SetQuickLookAsync(scope.Controller.Settings.QuickLook with { Enabled = false });
+        await scope.Controller.SetQuickLookAsync(current => current with { Enabled = false });
         Assert.Null(scope.Source.Activated);
         Assert.False((await scope.ReadSettingsAsync()).QuickLook.Enabled);
     }

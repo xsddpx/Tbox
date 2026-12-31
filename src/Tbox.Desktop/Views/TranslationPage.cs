@@ -20,10 +20,11 @@ internal sealed class TranslationPage : UserControl, IDisposable
     internal TranslationSession Session { get; }
     internal TextBox Source { get; } = Editor("翻译原文", "输入或主动粘贴需要翻译的文字");
     internal TextBox Result { get; } = Editor("翻译译文", "译文将在这里逐步显示");
+    internal ComboBox From { get; } = new() { Width = 106, MinWidth = 0, FontSize = 13 };
     internal ComboBox Target { get; } = new() { MinWidth = 100, FontSize = 13 };
     internal ComboBox Model { get; } = new() { Width = 176, MinWidth = 0, PlaceholderText = "选择模型", FontSize = 13 };
     internal Action<string, bool>? SendResultToShelf { get; set; }
-    private readonly Button _translate, _copy, _paste, _clear, _shelf;
+    private readonly Button _translate, _copy, _paste, _clear, _shelf, _swap;
     private readonly TextBlock _status = Ui.Description("");
     private readonly TextBlock _destination = Ui.Description("尚未选择模型，不会发送文字。");
     private readonly TextBlock _count = Ui.Description("0 / 20000");
@@ -51,6 +52,10 @@ internal sealed class TranslationPage : UserControl, IDisposable
         _streamTimer.Tick += (_, _) => { _streamTimer.Stop(); Refresh(); };
         Session = new(capability); Session.Changed += OnSessionChanged;
         Source.MaxLength = TranslationPolicy.MaximumInputLength; Result.IsReadOnly = true;
+        From.ItemsSource = TranslationPolicy.Languages.Prepend(new TranslationLanguage("", "自动检测", "")).ToArray();
+        From.SelectedIndex = 0;
+        From.ItemTemplate = new FuncDataTemplate<TranslationLanguage>((item, _) => Ui.Text(item?.Name ?? "", 13));
+        AutomationProperties.SetName(From, "翻译原文语言");
         Target.ItemsSource = TranslationPolicy.Languages; Target.SelectedItem = TranslationPolicy.Languages[0];
         Target.ItemTemplate = new FuncDataTemplate<TranslationLanguage>((item, _) => Ui.Text(item?.Name ?? "", 13));
         Model.ItemTemplate = new FuncDataTemplate<ModelOption>((item, _) => ModelLabel(item?.MenuLabel));
@@ -65,26 +70,30 @@ internal sealed class TranslationPage : UserControl, IDisposable
         _resultPane = Pane("译文", Result, _resultLabel);
         _editors.Children.Add(_sourcePane); _editors.Children.Add(Ui.Column(_resultPane, 1));
         _unconfigured = Ui.Primary("配置模型", configure);
-        Model.Width = 136; Target.Width = 104;
-        _choices = Ui.Row(new StackPanel { Spacing = 4, Children = { Ui.Description("模型"), Model } },
-            new StackPanel { Spacing = 4, Children = { Ui.Description("目标语言"), Target } });
+        Model.Width = 136; Target.Width = 106;
+        _swap = Ui.IconButton(IconKind.Swap, "交换原文和目标语言", SwapLanguages);
+        _choices = new Grid
+        {
+            ColumnDefinitions = new("Auto,*,Auto"),
+            Children = { Ui.Row(From, _swap, Target), Ui.Column(Model, 2) }
+        };
         _choices.IsVisible = false;
-        _banner = new ToolBanner(IconKind.Translate, "先配置翻译模型", "添加服务连接和模型后即可翻译。",
-            new Panel { Children = { _unconfigured, _choices } });
+        _banner = new ToolBanner(IconKind.Translate, "先配置翻译模型", "添加服务连接和模型后即可翻译。", _unconfigured);
         var heading = new TextBlock { Text = "翻译", FontSize = DesignTokens.PageTitle, FontWeight = FontWeight.SemiBold,
             Height = 36, Padding = new Thickness(0, 6, 0, 0) };
-        var sourceActions = Ui.Row(_paste, _clear); sourceActions.HorizontalAlignment = HorizontalAlignment.Right;
+        var sourceActions = Ui.Row(_paste, _clear);
+        var actionsRow = new Grid { ColumnDefinitions = new("*,Auto"), Children = { sourceActions, Ui.Column(Ui.Row(_shelf, _copy, _translate), 1) } };
         _destination.VerticalAlignment = VerticalAlignment.Center;
         _destination.FontSize = DesignTokens.Caption;
-        var actions = Ui.Row(_shelf, _copy, _translate);
-        actions.HorizontalAlignment = HorizontalAlignment.Right;
-        _footer = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, RowDefinitions = new("Auto,Auto"), RowSpacing = 5,
-            Children = { _destination, Ui.Column(actions, 1) } };
-        Content = new StackPanel { Spacing = 10, Children =
+        _footer = actionsRow;
+        _footer.RowDefinitions = new("Auto,Auto");
+        _footer.RowSpacing = 6;
+        Content = new StackPanel { Spacing = 12, Children =
         {
-            heading, _banner, sourceActions, _editors, _footer, _status
+            heading, _banner, _choices, _editors, _footer, _destination, _status
         } };
         Source.PropertyChanged += (_, args) => { if (args.Property == TextBox.TextProperty && !_loading) Session.Invalidate(); };
+        From.SelectionChanged += (_, _) => { if (!_loading) Session.Invalidate(); };
         Target.SelectionChanged += (_, _) => { if (!_loading) Session.Invalidate(); };
         Model.SelectionChanged += (_, _) =>
         {
@@ -130,6 +139,17 @@ internal sealed class TranslationPage : UserControl, IDisposable
         }
     }
 
+    private void SwapLanguages()
+    {
+        if (Session.IsRunning || From.SelectedItem is not TranslationLanguage { Id.Length: > 0 } input ||
+            Target.SelectedItem is not TranslationLanguage output) return;
+        _loading = true;
+        From.SelectedItem = output;
+        Target.SelectedItem = input;
+        _loading = false;
+        Session.Invalidate();
+    }
+
     internal async Task TranslateOrStopAsync()
     {
         if (Session.IsRunning) { Session.Stop(); return; }
@@ -137,7 +157,8 @@ internal sealed class TranslationPage : UserControl, IDisposable
         if (!await RefreshModelsAsync() || _resolved is null) return;
         var source = Source.Text ?? "";
         var language = (Target.SelectedItem as TranslationLanguage)?.Id ?? "zh-Hans";
-        await Session.TranslateAsync(source, language, _resolved);
+        var from = From.SelectedItem as TranslationLanguage;
+        await Session.TranslateAsync(source, language, _resolved, from is { Id.Length: > 0 } ? from.Id : null);
     }
     internal async Task PasteAsync()
     {
@@ -161,8 +182,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
     {
         _unconfigured.IsVisible = Model.ItemCount == 0;
         _choices.IsVisible = !_unconfigured.IsVisible;
-        _banner.Title.Text = _unconfigured.IsVisible ? "先配置翻译模型" : "文本翻译";
-        _banner.Detail.Text = _unconfigured.IsVisible ? "添加服务连接和模型后即可翻译。" : "自动识别原文语言。";
+        _banner.IsVisible = _unconfigured.IsVisible;
         if (Model.SelectedItem is not ModelOption option)
         {
             _resolved = null;
@@ -208,9 +228,11 @@ internal sealed class TranslationPage : UserControl, IDisposable
         { TranslationState.Running => "生成中", TranslationState.Completed => "已完成", TranslationState.Partial or TranslationState.Stopped when text.Length > 0 => "未完成", _ => "待翻译" };
         _resultLabel.FontSize = 11;
         Source.IsReadOnly = Session.IsRunning;
-        Target.IsEnabled = _paste.IsEnabled = _clear.IsEnabled = !Session.IsRunning;
+        _swap.IsEnabled = !Session.IsRunning && From.SelectedIndex > 0 && !Equals(From.SelectedItem, Target.SelectedItem);
+        From.IsEnabled = Target.IsEnabled = _paste.IsEnabled = _clear.IsEnabled = !Session.IsRunning;
         Model.IsEnabled = !Session.IsRunning && Model.ItemCount > 0;
         _translate.Classes.Set("accent", !_unconfigured.IsVisible);
+        _shelf.IsVisible = _copy.IsVisible = text.Length > 0;
         _shelf.IsEnabled = _copy.IsEnabled = !Session.IsRunning && text.Length > 0;
         _translate.IsEnabled = Session.IsRunning || (_resolved is not null && !string.IsNullOrWhiteSpace(Source.Text));
         _translate.Content = Session.IsRunning ? "停止生成" : text.Length > 0 ? "重新翻译" : "翻译";
@@ -222,8 +244,10 @@ internal sealed class TranslationPage : UserControl, IDisposable
         _editors.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         Grid.SetColumn(_resultPane, narrow ? 0 : 1); Grid.SetRow(_resultPane, narrow ? 1 : 0);
         Source.Height = Result.Height = narrow ? 140 : 190;
+        Model.Width = Bounds.Width < 420 ? 110 : 136;
         var actions = _footer.Children[1];
         Grid.SetColumn(actions, narrow ? 0 : 1); Grid.SetRow(actions, narrow ? 1 : 0);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
     }
     private void ShowStatus(string message) { _status.Text = message; _status.IsVisible = message.Length > 0; }
     private async void Run(Func<Task> operation)
@@ -246,7 +270,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
     private static Border Pane(string label, Control editor, Control trailing)
     {
         var title = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(10, 8, 10, 0), Children = { Ui.Description(label), Ui.Column(trailing, 1) } };
-        return new Border { BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
+        return new Border { Background = Brush.Parse(DesignTokens.Surface), BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
             Child = new StackPanel { Children = { title, editor } } };
     }
     private static TextBlock ModelLabel(string? text) => new() { Text = text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };

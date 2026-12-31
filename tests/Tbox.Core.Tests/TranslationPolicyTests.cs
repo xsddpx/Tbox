@@ -18,6 +18,16 @@ public sealed class TranslationPolicyTests
         Assert.Equal(new ModelMessage("user", source), request.Messages[1]);
         Assert.DoesNotContain(source, request.Messages[0].Content);
     }
+    [Fact]
+    public void ExplicitSourceLanguageUsesOnlyTheBuiltInLanguageList()
+    {
+        var request = TranslationPolicy.CreateRequest("Hello", "zh-Hans", null, "en");
+        Assert.Contains("from English into Simplified Chinese", request.Messages[0].Content);
+        Assert.Equal("Hello", request.Messages[1].Content);
+        Assert.Throws<ArgumentException>(() => TranslationPolicy.CreateRequest("Hello", "en", null, "unknown"));
+        Assert.Contains("Detect the source language", TranslationPolicy.CreateRequest("a", "en", null).Messages[0].Content);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("  \n ")]

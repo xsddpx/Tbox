@@ -39,9 +39,9 @@ public sealed class SshPageTests
     {
         using var view = new Page(new() { Configured = true, Restoring = true });
         Assert.True(view.HasText("正在恢复本机连接。若系统提示访问凭据，请在系统窗口中处理。等待时可使用其他工具。"));
-        Assert.False(view.HasText("连接我的电脑"));
+        Assert.False(view.HasText("连接你的设备"));
         view.Update(new() { Configured = true });
-        Assert.True(view.HasText("连接我的电脑"));
+        Assert.True(view.HasText("连接你的设备"));
         Assert.Empty(view.Requests);
     }
 
@@ -56,6 +56,7 @@ public sealed class SshPageTests
         }
 
         using var view = new Page(new() { Configured = true });
+        view.Click("选择登录方式");
         view.Click("使用 Tbox 账号登录");
         view.Find<TextBox>("Tbox 账号").Focus();
         view.CheckWidth("ssh-login-empty");
@@ -79,6 +80,7 @@ public sealed class SshPageTests
         using var view = new Page(SignedIn() with { Configured = false });
         view.CheckWidth("ssh-unconfigured");
         Assert.False(view.HasText("其他电脑"));
+        view.Click("选择登录方式");
         view.Click("使用 Google 登录");
         Assert.True(view.HasText("尚未配置 SSH 互连服务，暂时无法登录。"));
         view.Click("使用 Tbox 账号登录");
@@ -92,6 +94,13 @@ public sealed class SshPageTests
     {
         using var view = new Page(new() { Configured = true });
         view.CheckWidth("ssh-login");
+        Assert.True(view.HasText("当前电脑"));
+        Assert.True(view.HasText("未登录"));
+        view.Click("选择登录方式");
+        view.CheckWidth("ssh-providers");
+        view.Click("收起登录方式");
+        Assert.Empty(view.Requests);
+        view.Click("选择登录方式");
         view.Click("使用 Tbox 账号登录");
         var username = view.Find<TextBox>("Tbox 账号");
         var password = view.Find<TextBox>("密码");
@@ -122,11 +131,12 @@ public sealed class SshPageTests
     public void ExternalLoginSendsOnlyTheSelectedProviderAndWaitsForTheService()
     {
         using var view = new Page(new() { Configured = true });
+        view.Click("选择登录方式");
         foreach (var provider in new[] { "GitHub", "Google" })
         {
             view.Click($"使用 {provider} 登录");
             Assert.Equal(new SshPageRequest(SshPageAction.Login, Provider: provider), view.Requests.Last());
-            Assert.True(view.HasText("连接我的电脑"));
+            Assert.True(view.HasText("连接你的设备"));
         }
         view.Update(SignedIn());
         Assert.True(view.HasText("其他电脑"));
@@ -249,6 +259,7 @@ public sealed class SshPageTests
                 LoginResult = state with { Local = state.Local with { Receive = receive, Account = receive ? "owner" : "" } }
             };
             Assert.True(view.HasText("登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。"));
+            view.Click("选择登录方式");
             view.Click("使用 GitHub 登录");
             Assert.True(view.HasText("其他电脑"));
             Assert.True(view.HasText(receive ? "允许连接 · owner" : "仅发起连接，未允许远程登录"));

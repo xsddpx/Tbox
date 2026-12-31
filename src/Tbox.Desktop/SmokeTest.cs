@@ -43,16 +43,19 @@ internal static class SmokeTest
             }
             // The installed app starts in the tray, so verification opens the main window explicitly.
             controller.ShowMain();
+            if (controller.Main.CurrentPage != MainPage.Capture)
+                throw new InvalidOperationException("主窗口没有打开截图面板。");
+            await controller.Main.RecentRefresh;
+            controller.Main.UpdateLayout();
+            Render(controller.Main, Path.Combine(directory, "main-window.png"));
+            controller.Main.ShowShelf();
             await controller.Main.Shelf.InitialCaptures;
             await controller.Main.Shelf.ImportAsync([Path.Combine(directory, "ocr-fixture.png")]);
             await controller.Main.Shelf.PreviewReady;
             if (controller.Main.Shelf.Session.Items.Count != 1 || controller.Main.Shelf.Session.Current?.Kind != ShelfKind.Image)
                 throw new InvalidOperationException("暂存台未能载入测试图片。");
-            await Task.Delay(300);
-            Render(controller.Main, Path.Combine(directory, "main-window.png"));
-            controller.Main.OpenTools();
-            await Task.Delay(100);
-            Render(controller.Main, Path.Combine(directory, "all-tools.png"));
+            controller.Main.UpdateLayout();
+            Render(controller.Main, Path.Combine(directory, "shelf.png"));
             await VerifyQuickAccessAsync(controller.Main, directory);
             controller.Main.ShowShelf();
             var recording = args.Contains("--verify-recording")
@@ -65,6 +68,7 @@ internal static class SmokeTest
             await WriteResultAsync(directory, JsonSerializer.Serialize(new
             {
                 success = true, nativeOcr = true, pixelCrop = true, uiRendered = true, shelf = true, quickAccess = true,
+                panels = Views.PanelSidebar.Panels(controller.SupportsQuickLook, controller.WindowTopmost is not null).Select(p => p.Title),
                 screenPermission = controller.Platform.HasScreenPermission, captureVerified, displayCount, recognizedText = ocr.Text,
                 recording, toolbar, modelServices, translation
             }, new JsonSerializerOptions { WriteIndented = true }));
@@ -74,25 +78,34 @@ internal static class SmokeTest
             await WriteResultAsync(directory, JsonSerializer.Serialize(new { success = false, error = error.ToString() }));
             Environment.ExitCode = 1;
         }
-        finally { controller.Quit(); }
     }
 
     internal static async Task VerifyQuickAccessAsync(Views.MainWindow main, string directory)
     {
-        if (!main.ToolsOpen || main.CurrentPage != MainPage.Shelf)
-            throw new InvalidOperationException("工具搜索未保留暂存台。");
-        var header = main.GetVisualDescendants().OfType<Views.ShelfHeader>().Single();
-        var buttons = header.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
-        var favorites = main.Tools.Favorites().Select(t => t.Title).ToArray();
-        var expected = favorites.Take(buttons.Length - 4).Prepend("暂存台").Concat(["全部工具", "设置", "收起为浮动工具条"]);
-        if (!buttons.Select(AutomationProperties.GetName).SequenceEqual(expected) ||
-            (favorites.Length > 0 && buttons.Length == 4) ||
-            buttons.Any(b => b.Content is not Views.LineIcon || ToolTip.GetTip(b) is null))
-            throw new InvalidOperationException("顶部图标和已选快捷方式不一致。");
-        main.RunTool(ShelfAction.Resize);
-        main.UpdateLayout();
-        if (main.ToolsOpen || main.CurrentPage != MainPage.ImageResizer)
-            throw new InvalidOperationException("从搜索打开图片缩放失败。");
+        var actions = main.Sidebar.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+        var expected = new List<string> { "暂存台", "截图", "视频转换", "图片缩放", "文件夹跳转" };
+        if (main.SupportsPanel(MainPage.QuickLook)) expected.Add("速览");
+        if (main.SupportsPanel(MainPage.WindowTopmost)) expected.Add("窗口置顶");
+        expected.AddRange(["翻译", "保持唤醒", "SSH 互连", "设置"]);
+        var names = actions.Select(AutomationProperties.GetName).ToArray();
+        if (!names.SequenceEqual(expected) || actions.Any(b => b.Bounds.Height <= 0 || ToolTip.GetTip(b) is null))
+            throw new InvalidOperationException("主窗口面板不完整或顺序错误：" + string.Join("、", names));
+        void Open(string name)
+        {
+            var button = actions.Single(b => AutomationProperties.GetName(b) == name);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            main.UpdateLayout();
+        }
+        foreach (var panel in Views.PanelSidebar.Panels(main.SupportsPanel(MainPage.QuickLook), main.SupportsPanel(MainPage.WindowTopmost)))
+        {
+            Open(panel.Title);
+            if (main.CurrentPage != panel.Page || !main.CurrentPageView.IsEffectivelyVisible ||
+                main.CurrentPageView.Bounds.Width <= 0 || main.CurrentPageView.Bounds.Height <= 0)
+                throw new InvalidOperationException($"无法通过侧栏打开{panel.Title}。");
+        }
+        Open("图片缩放");
+        if (main.CurrentPage != MainPage.ImageResizer)
+            throw new InvalidOperationException("从侧栏打开图片缩放失败。");
         await main.ImageResizer.AddPathsAsync([Path.Combine(directory, "ocr-fixture.png")]);
         main.UpdateLayout();
         await main.ImageResizer.PreviewReady;
@@ -100,10 +113,12 @@ internal static class SmokeTest
         if (!main.ImageResizer.GetVisualDescendants().OfType<Avalonia.Controls.Image>()
             .Any(image => image.IsEffectivelyVisible && image.Source is not null))
             throw new InvalidOperationException("图片缩放未显示导入的测试图片。");
-        main.OpenTools();
-        main.CloseTools();
-        if (main.ToolsOpen || main.CurrentPage != MainPage.ImageResizer)
-            throw new InvalidOperationException("关闭搜索后丢失了原工作区。");
+        Open("设置");
+        if (!main.SettingsOpen) throw new InvalidOperationException("无法打开设置。");
+        main.CloseSettings();
+        main.UpdateLayout();
+        if (main.SettingsOpen || main.CurrentPage != MainPage.ImageResizer)
+            throw new InvalidOperationException("关闭设置后丢失了原工作区。");
         Render(main, Path.Combine(directory, "quick-resize.png"));
     }
 

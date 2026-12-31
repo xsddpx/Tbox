@@ -10,7 +10,7 @@ internal enum IconKind
     Rectangle, Ellipse, Line, Polyline, Arrow, Number, Pen, Highlighter, Mosaic, Text, Eraser,
     Undo, Redo, Save, Close, Check, FullScreen, Play, Pause, Stop, Minus, Plus, More, Update, Help, Keyboard, Theme, Startup, Bell, Info, Warn, Sliders, Image, Speaker, Mute,
     QuickLook, OpenFile, Unpin, File, Clipboard, WindowTopmost, ContactSheet, Library,
-    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Favorite, History, Left, Collapse, Expand, FolderAdd
+    Awake, Display, Laptop, Film, Import, ImageResize, Ssh, User, Code, Trash, Stack, Grid, Cut, Convert, Search, Star, Favorite, History, Left, Collapse, Expand, FolderAdd, Swap
 }
 
 // 24-unit line icons drawn with one stroke weight. Filled glyphs (record dot, play, stop) set Fill.
@@ -48,6 +48,7 @@ internal sealed class LineIcon : Control
             IconKind.Back => "M19 12 H5 M11 6 L5 12 L11 18",
             IconKind.Settings => "M4 7 L20 7 M4 17 L20 17 M8 4 L8 10 M16 14 L16 20",
             IconKind.Model => "M5 5 H19 V19 H5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22",
+            IconKind.Swap => "M3 8 H20 L16 4 M21 16 H4 L8 20",
             IconKind.Translate => "M3 5 H15 M9 3 V5 M5 5 Q6 12 14 16 M13 5 Q12 12 3 17 M14 21 L18 10 L22 21 M15.5 17 H20.5",
             IconKind.Grip => "M9 6 H9.1 M15 6 H15.1 M9 12 H9.1 M15 12 H15.1 M9 18 H9.1 M15 18 H15.1",
             IconKind.Folder => "M3 6 L9 6 L11 8 L21 8 L21 20 L3 20 Z M3 11 L21 11",

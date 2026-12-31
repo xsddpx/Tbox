@@ -312,11 +312,21 @@ internal static class Ui
         if (trailing is not null) { trailing.VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(trailing, 1); header.Children.Add(trailing); }
         return header;
     }
-    public static StackPanel Rows(params Control[] rows)
+    public static Border Rows(params Control[] rows)
     {
-        var panel = new StackPanel { Spacing = 4 };
-        panel.Children.AddRange(rows);
-        return panel;
+        var panel = new StackPanel();
+        foreach (var row in rows)
+        {
+            if (panel.Children.Count > 0)
+                panel.Children.Add(new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline) });
+            row.MinHeight = Math.Max(49, row.MinHeight);
+            panel.Children.Add(row);
+        }
+        return new Border
+        {
+            Margin = new Thickness(0, 7, 0, 0), Padding = new Thickness(16, 1),
+            CornerRadius = new CornerRadius(13), Background = Brush.Parse(DesignTokens.Surface), Child = panel
+        };
     }
     public static TextBlock Description(string text) => new()
     {

@@ -33,7 +33,7 @@ public sealed partial class ShelfViewTests
     private static async Task<MainWindow> ShowAsync(Scope scope)
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
-        scope.Controller.ShowMain();
+        scope.Controller.ShowMain(MainPage.Shelf);
         var window = scope.Controller.Main;
         await window.Shelf.InitialCaptures;
         Layout(window);
@@ -48,8 +48,6 @@ public sealed partial class ShelfViewTests
 
     private static Button Find(Visual parent, string label) =>
         Assert.Single(Buttons(parent), button => AutomationProperties.GetName(button) == label);
-
-    private static ShelfHeader Header(MainWindow main) => Assert.Single(main.GetVisualDescendants().OfType<ShelfHeader>());
 
     private static void ClickAt(MainWindow main, Button button)
     {
@@ -113,21 +111,16 @@ public sealed partial class ShelfViewTests
     }
 
     [Fact]
-    public void PlatformCatalogCoversEverySupportedPageWithoutOfferingUnavailableTools()
+    public void SidebarKeepsTheNineOriginalPanelsAndOmitsOnlyUnsupportedPages()
     {
-        var all = ShelfTools.ForPlatform(true, true);
-        Assert.Equal(Enum.GetValues<ShelfAction>().Order(), all.Select(item => item.Action).Order());
-        Assert.Equal(12, all.Count(tool => tool.InDirectory));
-        Assert.Equal(all.Length, all.Select(tool => tool.Icon).Distinct().Count());
-        Assert.Equal(Enum.GetValues<MainPage>().Except([MainPage.Shelf]).Order(),
-            all.Select(tool => tool.Page).OfType<MainPage>().Distinct().Order());
-        var minimal = ShelfTools.ForPlatform(false, false);
-        Assert.DoesNotContain(minimal, tool => tool.Action is ShelfAction.QuickLook or ShelfAction.Topmost);
-        Assert.Contains(ShelfTools.ForPlatform(false, true), tool => tool.Action == ShelfAction.Topmost);
-        Assert.Contains(minimal, tool => tool.Matches("Jt 截图"));
-        Assert.Contains(minimal, tool => tool.Matches("ssh 设备"));
-        Assert.Contains(minimal, tool => tool.Matches("ocr"));
-        Assert.Contains(minimal, tool => tool.Matches("保存位置"));
+        var all = PanelSidebar.Panels(true, true).ToArray();
+        Assert.Equal(["截图", "视频转换", "图片缩放", "文件夹跳转", "速览", "窗口置顶", "翻译", "保持唤醒", "SSH 互连"], all.Select(i => i.Title));
+        Assert.Equal(9, all.Select(i => i.Icon).Distinct().Count());
+        Assert.Equal(Enum.GetValues<MainPage>().Except([MainPage.Shelf, MainPage.Settings]).Order(), all.Select(i => i.Page).Order());
+        Assert.Equal(all.Where(i => i.Page is not (MainPage.QuickLook or MainPage.WindowTopmost)), PanelSidebar.Panels(false, false));
+        Assert.Equal(all.Where(i => i.Page != MainPage.QuickLook), PanelSidebar.Panels(false, true));
+        Assert.Equal(all.Where(i => i.Page != MainPage.WindowTopmost), PanelSidebar.Panels(true, false));
+        Assert.All(Enum.GetValues<ShelfAction>(), action => Assert.Equal(action, ShelfTools.Get(action).Action));
     }
 
     private static bool Scroll(Control target, double x, double y = 0, KeyModifiers keys = KeyModifiers.None)
@@ -139,37 +132,32 @@ public sealed partial class ShelfViewTests
     }
 
     [AvaloniaFact]
-    public async Task DisabledCaptureExplainsHowToRecoverFromTheHeaderToolsAndFloatingBarWithoutEnablingIt()
+    public async Task DisabledCaptureExplainsHowToRecoverWithoutStartingACaptureOrChangingTheSetting()
     {
         var platform = new FakePlatform { HasScreenPermission = true };
         await using var scope = new Scope(platform);
         var main = await ShowAsync(scope);
         await scope.Controller.SetModulesAsync(false, null);
-        await scope.Controller.ToggleFavoriteToolAsync(ShelfAction.Capture);
         main.Width = 680;
         Layout(main);
         TaskToolbarTests.Preview(main, "shelf-disabled");
-        Assert.Contains(ShelfTool.EnableHint, Assert.IsType<string>(ToolTip.GetTip(Find(Header(main), "区域截图"))));
-        Click(main, "区域截图");
+        Assert.Contains(ShelfTool.EnableHint, Assert.IsType<string>(ToolTip.GetTip(Find(main.Sidebar, "截图"))));
+        ClickAt(main, Find(main.Sidebar, "截图"));
         Assert.Equal(MainPage.Capture, main.CurrentPage);
         Assert.False(scope.Controller.Settings.ScreenPasteEnabled);
-        main.OpenTools();
-        Layout(main);
-        Find(main.Tools, "区域截图").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Layout(main);
-        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        main.ShowShelf();
         main.CollapseToBar();
         var bar = Assert.Single(scope.Lifetime.Windows.OfType<ShelfBar>());
-        Click(bar, "区域截图");
+        await main.Shelf.RunToolAsync(ShelfAction.Capture);
         Assert.True(main.IsVisible);
         Assert.False(bar.IsVisible);
         Assert.Equal(MainPage.Capture, main.CurrentPage);
         Assert.Equal(0, platform.CaptureRequests);
         Assert.False(scope.Controller.Settings.ScreenPasteEnabled);
         await scope.Controller.SetModulesAsync(true, null);
-        main.ShowShelf();
         Layout(main);
-        Assert.True(Find(main, "区域截图").IsEnabled);
+        Assert.True(Find(main.Sidebar, "截图").IsEnabled);
+        Assert.DoesNotContain(ShelfTool.EnableHint, Assert.IsType<string>(ToolTip.GetTip(Find(main.Sidebar, "截图"))));
         Assert.False(scope.Controller.Settings.TakeOverSystemScreenshotShortcut);
     }
 
@@ -308,13 +296,15 @@ public sealed partial class ShelfViewTests
             platform.ScrollEnded!(true);
             Assert.Equal(side.Bounds.Center.X, Centre(side), 5);
             Assert.True(side.Opacity > .8 && side.IsHitTestVisible);
-            var distance = 0;
+            var distance = 0d;
             foreach (var increment in new[] { 10, 30, 55, -60, -55, 20, 50, 50, 70 })
             {
                 distance += increment * sign;
                 Assert.True(Scroll(target, increment * sign / 50d));
                 Assert.Equal(2, deck.Children.Count);
-                Assert.Equal(front.Bounds.Center.X + distance, Centre(front), 5);
+                // Once the front card reaches the neighbour it stops, even on a narrow deck.
+                if (Math.Abs(distance) < spacing - 1) Assert.Equal(front.Bounds.Center.X + distance, Centre(front), 5);
+                else Assert.InRange((Centre(front) - front.Bounds.Center.X) * sign, spacing - 1, spacing + 1);
                 // The neighbour must stay one slot away, on either side of the moving centre.
                 Assert.InRange(Math.Abs(Centre(side) - Centre(front)), spacing - 1, spacing + 1);
                 if (distance == sign * 10) Assert.Equal(side.Bounds.Center.X + distance, Centre(side), 5);
@@ -360,7 +350,7 @@ public sealed partial class ShelfViewTests
         platform.CurrentScrollPhase = ScrollPhase.Changed;
         Assert.True(Scroll(Deck(), -.9));
         var late = platform.ScrollEnded!;
-        main.OpenTools();
+        main.Navigate(MainPage.Settings);
         Assert.Null(platform.ScrollEnded);
         late(false);
         Assert.Equal(1, view.Session.Index);
@@ -380,8 +370,6 @@ public sealed partial class ShelfViewTests
     {
         await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
-        foreach (var action in new[] { ShelfAction.Resize, ShelfAction.Animation, ShelfAction.Long })
-            await scope.Controller.ToggleFavoriteToolAsync(action);
         var paths = Enumerable.Range(0, 15).Select(i => Poster(scope, i)).ToArray();
         var view = main.Shelf;
         await view.ImportAsync([.. paths, paths[0]]);
@@ -416,12 +404,12 @@ public sealed partial class ShelfViewTests
         Click(main, "选择 旅行手记 03.png");
         Assert.True(Find(main, "缩放 2 张").IsEnabled);
         TaskToolbarTests.Preview(main, "shelf-grid");
-        KeyDown(main, Key.K, Command); Layout(main);
-        TaskToolbarTests.Preview(main, "shelf-tools");
-        KeyDown(main, Key.Escape); Layout(main);
+        ClickAt(main, Find(main.Sidebar, "设置"));
+        TaskToolbarTests.Preview(main, "shelf-settings");
+        KeyDown(Find(main, "关闭设置"), Key.Escape); Layout(main);
         Assert.True(Find(main, "缩放 2 张").IsEnabled);
-        ClickAt(main, Find(Header(main), "图片缩放"));
-        ClickAt(main, Find(Header(main), "暂存台"));
+        ClickAt(main, Find(main.Sidebar, "图片缩放"));
+        ClickAt(main, Find(main.Sidebar, "暂存台"));
         await view.PreviewReady; Layout(main);
         Assert.True(Find(main, "缩放 2 张").IsEnabled);
         Click(main, "下一页");
@@ -447,54 +435,46 @@ public sealed partial class ShelfViewTests
         main.Hide(); scope.Controller.ShowMain();
         Layout(main); Assert.Equal(0, Loaded());
         Assert.Equal(15, view.Session.Items.Count);
+        Assert.Equal(MainPage.Capture, main.CurrentPage);
+        ClickAt(main, Find(main.Sidebar, "暂存台"));
+        Assert.Equal(0, Loaded());
         await scope.Controller.SetShelfPrivacyAsync(false);
         await view.PreviewReady; Layout(main);
         Assert.Equal(3, Loaded());
     }
 
     [AvaloniaFact]
-    public async Task ToolSearchReturnsToTheWorkspaceAndFavoritesSurviveSettingsChangesAndCollapse()
+    public async Task LegacyFavoritesSurviveSettingsChangesWithoutRestoringSearchOrFloatingCommands()
     {
         await using var scope = new Scope(new FakePlatform());
+        string[] favorites = ["Resize", "Translate", "Awake"];
+        await scope.InitializeAsync(favoriteTools: favorites);
         var main = await ShowAsync(scope);
-        foreach (var action in new[] { ShelfAction.Awake, ShelfAction.Translate, ShelfAction.Resize })
-            await scope.Controller.ToggleFavoriteToolAsync(action);
         main.Navigate(MainPage.ImageResizer);
         KeyDown(main, Key.K, Command); Layout(main);
-        Assert.True(main.ToolsOpen);
         Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
-        var search = Assert.Single(main.Tools.GetVisualDescendants().OfType<TextBox>());
-        search.Text = "resize"; Layout(main);
-        Assert.True(Find(main.Tools, "图片缩放").IsEnabled);
-        KeyDown(search, Key.Escape); Layout(main);
-        Assert.False(main.ToolsOpen);
-        Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
-        main.OpenTools(); Layout(main);
-        Click(main, "取消收藏图片缩放");
-        await UntilAsync(() => !main.Tools.Favorites().Any(t => t.Action == ShelfAction.Resize));
-        Click(main, "收藏图片缩放");
-        await UntilAsync(() => main.Tools.Favorites().First().Action == ShelfAction.Resize);
+        Assert.DoesNotContain(main.GetVisualDescendants().OfType<TextBox>(), t => AutomationProperties.GetName(t) == "搜索工具或操作");
         await scope.Controller.SetShelfBarAutoHideAsync(true);
         await scope.Controller.SetShelfAutoPlayAsync(false);
         await scope.Controller.SetShelfCollapseAfterPinAsync(false);
         var settings = await scope.ReadSettingsAsync();
-        Assert.Equal(["Resize", "Translate", "Awake"], settings.FavoriteTools!);
+        Assert.Equal(favorites, settings.FavoriteTools);
         Assert.True(settings.ShelfBarAutoHide);
         Assert.False(settings.ShelfAutoPlay);
         Assert.False(settings.ShelfCollapseAfterPin);
-        search.Text = "文件夹跳转"; Layout(main);
-        search.Focus();
-        KeyDown(search, Key.Enter); Layout(main);
+        ClickAt(main, Find(main.Sidebar, "文件夹跳转"));
         Assert.Equal(MainPage.Folders, main.CurrentPage);
+        ClickAt(main, Find(main.Sidebar, "暂存台"));
         Click(main, "收起为浮动工具条");
         var bar = Assert.Single(scope.Lifetime.Windows.OfType<ShelfBar>());
         Layout(bar);
         Assert.False(main.IsVisible);
         Assert.True(bar.Topmost);
         TaskToolbarTests.Preview(bar, "shelf-bar");
-        Click(bar, "图片缩放");
+        Assert.Equal(["展开暂存台", "隐藏浮动工具条"], Buttons(bar).Select(AutomationProperties.GetName));
+        Click(bar, "展开暂存台");
         Assert.False(bar.IsVisible);
-        Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
+        Assert.Equal(MainPage.Shelf, main.CurrentPage);
         Assert.True(main.IsVisible);
     }
 
@@ -610,12 +590,13 @@ public sealed partial class ShelfViewTests
         Layout(main);
         Assert.Equal(draft.Text, Assert.Single(view.GetVisualDescendants().OfType<TextBox>()).Text);
         Assert.Empty(view.Session.Items);
-        main.OpenTools();
+        main.Navigate(MainPage.Settings);
         var path = Poster(scope, 0);
         await view.AddExportAsync(path, "result.png", null, temporary: true);
-        Assert.True(main.ToolsOpen);
+        Assert.True(main.SettingsOpen);
+        Assert.Equal(MainPage.Settings, main.CurrentPage);
+        main.CloseSettings();
         Assert.Equal(MainPage.Shelf, main.CurrentPage);
-        main.CloseTools();
         Layout(main);
         Assert.Equal(draft.Text, Assert.Single(view.GetVisualDescendants().OfType<TextBox>()).Text);
         Click(main, "加入暂存台");
@@ -751,7 +732,7 @@ public sealed partial class ShelfViewTests
             main.Shelf.Home();
             KeyDown(main, Key.Right);
         }
-        main.OpenTools();
+        main.Navigate(MainPage.Settings);
         await main.Shelf.PreviewReady;
         foreach (var path in files)
         {
@@ -785,10 +766,10 @@ public sealed partial class ShelfViewTests
         await view.PreviewReady; Layout(main);
         Assert.Contains(view.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.Contains("960 × 540") == true);
         var content = view.Content;
-        main.OpenTools();
+        main.Navigate(MainPage.Settings);
         Assert.Same(content, view.Content);
         main.Navigate(MainPage.ImageResizer);
-        Assert.False(main.ToolsOpen);
+        Assert.False(main.SettingsOpen);
         Assert.Null(view.Content);
     }
 

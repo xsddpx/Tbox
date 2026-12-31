@@ -4,7 +4,6 @@ using Avalonia.Automation;
 using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Layout;
@@ -22,7 +21,7 @@ internal sealed partial class ImageResizerView : UserControl
         Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp"]
     };
 
-    private static readonly double[] PercentagePresets = [25, 50, 75, 125, 150, 200];
+    private static readonly double[] PercentagePresets = [25, 50, 75, 100, 125, 150, 200];
     private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
 
     private static readonly IBrush RowBackground = Brush.Parse(DesignTokens.Raised);
@@ -38,9 +37,13 @@ internal sealed partial class ImageResizerView : UserControl
     private readonly Dictionary<string, QueueRow> _rowDetails = new(StringComparer.OrdinalIgnoreCase);
     private bool _preparing;
 
-    private readonly ContentControl _leftBody = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
-    private readonly Control _emptyDropzone;
-    private readonly Rectangle _dropSurface;
+    private readonly ContentControl _body = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    private readonly MediaImportArea _drop;
+    private readonly Control _empty, _workspace, _modes;
+    private readonly StackPanel _emptyOptions = new(), _editorOptions = new(), _sizeOptions = new();
+    private readonly TextBlock _emptyStatus = Ui.Description("");
+    private readonly Border _divider = new() { Height = 1, Background = Brush.Parse(DesignTokens.Hairline) };
+    private readonly Grid _shrinkRow;
     private readonly Grid _queueDock;
     private readonly Border _previewCanvas;
     private readonly ScrollViewer _queueScroll;
@@ -60,7 +63,7 @@ internal sealed partial class ImageResizerView : UserControl
     private readonly TextBox _widthBox;
     private readonly TextBox _heightBox;
     private readonly CheckBox _keepAspectCheck;
-    private readonly CheckBox _onlyShrinkCheck;
+    private readonly ToggleSwitch _onlyShrinkCheck;
 
     private readonly ComboBox _formatCombo;
     private readonly ComboBox _qualityCombo;
@@ -103,44 +106,19 @@ internal sealed partial class ImageResizerView : UserControl
             Children = { Ui.WindowDragRegion(Ui.Row(_title, _queueSummary)), Ui.Column(headerActions, 1) }
         };
 
-        // Empty dropzone (left card)
-        _dropSurface = new Rectangle
+        var choose = Ui.Primary("添加图片", () => _controller.Run(PickFilesAsync), "选择图片…");
+        _drop = new MediaImportArea(IconKind.ImageResize, "拖入图片或文件夹", "PNG、JPG、JPEG、WebP、BMP", choose);
+        _emptyStatus.IsVisible = false;
+        _emptyStatus.Margin = new Thickness(0, 8, 0, 0);
+        _empty = _drop.WithOptions("缩放设置", new StackPanel
         {
-            Fill = Brush.Parse(DesignTokens.Canvas),
-            Stroke = Brush.Parse(DesignTokens.DropStroke),
-            StrokeThickness = 1,
-            StrokeDashArray = [5, 4],
-            RadiusX = 9,
-            RadiusY = 9,
-            IsHitTestVisible = false
-        };
-        var choose = Ui.Button("选择图片…", () => _controller.Run(PickFilesAsync));
-        choose.HorizontalAlignment = HorizontalAlignment.Center;
-        var emptyTitle = Ui.Text("拖入图片或文件夹", DesignTokens.PageTitle);
-        emptyTitle.FontWeight = FontWeight.SemiBold;
-        var dropContent = new StackPanel
-        {
-            Spacing = 8,
-            Margin = new Thickness(12),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                Ui.IconChip(IconKind.ImageResize, ToolTone.Grey, 50, 25),
-                emptyTitle,
-                new TextBlock
-                {
-                    Text = "支持 PNG、JPG、WebP、BMP，可批量放大或缩小",
-                    TextWrapping = TextWrapping.Wrap,
-                    TextAlignment = TextAlignment.Center,
-                    Foreground = Brush.Parse(DesignTokens.Hint),
-                    FontSize = 12
-                },
-                choose
+                new Border { CornerRadius = new CornerRadius(13), Background = Brush.Parse(DesignTokens.Surface),
+                    Padding = new Thickness(16, 1), Margin = new Thickness(0, 7, 0, 0), Child = _emptyOptions },
+                _emptyStatus
             }
-        };
-        foreach (var child in dropContent.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
-        _emptyDropzone = new Grid { Children = { _dropSurface, dropContent } };
+        });
 
         // Loaded queue view (left card)
         var queueList = new ItemsControl
@@ -163,7 +141,6 @@ internal sealed partial class ImageResizerView : UserControl
         };
         _queueDock.AttachedToVisualTree += (_, _) => ResumePreviews();
         _queueDock.DetachedFromVisualTree += (_, _) => ReleasePreviews();
-        _leftBody.Content = _emptyDropzone;
 
         var leftCard = new Border
         {
@@ -172,16 +149,16 @@ internal sealed partial class ImageResizerView : UserControl
             BorderBrush = Brush.Parse(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new(DesignTokens.CardRadius),
-            Child = _leftBody
+            Child = _queueDock
         };
 
         // Right settings panel
         var optionsTitle = Ui.Text("缩放设置", DesignTokens.SectionTitle);
         optionsTitle.FontWeight = FontWeight.SemiBold;
 
-        var modes = Ui.Segmented(["按比例", "按尺寸"], 0, _ => OnOptionsChanged(), out _modeIndex, out _enableModes, equalWidth: true);
+        _modes = Ui.Segmented(["按比例", "按尺寸"], 0, _ => OnOptionsChanged(), out _modeIndex, out _enableModes, equalWidth: true);
 
-        _percentageCombo = StyledCombo(["25%", "50%", "75%", "125%", "150%", "200%", "自定义…"], 1, "缩放比例");
+        _percentageCombo = StyledCombo(["25%", "50%", "75%", "100%", "125%", "150%", "200%", "自定义…"], 1, "缩放比例");
         _percentageCombo.SelectionChanged += (_, _) => OnOptionsChanged();
 
         _percentageBox = NumberBox("50", "1 - 1000", "自定义比例");
@@ -192,7 +169,8 @@ internal sealed partial class ImageResizerView : UserControl
         _percentageSection = new StackPanel
         {
             Spacing = 7,
-            Children = { Setting("比例", _percentageCombo), _customPercentageRow }
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { Setting("缩放比例", _percentageCombo), _customPercentageRow }
         };
 
         _widthBox = NumberBox("", "留空按比例", "目标宽度");
@@ -208,7 +186,12 @@ internal sealed partial class ImageResizerView : UserControl
             Children = { Setting("宽度 (px)", _widthBox), Setting("高度 (px)", _heightBox), _keepAspectCheck }
         };
 
-        _onlyShrinkCheck = new CheckBox { Content = "仅缩小不放大", IsChecked = false, FontSize = 12, MinHeight = 22 };
+        _onlyShrinkCheck = new ToggleSwitch { OnContent = null, OffContent = null, MinWidth = 0, IsChecked = false };
+        AutomationProperties.SetName(_onlyShrinkCheck, "仅缩小不放大");
+        _onlyShrinkCheck.HorizontalAlignment = HorizontalAlignment.Right;
+        _shrinkRow = Setting("仅缩小不放大", _onlyShrinkCheck);
+        _shrinkRow.ColumnDefinitions = new("*,Auto");
+        _sizeOptions.Children.AddRange([_modes, _percentageSection, _dimensionsSection, _divider, _shrinkRow]);
         _onlyShrinkCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
 
         var sectionDivider = new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline), Margin = new Thickness(0, 2) };
@@ -262,10 +245,7 @@ internal sealed partial class ImageResizerView : UserControl
             Children =
             {
                 optionsTitle,
-                modes,
-                _percentageSection,
-                _dimensionsSection,
-                _onlyShrinkCheck,
+                _editorOptions,
                 sectionDivider,
                 Setting("输出格式", _formatCombo),
                 _qualityRow,
@@ -294,14 +274,15 @@ internal sealed partial class ImageResizerView : UserControl
             Child = settingsDock
         };
 
-        var workspace = VideoConverterView.Workspace(leftCard, rightCard);
-        Grid.SetRow(workspace, 1);
-        var layout = new Grid { RowDefinitions = new("Auto,*"), Children = { header, workspace } };
+        _workspace = VideoConverterView.Workspace(leftCard, rightCard);
+        ShowWorkspace(false);
+        Grid.SetRow(_body, 1);
+        var layout = new Grid { RowDefinitions = new("Auto,*"), Children = { header, _body } };
         Content = layout;
 
         DragDrop.SetAllowDrop(layout, true);
         layout.AddHandler(DragDrop.DragOverEvent, OnDragOver);
-        layout.AddHandler(DragDrop.DragLeaveEvent, (_, _) => Highlight(false));
+        layout.AddHandler(DragDrop.DragLeaveEvent, (_, _) => _drop.Highlight(false));
         layout.AddHandler(DragDrop.DropEvent, OnDrop);
 
         UpdateModeVisibility();
@@ -350,20 +331,19 @@ internal sealed partial class ImageResizerView : UserControl
         return new Grid { ColumnDefinitions = new("*,1.65*"), ColumnSpacing = 6, Children = { label, Ui.Column(control, 1) } };
     }
 
-    private void Highlight(bool on) => _dropSurface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
 #pragma warning disable CS0618
     private void OnDragOver(object? sender, DragEventArgs args)
     {
         var canDrop = !_running && args.Data.Contains(DataFormats.Files);
         args.DragEffects = canDrop ? DragDropEffects.Copy : DragDropEffects.None;
-        Highlight(canDrop);
+        _drop.Highlight(canDrop);
         args.Handled = true;
     }
 
     private void OnDrop(object? sender, DragEventArgs args)
     {
-        Highlight(false);
+        _drop.Highlight(false);
         args.Handled = true;
         if (_running) return;
         var paths = args.Data.GetFiles()?
@@ -423,7 +403,7 @@ internal sealed partial class ImageResizerView : UserControl
             if (_running || _preparing) return;
             if (collected.Count == 0)
             {
-                if (_items.Count == 0) _status.Text = "未找到支持的图片（PNG/JPG/WebP/BMP）";
+                if (_items.Count == 0) ShowImportError("未找到支持的图片（PNG/JPG/WebP/BMP）");
                 return;
             }
 
@@ -442,7 +422,7 @@ internal sealed partial class ImageResizerView : UserControl
             if (_running || _preparing) return;
             if (loaded.Count == 0)
             {
-                _status.Text = "无法读取所选图片";
+                ShowImportError("无法读取所选图片");
                 return;
             }
 
@@ -579,6 +559,32 @@ internal sealed partial class ImageResizerView : UserControl
             _controller.Run(PickOutputFolderAsync);
     }
 
+    private void ShowImportError(string message)
+    {
+        if (_items.Count > 0) _status.Text = message;
+        else { _emptyStatus.Text = message; _emptyStatus.IsVisible = true; }
+    }
+
+    private void ShowWorkspace(bool loaded)
+    {
+        _emptyStatus.IsVisible = false;
+        var host = loaded ? _editorOptions : _emptyOptions;
+        if (_sizeOptions.Parent == host) return;
+        // Move the controls themselves so custom values and the last size mode
+        // survive a clear, a failed import, and subsequent batches.
+        if (_sizeOptions.Parent is Panel previous) previous.Children.Remove(_sizeOptions);
+        _modes.IsVisible = loaded || _modeIndex() == 1;
+        _divider.IsVisible = !loaded;
+        _sizeOptions.Spacing = loaded ? 7 : 0;
+        _shrinkRow.MinHeight = loaded ? 0 : 49;
+        _percentageSection.Margin = loaded ? default : new Thickness(0, 10);
+        _percentageCombo.Width = _percentageBox.Width = loaded ? double.NaN : 104;
+        _percentageCombo.HorizontalAlignment = _percentageBox.HorizontalAlignment =
+            loaded ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        host.Children.Add(_sizeOptions);
+        _body.Content = loaded ? _workspace : _empty;
+    }
+
     private void RefreshQueueView()
     {
         var hasItems = _items.Count > 0;
@@ -587,7 +593,7 @@ internal sealed partial class ImageResizerView : UserControl
         _title.Text = hasItems ? "待处理图片" : "图片缩放";
         _queueSummary.IsVisible = hasItems;
         UpdatePreviewLayout();
-        _leftBody.Content = hasItems ? _queueDock : _emptyDropzone;
+        ShowWorkspace(hasItems);
 
         if (!hasItems)
         {

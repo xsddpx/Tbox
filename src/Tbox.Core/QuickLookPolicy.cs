@@ -8,6 +8,9 @@ public sealed record QuickLookSettings
     public bool Enabled { get; init; } = true;
     // true: a bare Space in Explorer or on the desktop; false: the 速览 global shortcut (default Ctrl+Space).
     public bool SpaceToActivate { get; init; } = true;
+    public bool PreviewImages { get; init; } = true;
+    public bool PreviewText { get; init; } = true;
+    public bool PreviewAudio { get; init; } = true;
     public bool AlwaysOnTop { get; init; }
     public bool ShowInTaskbar { get; init; } = true;
     public bool CloseAfterLosingFocus { get; init; }
@@ -19,7 +22,7 @@ public sealed record QuickLookSettings
     public int MaxTextFileSizeKb { get; init; } = 10240;
 }
 
-public enum QuickLookKind { Image, Video, Pdf, Archive, Folder, Text, Markdown, Svg, PreviewHandler, Office, Unsupported }
+public enum QuickLookKind { Image, Video, Pdf, Archive, Folder, Text, Markdown, Svg, PreviewHandler, Office, Unsupported, Audio }
 
 public static class QuickLookPolicy
 {
@@ -34,6 +37,10 @@ public static class QuickLookPolicy
         { ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".dib", ".gif", ".webp", ".ico" };
     private static readonly HashSet<string> Videos = new(StringComparer.OrdinalIgnoreCase)
         { ".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".wmv", ".flv", ".3gp", ".3g2", ".mpg", ".mpeg", ".ts", ".m2ts", ".mts", ".ogv" };
+    private static readonly HashSet<string> Audio = new(StringComparer.OrdinalIgnoreCase)
+        { ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".aif" };
+    public static bool IsAudio(string path) => Audio.Contains(Path.GetExtension(path));
+
     private static readonly HashSet<string> Archives = new(StringComparer.OrdinalIgnoreCase)
         { ".zip", ".jar", ".nupkg", ".tar", ".gz", ".tgz", ".7z", ".rar" };
     private static readonly HashSet<string> Markdown = new(StringComparer.OrdinalIgnoreCase) { ".md", ".markdown", ".mdown", ".mkd", ".mdwn", ".mdtxt", ".mdtext" };
@@ -109,6 +116,7 @@ public static class QuickLookPolicy
         var kind = ClassifyBuiltIn(path, isDirectory, systemImages);
         if (kind != QuickLookKind.Unsupported) return kind;
         if (hasPreviewHandler?.Invoke(Path.GetExtension(path)) == true) return QuickLookKind.PreviewHandler;
+        if (IsAudio(path)) return QuickLookKind.Audio;
         return QuickLookOffice.KindOf(path) is not null ? QuickLookKind.Office : QuickLookKind.Unsupported;
     }
 

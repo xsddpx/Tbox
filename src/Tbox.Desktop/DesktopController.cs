@@ -128,58 +128,60 @@ public sealed class DesktopController : IDisposable
 
     public async Task InitializeAsync(string[] args)
     {
-        var migrationNotice = _legacySettingsPath is null || args.Contains("--smoke-test") ? null
+        if (args.Contains("--smoke-test"))
+        {
+            _cache = new CaptureCache(Path.Combine(Path.GetDirectoryName(_settingsPath)!, "Tbox"));
+            try { await SmokeTest.RunAsync(this, args); }
+            finally
+            {
+                // Verification never acquired the user's power, hotkey or pin sessions.
+                IsQuitting = true;
+                _shutdown();
+            }
+            return;
+        }
+        var migrationNotice = _legacySettingsPath is null ? null
             : await SettingsMigration.ImportIfMissingAsync(_settingsPath, _legacySettingsPath, _stop.Token);
         _settings = await _settingsStore.LoadAsync(_stop.Token);
         WindowTopmost?.SetBorderVisible(_settings.WindowTopmostBorder);
         _cache = CreateCache(_settings.ScreenCaptureCacheDirectory);
-        if (!args.Contains("--smoke-test"))
+        ApplyHotkeys(_settings);
+        ShortcutsChanged?.Invoke();
+        if (_settings.FolderJumpEnabled) _folders.Start();
+        _folderBar.Sync();
+        ApplyQuickLook();
+        if (HasHotkeyConflict) Main.SetStatus("部分快捷键已被占用，可在主窗口修改或直接启动工具。");
+        Main.Refresh();
+        await RefreshStartupAsync();
+        // Also undoes a lid change left by an abnormal exit when keep awake is now off.
+        await ApplyKeepAwakeAsync();
+        var location = await Task.Run(() => CacheLocation.Prepare(_cache.DirectoryPath,
+            CaptureCachePathPolicy.GetFallbackPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
+        _cache = new CaptureCache(location.Path, Platform.FileChangeTimeUtc);
+        if (location.IsFallback) Main.SetStatus("首选缓存目录不可写，本次运行使用本地应用数据目录；原设置和已有文件保持不变。");
+        Main.Refresh();
+        await RestorePinsAfterUpgradeAsync();
+        PruneCache();
+        await CaptureFrames.OpenAsync(_cache.DirectoryPath);
+        if (CaptureFrames.NeedsIndexRetry) Main.SetStatus("部分截图历史暂时无法读取，已保留文件，后续保存截图时会重试。");
+        var updatesDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates");
+        var macAppRoot = OperatingSystem.IsMacOS()
+            ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."))
+            : null;
+        _ = Task.Run(() =>
         {
-            ApplyHotkeys(_settings);
-            ShortcutsChanged?.Invoke();
-            if (_settings.FolderJumpEnabled) _folders.Start();
-            _folderBar.Sync();
-            ApplyQuickLook();
-            if (HasHotkeyConflict) Main.SetStatus("部分快捷键已被占用，可在主窗口修改或直接启动工具。");
-            Main.Refresh();
-            await RefreshStartupAsync();
-            // Also undoes a lid change left by an abnormal exit when keep awake is now off.
-            await ApplyKeepAwakeAsync();
-            var location = await Task.Run(() => CacheLocation.Prepare(_cache.DirectoryPath,
-                CaptureCachePathPolicy.GetFallbackPath(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData))));
-            _cache = new CaptureCache(location.Path, Platform.FileChangeTimeUtc);
-            if (location.IsFallback) Main.SetStatus("首选缓存目录不可写，本次运行使用本地应用数据目录；原设置和已有文件保持不变。");
-            Main.Refresh();
-            await RestorePinsAfterUpgradeAsync();
-            PruneCache();
-            await CaptureFrames.OpenAsync(_cache.DirectoryPath);
-            if (CaptureFrames.NeedsIndexRetry) Main.SetStatus("部分截图历史暂时无法读取，已保留文件，后续保存截图时会重试。");
-            var updatesDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_settingsPath))!, "updates");
-            var macAppRoot = OperatingSystem.IsMacOS()
-                ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", ".."))
-                : null;
-            _ = Task.Run(() =>
+            try { RecordingWorkspace.CleanupExpired(); }
+            catch (Exception error) { AppLog.Write("Recording workspace cleanup failed: " + error.GetType().Name); }
+            try { UpdateCache.CleanupDownloads(updatesDir); }
+            catch (Exception error) { AppLog.Write("Update download cleanup failed: " + error.GetType().Name); }
+            if (macAppRoot is not null)
             {
-                try { RecordingWorkspace.CleanupExpired(); }
-                catch (Exception error) { AppLog.Write("Recording workspace cleanup failed: " + error.GetType().Name); }
-                try { UpdateCache.CleanupDownloads(updatesDir); }
-                catch (Exception error) { AppLog.Write("Update download cleanup failed: " + error.GetType().Name); }
-                if (macAppRoot is not null)
-                {
-                    try { UpdateCache.CleanupMacStages(macAppRoot); }
-                    catch (Exception error) { AppLog.Write("macOS update stage cleanup failed: " + error.GetType().Name); }
-                }
-            });
-            if (migrationNotice is not null) Main.SetStatus(migrationNotice);
-            if (SettingsLoadWarning is { } warning) Main.SetStatus(warning);
-        }
-        else
-        {
-            // Smoke-test screenshots may become public CI artifacts. Only show test fixtures.
-            _cache = new CaptureCache(Path.Combine(Path.GetTempPath(), "tbox-smoke-" + Guid.NewGuid().ToString("N")));
-            _settings = _settings with { ShelfPrivate = false };
-            await SmokeTest.RunAsync(this, args);
-        }
+                try { UpdateCache.CleanupMacStages(macAppRoot); }
+                catch (Exception error) { AppLog.Write("macOS update stage cleanup failed: " + error.GetType().Name); }
+            }
+        });
+        if (migrationNotice is not null) Main.SetStatus(migrationNotice);
+        if (SettingsLoadWarning is { } warning) Main.SetStatus(warning);
     }
 
     public async void Run(Func<Task> action)
@@ -396,11 +398,11 @@ public sealed class DesktopController : IDisposable
     public Task SetNewFolderWithSelectionAsync(bool enabled) =>
         UpdateSettingsAsync(settings => settings with { NewFolderWithSelectionEnabled = enabled });
 
-    internal async Task SetQuickLookAsync(QuickLookSettings settings)
+    internal async Task SetQuickLookAsync(Func<QuickLookSettings, QuickLookSettings> change)
     {
-        await UpdateSettingsAsync(current => current with { QuickLook = settings });
+        await UpdateSettingsAsync(current => current with { QuickLook = change(current.QuickLook) });
         ApplyQuickLook();
-        _quickLookWindow?.ApplySettings(settings);
+        _quickLookWindow?.ApplySettings(_settings.QuickLook);
     }
 
     // Starts or stops the 速览 keyboard hook to match the settings. The window is created on first use.
@@ -505,7 +507,7 @@ public sealed class DesktopController : IDisposable
     }
 
     // Tray click, app reopen and a second launch all bring the main window to the front.
-    // A hidden window reopens on the shelf; one that is already open keeps its page unless a page is requested.
+    // A hidden window reopens on Capture; one that is already open keeps its page unless a page is requested.
     public void ShowMain() => ShowMain(null);
     internal bool CanRestoreMainOnReopen =>
         !IsQuitting && !_capturing && _capture is null && _longCapture is null && _recording is null && _reviews.Count == 0;
@@ -519,7 +521,7 @@ public sealed class DesktopController : IDisposable
     {
         if (IsQuitting) return;
         Main.HideBar();
-        if (!Main.IsVisible) Main.Navigate(page ?? MainPage.Shelf);
+        if (!Main.IsVisible) Main.Navigate(page ?? MainPage.Capture);
         else if (page is { } requested) Main.Navigate(requested);
         Main.Show();
         if (Main.WindowState == WindowState.Minimized) Main.WindowState = WindowState.Normal;
@@ -1151,25 +1153,6 @@ public sealed class DesktopController : IDisposable
 
     internal Task SetShelfCollapseAfterPinAsync(bool enabled) =>
         UpdateSettingsAsync(settings => settings with { ShelfCollapseAfterPin = enabled });
-
-    internal Task ToggleFavoriteToolAsync(ShelfAction action) => UpdateSettingsAsync(settings =>
-    {
-        var favorites = ShelfTools.FavoriteIds(settings.FavoriteTools)
-            .Where(id => id is not null && Enum.IsDefined(typeof(ShelfAction), id)).ToList();
-        if (!favorites.Remove(action.ToString())) favorites.Insert(0, action.ToString());
-        return settings with { FavoriteTools = favorites.ToArray() };
-    });
-
-    internal Task MoveFavoriteToolAsync(ShelfAction source, ShelfAction target) => UpdateSettingsAsync(settings =>
-    {
-        // Use the target's original position so a move works in both directions. Resolve by
-        // ID because the stored list can also contain shortcuts unavailable on this platform.
-        var favorites = ShelfTools.FavoriteIds(settings.FavoriteTools).ToList();
-        var index = favorites.IndexOf(target.ToString());
-        if (index < 0 || !favorites.Remove(source.ToString())) return settings;
-        favorites.Insert(index, source.ToString());
-        return settings with { FavoriteTools = favorites.ToArray() };
-    });
 
     public async Task SetFailureNotificationsAsync(bool enabled)
     {

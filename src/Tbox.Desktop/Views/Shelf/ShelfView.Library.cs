@@ -293,15 +293,14 @@ internal sealed partial class ShelfView
     {
         var command = ShortcutLabels.Command;
         var rows = new List<Control>();
-        void Shortcut(string label, string keys, MainPage? page = null)
+        void Shortcut(string label, string keys, HotkeyAction? shortcut = null)
         {
             var content = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Label(label), At(KeyCap(keys), column: 1) } };
-            if (page is { } target)
-                rows.Add(new SurfaceButton("设置" + label, () => _owner.Navigate(target))
+            if (shortcut is { } target)
+                rows.Add(new SurfaceButton("设置" + label, () => _owner.ShowShortcut(target))
                 { Content = content, Background = ShelfUi.Panel, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 5) });
             else rows.Add(new Border { Padding = new Thickness(12, 5), Child = content });
         }
-        Shortcut("全部工具", command + "K");
         Shortcut("切换素材", "←    →");
         Shortcut("播放或预览", "Space");
         Shortcut("粘贴到暂存台", command + "V");
@@ -311,10 +310,10 @@ internal sealed partial class ShelfView
         Shortcut("全选素材", command + "A");
         Shortcut("撤销移除", command + "Z");
         Shortcut("收起或返回", "Esc");
-        Shortcut("截图", ShortcutLabels.Capture, MainPage.Capture);
-        Shortcut("贴出剪贴板", ShortcutLabels.Pin, MainPage.Capture);
-        Shortcut("显隐贴图", ShortcutLabels.Toggle, MainPage.Capture);
-        Shortcut("打开主界面", ShortcutLabels.Label(HotkeyAction.OpenMain), MainPage.Settings);
+        Shortcut("截图", ShortcutLabels.Capture, HotkeyAction.Capture);
+        Shortcut("贴出剪贴板", ShortcutLabels.Pin, HotkeyAction.Pin);
+        Shortcut("显隐贴图", ShortcutLabels.Toggle, HotkeyAction.Toggle);
+        Shortcut("打开主界面", ShortcutLabels.Label(HotkeyAction.OpenMain), HotkeyAction.OpenMain);
         return Menu("快捷键", rows);
     }
 
@@ -365,7 +364,6 @@ internal sealed partial class ShelfView
                     if (item.CanConvert) TogglePlayback();
                     else _controller.Run(() => PreviewAsync(item));
                     break;
-                case Key.OemQuestion: _owner.OpenTools(); break;
                 case Key.Delete or Key.Back: Remove([item.Id]); break;
                 default: return;
             }

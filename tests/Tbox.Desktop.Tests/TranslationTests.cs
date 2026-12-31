@@ -105,6 +105,27 @@ public sealed class TranslationTests
     }
 
     [AvaloniaFact]
+    public async Task ChangingLanguagesKeepsTheDraftAndWaitsForAnExplicitRequest()
+    {
+        using var scope = new PageScope();
+        var page = scope.Page;
+        await page.OpenAsync();
+        page.Source.Text = "Hello";
+        var swap = Assert.Single(page.GetVisualDescendants().OfType<Button>(),
+            button => Avalonia.Automation.AutomationProperties.GetName(button) == "交换原文和目标语言");
+        Assert.False(swap.IsEffectivelyEnabled);
+        page.From.SelectedIndex = 3;
+        Assert.True(swap.IsEffectivelyEnabled);
+        swap.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("zh-Hans", Assert.IsType<TranslationLanguage>(page.From.SelectedItem).Id);
+        Assert.Equal("en", Assert.IsType<TranslationLanguage>(page.Target.SelectedItem).Id);
+        Assert.Equal("Hello", page.Source.Text);
+        Assert.Empty(scope.Capability.Requests);
+        await page.TranslateOrStopAsync();
+        Assert.Contains("from Simplified Chinese into English", Assert.Single(scope.Capability.Requests).Messages[0].Content);
+    }
+
+    [AvaloniaFact]
     public async Task TranslationFollowsFirstModelUntilAnExplicitSelection()
     {
         using var scope = new PageScope(); await scope.Page.OpenAsync();

@@ -17,7 +17,7 @@ internal sealed partial class SshPage : UserControl
     private readonly bool _isWindows;
     private readonly TextBlock _notice = Ui.Description("");
     private SshPageState _state = new();
-    private bool _attached, _busy;
+    private bool _attached, _busy, _choosingProvider;
     private MenuFlyout? _menu;
 
     public SshPage(ISshPageService? service, bool isWindows)
@@ -38,6 +38,7 @@ internal sealed partial class SshPage : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
+        _choosingProvider = false;
         if (_service is not null) _service.Changed -= OnChanged;
         _menu?.Hide(); _menu = null;
         CloseDialog();
@@ -69,6 +70,7 @@ internal sealed partial class SshPage : UserControl
             CloseDialog();
         _menu?.Hide(); _menu = null;
         _state = state;
+        if (state.Restoring || (state.Configured && state.SignedIn)) _choosingProvider = false;
         var title = Strong("SSH 互连", DesignTokens.PageTitle);
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 36, Children = { title } };
         var panel = new StackPanel { Spacing = 10, Children = { header } };
@@ -95,19 +97,41 @@ internal sealed partial class SshPage : UserControl
 
     private Control SignIn()
     {
-        var chip = Ui.IconChip(IconKind.Ssh, ToolTone.Grey, 56, 30);
-        chip.CornerRadius = new(16);
-        chip.Background = Brush.Parse(DesignTokens.Raised);
-        var heading = Strong("连接我的电脑", 19);
-        heading.Margin = new(0, 4, 0, 0);
-        var description = Ui.Description(!_state.SupportsReceive
+        var login = Ui.Button(_choosingProvider ? "收起" : "登录", () =>
+        {
+            _choosingProvider = !_choosingProvider;
+            Render();
+        }, _choosingProvider ? "收起登录方式" : "选择登录方式");
+        login.MinWidth = 96;
+        login.HorizontalContentAlignment = HorizontalAlignment.Center;
+        login.Classes.Set("accent", !_choosingProvider);
+        var description = !_state.SupportsReceive
             ? "本机暂时无法接收。重新打开 Tbox 并通过核验后，你已绑定的电脑即可连接。"
-            : "登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。");
-        description.TextAlignment = TextAlignment.Center;
-        description.Margin = new(0, -4, 0, 14);
-        var panel = new StackPanel { Spacing = 9, Margin = new(0, 12, 0, 0), MaxWidth = 318,
-            Children = { chip, heading, description } };
-        foreach (var child in panel.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
+            : "登录后，你已绑定的电脑即可连接本机。\n可在「本机设置」中关闭。";
+        var panel = new StackPanel { Children =
+        {
+            new ToolBanner(IconKind.Ssh, "连接你的设备", description, login),
+            Ui.GroupHeader(_choosingProvider ? "登录方式" : "设备")
+        } };
+        if (!_choosingProvider)
+        {
+            var device = Ui.Row(Icon(IconKind.Display, 18), Ui.Text("当前电脑", 14));
+            var label = Ui.Description("未登录");
+            device.VerticalAlignment = label.VerticalAlignment = VerticalAlignment.Center;
+            panel.Children.Add(Ui.Rows(new Grid
+            {
+                ColumnDefinitions = new("*,Auto"), Children = { device, Ui.Column(label, 1) }
+            }));
+            if (!_state.Configured)
+            {
+                var warning = Ui.Note(Unconfigured);
+                warning.Margin = new Thickness(0, 14, 0, 0);
+                panel.Children.Add(warning);
+            }
+            return panel;
+        }
+        var providers = new StackPanel { Spacing = 8, Margin = new Thickness(0, 7, 0, 0) };
+        panel.Children.Add(providers);
         foreach (var provider in new[] { "Tbox", "GitHub", "Google" })
         {
             var button = provider == "Tbox" ? Ui.Primary("使用 Tbox 账号登录", ShowCredentials)
@@ -116,7 +140,7 @@ internal sealed partial class SshPage : UserControl
             button.HorizontalContentAlignment = HorizontalAlignment.Center;
             button.MinHeight = 36;
             button.FontSize = 14;
-            panel.Children.Add(button);
+            providers.Children.Add(button);
         }
         var note = Ui.Description("仅限本人已关联的账号，无需注册。");
         note.TextAlignment = TextAlignment.Center;
