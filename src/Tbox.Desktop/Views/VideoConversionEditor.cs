@@ -87,6 +87,7 @@ internal sealed class VideoConversionEditor : UserControl
     internal Popup ThumbnailPopup { get; }
     internal bool PlaybackTimerRunning => _timer.IsEnabled;
     internal Task PlaybackInitialization => _initialization;
+    internal Task ReleaseCompletion => _released.Task;
     internal int LoadedThumbnails => _track.Ticks.Count(_thumbnails.ContainsKey);
     private Task _saveTask = Task.CompletedTask;
     private Task _initialization = Task.CompletedTask;

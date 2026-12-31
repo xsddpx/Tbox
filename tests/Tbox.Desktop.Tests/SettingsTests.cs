@@ -252,11 +252,24 @@ public sealed class SettingsTests
             TaskToolbarTests.Preview(window, "video-converter-minimum-loaded");
             var remove = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "移除素材");
             remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for (var wait = 0; wait < 50 && window.Converter.Editor is not null; wait++) await Task.Delay(20);
+            // Detachment clears Editor before native playback has finished releasing
+            // and before the empty ScrollViewer has applied its template.
+            await editorForPreview.ReleaseCompletion.WaitAsync(TimeSpan.FromSeconds(10));
+            window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             Assert.Null(window.Converter.Editor);
             Assert.True(File.Exists(fixture));
-            Assert.Contains(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button =>
+            var choose = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button =>
                 button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "选择文件…");
+            Assert.True(choose.IsEffectivelyEnabled);
+            var center = choose.TranslatePoint(new Point(choose.Bounds.Width / 2, choose.Bounds.Height / 2), window)!.Value;
+            var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(center));
+            Assert.True(hit == choose || hit.GetVisualAncestors().Contains(choose));
+            var preset = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "WebP");
+            preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.Converter.SetSource(new RecordingWorkspace(), new(fixture, "second.mp4", new(720, 1280), duration, 10, true, false));
+            window.UpdateLayout();
+            Assert.Equal(RecordingExportFormat.WebP, window.Converter.Editor!.Format);
         }
         finally
         {
