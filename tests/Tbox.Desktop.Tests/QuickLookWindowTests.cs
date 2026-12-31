@@ -231,36 +231,29 @@ public sealed class QuickLookWindowTests
         Assert.Contains("UTF-8", Texts());
         Assert.Contains("5 行", Texts());
 
-        await Next();
+        await Next(markdown);
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Inlines?.Text == "标题");
         Assert.Contains(window.GetVisualDescendants().OfType<CheckBox>(), box => box.IsChecked == true);
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Inlines?.Text == "值");
 
-        await Next();
-        Assert.Equal(svg, window.CurrentPath);
-        Image? image = null;
-        for (var attempt = 0; attempt < 30; attempt++)
-        {
-            image = window.GetVisualDescendants().OfType<Image>()
-                .SingleOrDefault(preview => preview.Source is Avalonia.Media.Imaging.WriteableBitmap);
-            if (image is not null) break;
-            await scope.SettleAsync();
-        }
-        Assert.NotNull(image);
+        await Next(svg);
+        var image = Assert.Single(window.GetVisualDescendants().OfType<Image>(),
+            preview => preview.Source is Avalonia.Media.Imaging.WriteableBitmap);
         Assert.Equal(new PixelSize(120, 60), ((Avalonia.Media.Imaging.Bitmap)image.Source!).PixelSize);
 
         // A file without an extension is sniffed: text opens in the editor, binary shows the information page.
-        await Next();
+        await Next(unknown);
         Assert.Equal("plain words without an extension", Assert.Single(window.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>()).Text);
-        await Next();
+        await Next(binary);
         Assert.Empty(window.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>());
         Assert.Contains("文件类型: 文本文档", Texts());
 
-        async Task Next()
+        async Task Next(string expected)
         {
             await Task.Delay(QuickLookPolicy.NavigationThrottle);
             window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
             await scope.SettleAsync();
+            Assert.Equal(expected, window.CurrentPath);
         }
     }
 
@@ -412,8 +405,22 @@ public sealed class QuickLookWindowTests
 
         public async Task SettleAsync()
         {
-            for (var i = 0; i < 10; i++) { Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
-            Dispatcher.UIThread.RunJobs();
+            // Setting CurrentPath starts the preview. Markdown parsing, SVG measurement
+            // and a failing shell handler can all complete after the first UI turn.
+            var deadline = Environment.TickCount64 + 5000;
+            while (true)
+            {
+                Dispatcher.UIThread.RunJobs();
+                if (Controller.QuickLookWindow is not { } window) return;
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                if (window.CurrentPath is null ||
+                    window.IsVisible && !window.GetVisualDescendants().OfType<QuickLookSpinner>().Any()) return;
+                if (Environment.TickCount64 >= deadline)
+                    throw new TimeoutException($"Preview did not finish loading {Path.GetFileName(window.CurrentPath)}.");
+                await Task.Delay(10);
+            }
         }
 
         public Task<AppSettings> ReadSettingsAsync() => new JsonSettingsStore(Path.Combine(_directory, "settings.json")).LoadAsync();
