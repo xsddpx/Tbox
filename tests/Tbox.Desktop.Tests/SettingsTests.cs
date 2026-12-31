@@ -262,11 +262,23 @@ public sealed class SettingsTests
                 button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "选择文件…");
             Assert.True(choose.IsEffectivelyEnabled);
             var center = choose.TranslatePoint(new Point(choose.Bounds.Width / 2, choose.Bounds.Height / 2), window)!.Value;
+            // Layout alone does not update Avalonia's hit-test scene. Fast disposal
+            // (notably without a media runtime) can finish before the next frame.
+            using var rendered = window.CaptureRenderedFrame();
+            Assert.NotNull(rendered);
             var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(center));
-            Assert.True(hit == choose || hit.GetVisualAncestors().Contains(choose));
+            Assert.True(hit == choose || hit.GetVisualAncestors().Contains(choose),
+                $"Expected the file button at {center}, hit {hit.GetType().Name}.");
+            // Press the file button, then release outside it to avoid a native picker.
+            window.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+            Assert.True(choose.IsPressed);
+            window.MouseMove(new Point(1, 1), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(1, 1), MouseButton.Left, RawInputModifiers.None);
             var preset = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(),
                 button => AutomationProperties.GetName(button) == "WebP");
-            preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var presetCenter = preset.TranslatePoint(new Point(preset.Bounds.Width / 2, preset.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(presetCenter, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(presetCenter, MouseButton.Left, RawInputModifiers.None);
             window.Converter.SetSource(new RecordingWorkspace(), new(fixture, "second.mp4", new(720, 1280), duration, 10, true, false));
             window.UpdateLayout();
             Assert.Equal(RecordingExportFormat.WebP, window.Converter.Editor!.Format);
