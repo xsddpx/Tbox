@@ -109,7 +109,7 @@ public sealed class QuickLookWindowTests
         window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
         await scope.SettleAsync();
         Assert.Equal(c, window.CurrentPath);
-        await Task.Delay(QuickLookPolicy.NavigationThrottle);
+        await WaitForNavigationAsync();
         window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
         await scope.SettleAsync();
         Assert.Equal(a, window.CurrentPath); // Wraps around like Peek.
@@ -195,7 +195,7 @@ public sealed class QuickLookWindowTests
         var window = scope.Controller.QuickLookWindow!;
         foreach (var key in new[] { Key.Right, Key.Down, Key.Left, Key.Up, Key.Tab })
         {
-            await Task.Delay(QuickLookPolicy.NavigationThrottle);
+            await WaitForNavigationAsync();
             window.KeyPress(key, RawInputModifiers.None, PhysicalKey.None, null);
             await scope.SettleAsync();
             Assert.IsNotType<Button>(window.FocusManager?.GetFocusedElement());
@@ -250,7 +250,7 @@ public sealed class QuickLookWindowTests
 
         async Task Next(string expected)
         {
-            await Task.Delay(QuickLookPolicy.NavigationThrottle);
+            await WaitForNavigationAsync();
             window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
             await scope.SettleAsync();
             Assert.Equal(expected, window.CurrentPath);
@@ -286,26 +286,37 @@ public sealed class QuickLookWindowTests
         await scope.ActivateAsync();
         var window = scope.Controller.QuickLookWindow!;
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "handler:letter.rtf");
-        var first = scope.Source.Hosted!;
+        Assert.Equal(rtf, window.CurrentPath);
+        var first = Assert.IsType<FakeHostedPreview>(scope.Source.Hosted);
 
         // No handler for .docx on this PC: Tbox reads the text out of the package.
-        await Task.Delay(QuickLookPolicy.NavigationThrottle);
+        await WaitForNavigationAsync();
         window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
         await scope.SettleAsync();
+        Assert.Equal(docx, window.CurrentPath);
         Assert.True(first.Disposed);
         Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Text == "第二段");
         Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), text => text.Text?.StartsWith("未安装 Office 预览") == true);
 
         // A handler that fails once shown is replaced by the same reader.
         scope.Source.Handlers.Add(".docx"); scope.Source.FailHandler = true;
-        await Task.Delay(QuickLookPolicy.NavigationThrottle);
+        await WaitForNavigationAsync();
         window.KeyPress(Key.Left, RawInputModifiers.None, PhysicalKey.ArrowLeft, null);
         await scope.SettleAsync();
-        await Task.Delay(QuickLookPolicy.NavigationThrottle);
+        Assert.Equal(rtf, window.CurrentPath);
+        var failedRtf = Assert.IsType<FakeHostedPreview>(scope.Source.Hosted);
+        Assert.NotSame(first, failedRtf);
+        Assert.True(failedRtf.Disposed);
+        Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == "文件类型: 文本文档");
+
+        await WaitForNavigationAsync();
         window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
         await scope.SettleAsync();
-        Assert.True(scope.Source.Hosted!.Disposed);
-        Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(), text => text.Text == "第一段");
+        Assert.Equal(docx, window.CurrentPath);
+        var failedWord = Assert.IsType<FakeHostedPreview>(scope.Source.Hosted);
+        Assert.NotSame(failedRtf, failedWord);
+        Assert.True(failedWord.Disposed);
+        Assert.Equal(["第一段", "第二段"], window.GetVisualDescendants().OfType<SelectableTextBlock>().Select(text => text.Text));
     }
 
     [AvaloniaFact]
@@ -346,6 +357,16 @@ public sealed class QuickLookWindowTests
         await scope.Controller.SetQuickLookAsync(current => current with { Enabled = false });
         Assert.Null(scope.Source.Activated);
         Assert.False((await scope.ReadSettingsAsync()).QuickLook.Enabled);
+    }
+
+    // Match the navigation clock. A single 100 ms delay can expire after only 93 ms
+    // on the Windows tick counter, so the preview would correctly ignore that key.
+    private static async Task WaitForNavigationAsync()
+    {
+        var deadline = Environment.TickCount64 + (long)QuickLookPolicy.NavigationThrottle.TotalMilliseconds;
+        long remaining;
+        while ((remaining = deadline - Environment.TickCount64) > 0)
+            await Task.Delay((int)remaining);
     }
 
     private sealed class Scope : IDisposable

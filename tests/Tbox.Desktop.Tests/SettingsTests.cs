@@ -7,6 +7,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
+using Avalonia.Rendering.Composition;
 using Avalonia.Themes.Fluent;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -261,11 +262,22 @@ public sealed class SettingsTests
             var choose = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button =>
                 button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "选择文件…");
             Assert.True(choose.IsEffectivelyEnabled);
+            // A headless tick can still present the previous scene. Wait for the batch
+            // containing the new controls, then measure and hit-test the button once.
+            var visual = ElementComposition.GetElementVisual(choose);
+            Assert.NotNull(visual);
+            var rendered = visual.Compositor.RequestCompositionBatchCommitAsync().Rendered;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!rendered.IsCompleted)
+            {
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                if (!rendered.IsCompleted) await Task.Delay(1, timeout.Token);
+            }
+            await rendered;
+            using var frame = window.GetLastRenderedFrame();
+            Assert.NotNull(frame);
             var center = choose.TranslatePoint(new Point(choose.Bounds.Width / 2, choose.Bounds.Height / 2), window)!.Value;
-            // Layout alone does not update Avalonia's hit-test scene. Fast disposal
-            // (notably without a media runtime) can finish before the next frame.
-            using var rendered = window.CaptureRenderedFrame();
-            Assert.NotNull(rendered);
             var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(center));
             Assert.True(hit == choose || hit.GetVisualAncestors().Contains(choose),
                 $"Expected the file button at {center}, hit {hit.GetType().Name}.");
