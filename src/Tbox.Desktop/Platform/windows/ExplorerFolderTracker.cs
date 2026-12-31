@@ -21,6 +21,9 @@ internal sealed class ExplorerFolderTracker : IDisposable
     private string _currentFolder;
     private string? _lastShellPath;
     private string[] _recentPaths = [];
+    // Only the Explorer STA builds snapshots. Showing a dialog must never put
+    // work on that STA, wait on Shell.Application, or probe a network path.
+    private Dictionary<nint, string[]> _opened = [];
 
     internal string CurrentFolder => Volatile.Read(ref _currentFolder);
     internal string? LastShellPathForTesting => Volatile.Read(ref _lastShellPath);
@@ -52,7 +55,11 @@ internal sealed class ExplorerFolderTracker : IDisposable
             throw new InvalidOperationException($"无法监听前台窗口，Win32={Marshal.GetLastWin32Error()}。");
         }
 
-        QueueCapture(NativeMethods.GetForegroundWindow());
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (GetExplorerRoot(foreground) != 0)
+            TrackForeground(foreground);
+        else if (!FileDialogNavigator.IsDialogWindow(foreground))
+            EnqueueSta(() => Capture(0));
     }
 
     internal void Stop()
@@ -68,10 +75,14 @@ internal sealed class ExplorerFolderTracker : IDisposable
             _stopRequested = true;
             _pendingWindow = IntPtr.Zero;
             _wasExplorerForeground = false;
+            Volatile.Write(ref _opened, []);
         }
     }
 
-    private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint threadId, uint time)
+    private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr hwnd, int objectId, int childId, uint threadId, uint time) =>
+        TrackForeground(hwnd);
+
+    private void TrackForeground(IntPtr hwnd)
     {
         var explorerWindow = GetExplorerRoot(hwnd);
         if (explorerWindow != IntPtr.Zero)
@@ -85,6 +96,9 @@ internal sealed class ExplorerFolderTracker : IDisposable
         // same Explorer window remains active. Refresh that window once when
         // focus leaves Explorer so the latest location is ready before Ctrl+G,
         // without re-enumerating Shell.Application on unrelated app switches.
+        // If a picker opens directly over Explorer, defer the focus-loss
+        // refresh until it closes. An explicit shortcut can still refresh.
+        if (FileDialogNavigator.IsDialogWindow(hwnd)) return;
         IntPtr lastExplorerWindow = IntPtr.Zero;
         lock (_stateLock)
         {
@@ -127,7 +141,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
         QueueCapture(hwnd);
     }
 
-    internal string RefreshCurrentFolder()
+    internal async Task<string> RefreshCurrentFolderAsync(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         IntPtr explorerWindow;
@@ -137,7 +151,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
         }
         if (explorerWindow != IntPtr.Zero)
         {
-            RunOnSta(() => Capture(explorerWindow), CancellationToken.None);
+            await RunOnStaAsync(() => Capture(explorerWindow, explicitRefresh: true), cancellationToken).ConfigureAwait(false);
         }
         return CurrentFolder;
     }
@@ -145,41 +159,10 @@ internal sealed class ExplorerFolderTracker : IDisposable
     internal IReadOnlyList<string> ReadOpenFolders(CancellationToken cancellationToken)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        return RunOnSta(() => ReadOpenFoldersCore(cancellationToken), cancellationToken);
-    }
-
-    private IReadOnlyList<string> ReadOpenFoldersCore(CancellationToken cancellationToken)
-    {
-        var paths = new List<string>();
-        object? shellObject = null;
-        object? windowsObject = null;
-        try
-        {
-            if (Type.GetTypeFromProgID("Shell.Application") is not { } shellType) return [];
-            shellObject = Activator.CreateInstance(shellType);
-            if (shellObject is null) return [];
-            windowsObject = ((dynamic)shellObject).Windows();
-            dynamic windows = windowsObject!;
-            var count = Convert.ToInt32(windows.Count);
-            for (var index = 0; index < count; index++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                object? view = null;
-                try
-                {
-                    view = windows.Item(index);
-                    if (view is null) continue;
-                    dynamic item = view;
-                    if (GetExplorerRoot(new IntPtr(Convert.ToInt64(item.HWND))) == IntPtr.Zero) continue;
-                    var path = TryReadShellPath(view);
-                    if (path is not null && Path.IsPathFullyQualified(path) && Directory.Exists(path)) paths.Add(path);
-                }
-                catch (COMException) { } // The user can close a view while ShellWindows is being enumerated.
-                finally { ReleaseComObject(view); }
-            }
-        }
-        catch (COMException error) { AppLog.Write("Open Explorer directories: " + error.GetType().Name); }
-        finally { ReleaseComObject(windowsObject); ReleaseComObject(shellObject); }
+        cancellationToken.ThrowIfCancellationRequested();
+        var paths = Volatile.Read(ref _opened)
+            .Where(pair => GetExplorerRoot(pair.Key) == pair.Key)
+            .SelectMany(pair => pair.Value);
         return FolderJumpList.OrderOpened(paths, Volatile.Read(ref _recentPaths)).ToArray();
     }
 
@@ -195,12 +178,10 @@ internal sealed class ExplorerFolderTracker : IDisposable
         }
     }
 
-    private void RunOnSta(Action work, CancellationToken cancellationToken) => RunOnSta(() => { work(); return 0; }, cancellationToken);
-
-    private T RunOnSta<T>(Func<T> work, CancellationToken cancellationToken)
+    internal Task RunOnStaAsync(Action work, CancellationToken cancellationToken)
     {
-        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var registration = cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enqueued = EnqueueSta(() =>
         {
             if (cancellationToken.IsCancellationRequested)
@@ -208,12 +189,12 @@ internal sealed class ExplorerFolderTracker : IDisposable
                 completion.TrySetCanceled(cancellationToken);
                 return;
             }
-            try { completion.TrySetResult(work()); }
+            try { work(); completion.TrySetResult(); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { completion.TrySetCanceled(cancellationToken); }
             catch (Exception error) { completion.TrySetException(error); }
         });
         if (!enqueued) throw new ObjectDisposedException(nameof(ExplorerFolderTracker));
-        return completion.Task.GetAwaiter().GetResult();
+        return completion.Task.WaitAsync(cancellationToken);
     }
 
     private void EnsureStaThreadLocked()
@@ -318,16 +299,20 @@ internal sealed class ExplorerFolderTracker : IDisposable
         }
     }
 
-    private void Capture(IntPtr hwnd)
+    private void Capture(IntPtr hwnd, bool explicitRefresh = false)
     {
-        AppLog.Write("Explorer capture started.");
-        var targetRoot = NativeMethods.GetAncestor(hwnd, NativeMethods.GaRoot);
-        if (targetRoot == IntPtr.Zero) targetRoot = hwnd;
+        // A zero target warms the list at startup without choosing an active tab.
+        var targetRoot = GetExplorerRoot(hwnd);
+        if (hwnd != 0 && targetRoot == 0) return;
         for (var attempt = 1; attempt <= 3; attempt++)
         {
-            var titleBeforeCapture = GetWindowTitle(targetRoot);
-            var activeTabWindow = ExplorerShellViewResolver.FindUnambiguousTabWindow(targetRoot);
+            if (!explicitRefresh && FileDialogNavigator.IsDialogWindow(NativeMethods.GetForegroundWindow())) return;
+            var titleBeforeCapture = targetRoot == 0 ? null : GetWindowTitle(targetRoot);
+            var activeTabWindow = targetRoot == 0 ? 0 : ExplorerShellViewResolver.FindUnambiguousTabWindow(targetRoot);
             var candidates = new List<ExplorerTabCandidate>();
+            var previous = Volatile.Read(ref _opened);
+            var opened = new Dictionary<nint, string[]>();
+            var observed = new List<(nint Window, string Path)>();
             object? shellObject = null;
             object? windowsObject = null;
             try
@@ -349,16 +334,27 @@ internal sealed class ExplorerFolderTracker : IDisposable
                         if (itemObject is null) continue;
                         dynamic item = itemObject;
                         var itemWindow = new IntPtr(Convert.ToInt64(item.HWND));
-                        var itemRoot = NativeMethods.GetAncestor(itemWindow, NativeMethods.GaRoot);
-                        if (itemRoot == IntPtr.Zero) itemRoot = itemWindow;
-                        if (itemRoot != targetRoot) continue;
+                        var itemRoot = GetExplorerRoot(itemWindow);
+                        if (itemRoot == 0) continue;
+                        // Other Explorer windows did not change focus. Reuse
+                        // their tabs instead of asking every view for its path.
+                        if (itemRoot != targetRoot && previous.TryGetValue(itemRoot, out var cached))
+                        {
+                            opened[itemRoot] = cached;
+                            continue;
+                        }
                         string? shellPath = null;
+                        var valid = false;
                         for (var pathAttempt = 1; pathAttempt <= 3; pathAttempt++)
                         {
                             shellPath = TryReadShellPath(itemObject);
-                            if (shellPath is null || IsStableShellPath(shellPath) || pathAttempt == 3) break;
+                            if (shellPath is null || !Path.IsPathFullyQualified(shellPath)) break;
+                            valid = Directory.Exists(shellPath);
+                            if (valid || itemRoot != targetRoot || pathAttempt == 3) break;
                             Thread.Sleep(25);
                         }
+                        if (valid && shellPath is not null) observed.Add((itemRoot, shellPath));
+                        if (itemRoot != targetRoot) continue;
                         var displayName = Convert.ToString(item.LocationName);
                         var tabWindow = activeTabWindow == IntPtr.Zero
                             ? IntPtr.Zero
@@ -378,7 +374,7 @@ internal sealed class ExplorerFolderTracker : IDisposable
                     }
                 }
 
-                var titleAfterCapture = GetWindowTitle(targetRoot);
+                var titleAfterCapture = targetRoot == 0 ? null : GetWindowTitle(targetRoot);
                 if (!string.Equals(
                         titleBeforeCapture,
                         titleAfterCapture,
@@ -388,6 +384,14 @@ internal sealed class ExplorerFolderTracker : IDisposable
                 }
                 else
                 {
+                    foreach (var group in observed.GroupBy(entry => entry.Window))
+                        opened[group.Key] = group.Select(entry => entry.Path).ToArray();
+                    lock (_stateLock)
+                    {
+                        if (_stopRequested || _disposed) return;
+                        Volatile.Write(ref _opened, opened);
+                    }
+                    if (targetRoot == 0) return;
                     var selected = ExplorerTabSelectionPolicy.SelectActive(
                         candidates,
                         activeTabWindow.ToInt64(),
@@ -397,9 +401,9 @@ internal sealed class ExplorerFolderTracker : IDisposable
                         var selectedShellPath = selected.Value.ShellPath;
                         Volatile.Write(ref _lastShellPath, selectedShellPath);
                         var resolved = FolderTargetPolicy.Resolve(selectedShellPath, _userProfile);
-                        Volatile.Write(ref _currentFolder, resolved);
                         if (selectedShellPath is not null && Path.IsPathFullyQualified(selectedShellPath) && Directory.Exists(selectedShellPath))
                             Volatile.Write(ref _recentPaths, FolderJumpList.Remember(_recentPaths, selectedShellPath));
+                        Volatile.Write(ref _currentFolder, resolved);
                         AppLog.Write(candidates.Count > 1
                             ? "Explorer active-tab folder captured from the window title."
                             : "Explorer folder captured.");
@@ -430,12 +434,6 @@ internal sealed class ExplorerFolderTracker : IDisposable
         var title = new char[512];
         var length = NativeMethods.GetWindowText(hwnd, title, title.Length);
         return length > 0 ? new string(title, 0, length) : null;
-    }
-
-    private static bool IsStableShellPath(string? shellPath)
-    {
-        if (string.IsNullOrWhiteSpace(shellPath)) return false;
-        return !Path.IsPathRooted(shellPath) || Directory.Exists(shellPath);
     }
 
     public void Dispose()
