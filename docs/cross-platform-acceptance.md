@@ -10,6 +10,15 @@
 
 2026-11-24：在 UTM Windows 11 上覆盖安装 1.1.156.0 x64 MSIX。资源管理器进入 F11 全屏后，`Ctrl+Shift+1` 显示选区，`Esc` 退出并回到全屏窗口，`Ctrl+Shift+~` 随后呼出 Tbox 主界面。普通桌面也通过呼出快捷键。
 
+## 2026-12-31 九个面板与浏览器保存窗口
+
+### 1.1.227 候选版
+
+- Windows 本地 Release 通过 318 项核心测试和 597 项桌面测试。4 项 Mac 专属接收端测试在 Windows 跳过。发布脚本 51 项中通过 49 项，2 项因平台跳过。两平台的版本与发布说明预检通过。
+- 使用测试素材渲染[截图首页](images/desktop-capture.png)、[最小窗口](images/desktop-quick-compact.png)、[暂存台](images/desktop-shelf.png)、[多选](images/desktop-shelf-grid.png)、[缩放](images/desktop-quick-resize.png)、[转换](images/desktop-video.png)、[速览](images/desktop-quick-look.png)、[翻译](images/desktop-translation.png)与[设置](images/desktop-settings.png)。用控件输入测试检查鼠标切换、方向键、设置遮罩、焦点与选区恢复、键帽直达、旧收藏兼容及隐藏后重新打开。
+- 独立 Windows 桌面中启动候选程序的真实主窗，依次进入九个面板，用测试图片验证缩放及设置返回。加载隔离的模型配置并完成离线翻译，外部服务调用为零。
+- Chrome 下载只使用新建的隔离桌面、专用配置和本地生成的测试文件。测试提供该桌面的对话框句柄，用实际跟随逻辑显示跳转栏。初测第 4 次在显示跳转栏前已出现超时，随后读取文件名和关闭失败。读取超时不足以证明文件名曾被修改。其后分批对照，开启跳转栏完成 36 次，未启动跳转栏完成 32 次。两组各一半保存、一半取消。验证文件名和焦点、对话框移动、实际保存内容、取消后无文件，以及开启时跟随和关闭撤栏。对照未复现持续无响应，无法认定原始故障的唯一原因。尚需正常使用中的长期观察和混合缩放跨屏验收。
+
 ## 2026-12-30 自定义快捷栏与工具目录
 
 ### 1.1.226 正式版覆盖升级（2026-12-31 发布）
@@ -23,14 +32,14 @@
 
 - [Windows 安装作业](https://github.com/xsddpx/Tbox/actions/runs/52758093782/job/163292782311)对 `a1188fd` 生成的 MSIX 完成签名、安装和启动验证。核心测试通过 314 项，桌面测试通过 585 项，另有 4 项仅在 Mac 运行。安装后验证截图、录屏、文字识别、像素裁剪、暂存台和快捷导航。打包时间和摘要见[开发包记录](release-history.md#windows-共用桌面开发包)。
 - Windows 11 专业版 24H2 本机正常退出 1.1.224.0 后覆盖安装 1.1.225.0。安装包沿用原证书和应用身份。安装前后核对全部已存快捷方式及顺序，查看测试图片下的主窗、全部工具与图片缩放页。安装自检通过文字识别、像素裁剪、界面渲染、暂存台和快捷导航。本机未录制用户桌面。主程序、桌面与核心程序集、网络辅助程序逐一与包内文件比对，重启后两个进程正常驻留。
-- 本地回归覆盖无配置、清空星标、拖动排序和取消、窄窗溢出、后台任务切换及旧名称搜索。[主窗](images/desktop-shelf.png)、[工具目录](images/desktop-shelf-tools.png)、[更多操作](images/desktop-shelf-actions.png)和[全部素材](images/desktop-shelf-grid.png)使用测试素材和示例收藏。
+- 本地回归覆盖无配置、清空星标、拖动排序和取消、窄窗溢出、后台任务切换及旧名称搜索。[主窗](https://github.com/xsddpx/Tbox/blob/v1.1.226/docs/images/desktop-shelf.png)、[工具目录](https://github.com/xsddpx/Tbox/blob/v1.1.226/docs/images/desktop-shelf-tools.png)、[更多操作](https://github.com/xsddpx/Tbox/blob/v1.1.226/docs/images/desktop-shelf-actions.png)和[全部素材](https://github.com/xsddpx/Tbox/blob/v1.1.226/docs/images/desktop-shelf-grid.png)使用测试素材和示例收藏。
 
 ## 2026-12-30 常用直达与原位搜索
 
 ### 1.1.224 正式版覆盖升级
 
 - [常用直达 #195](https://github.com/xsddpx/Tbox/pull/195) 合入后，[主线检查](https://github.com/xsddpx/Tbox/actions/runs/52725642604)通过。Windows 和 macOS 各通过 314 项核心、582 项桌面测试。Windows 另跳过 4 项 Mac 专用用例。发布脚本在 Mac 上通过 51 项，在 Windows 上通过 49 项并跳过 2 项 Swift 测试。SSH 服务通过 33 项。
-- 使用共用桌面控件模拟鼠标和键盘输入，核对[暂存台](images/desktop-shelf.png)和[最小窗口](images/desktop-quick-compact.png)的顶部入口、收藏增删及任务去重。关闭[工具搜索](images/desktop-shelf-tools.png)后恢复输入选区，点击外部不触发下层按钮。切换工作区后保留网格选择、翻译原文、缩放参数和所选图片。验证[小批量预览](images/desktop-quick-resize.png)与列表切换、移除、源文件丢失后的错误展示和其他图片的成功输出。
+- 使用共用桌面控件模拟鼠标和键盘输入，核对[暂存台](https://github.com/xsddpx/Tbox/blob/v1.1.224/docs/images/desktop-shelf.png)和[最小窗口](https://github.com/xsddpx/Tbox/blob/v1.1.224/docs/images/desktop-quick-compact.png)的顶部入口、收藏增删及任务去重。关闭[工具搜索](https://github.com/xsddpx/Tbox/blob/v1.1.224/docs/images/desktop-shelf-tools.png)后恢复输入选区，点击外部不触发下层按钮。切换工作区后保留网格选择、翻译原文、缩放参数和所选图片。验证[小批量预览](https://github.com/xsddpx/Tbox/blob/v1.1.224/docs/images/desktop-quick-resize.png)与列表切换、移除、源文件丢失后的错误展示和其他图片的成功输出。
 - [正式发布作业](https://github.com/xsddpx/Tbox/actions/runs/52726750067)完成两端签名和运行验证。Windows 作业额外验证截图与录屏。Mac 作业在 Apple Silicon 托管环境运行签名应用，验证文字识别、裁剪、暂存台、工具搜索及图片预览。未在个人 Mac 上实测覆盖升级、已有授权或触控板。
 - Windows 11 专业版 24H2 本机通过正常退出流程，从 1.1.223.0 覆盖安装至 1.1.224.0。签名证书和应用身份保持不变。以包身份运行自检，查看 800 × 600 的主窗、搜索和缩放页面截图，核对导航、文字识别、像素裁剪及预览。重新启动后主程序和网络辅助进程正常驻留。本机未额外录制桌面。
 - 匿名访问[最新版](https://github.com/xsddpx/Tbox/releases/latest)时指向 [v1.1.224](https://github.com/xsddpx/Tbox/releases/tag/v1.1.224)，附件仅有两个安装包。使用产品更新客户端分别按两种平台从 1.1.223 检查，选中 1.1.224，当前版不再提示升级。以同一份公开元数据复验 1.1.218 至 1.1.223 的版本选择。两个匿名下载文件的大小、摘要与元数据相符，SHA-256 同时匹配发布正文和[打包记录 #196](https://github.com/xsddpx/Tbox/pull/196)。本机安装使用的 MSIX 与公开包哈希一致，另逐一核对主程序、桌面与核心程序集、网络辅助程序。Mac ZIP 通过完整性、应用身份、版本、路径和合盖组件检查。安装说明、证书和第三方源码链接均可访问。

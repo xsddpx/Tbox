@@ -6,7 +6,6 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using Avalonia.VisualTree;
 using Tbox.Core;
 using Tbox.Desktop.Models;
 using static Tbox.Desktop.Views.ShelfUi;
@@ -16,7 +15,7 @@ namespace Tbox.Desktop.Views;
 public sealed partial class MainWindow
 {
     internal ShelfView Shelf { get; }
-    internal ShelfToolPicker Tools { get; }
+    internal PanelSidebar Sidebar { get; private set; } = null!;
     private readonly Border _workSurface = new() { ClipToBounds = true };
     private readonly ToggleSwitch _privacySwitch = Switch("隐藏素材预览");
     private readonly ToggleSwitch _playSwitch = Switch("自动播放素材预览");
@@ -24,9 +23,12 @@ public sealed partial class MainWindow
     private readonly ToggleSwitch _barSwitch = Switch("浮动条自动收起");
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private readonly Grid _shell = new() { Background = ShelfUi.Canvas };
-    private ShelfHeader _header = null!;
-    internal readonly record struct ToolFocus(Control? Target, int Start = 0, int End = 0);
-    private ToolFocus _focusBeforeTools;
+    private readonly Grid _workspace = new() { ColumnDefinitions = new("Auto,*") };
+    private readonly TextBlock _settingsMessage = Ui.Description("");
+    private Grid? _settingsLayer;
+    private MainPage _underSettings;
+    private Control? _settingsFocus;
+    private (int Start, int End) _settingsSelection;
     private ShelfBar? _bar;
     private string? _activityKey;
     private int? _exportPercent, _resizePercent;
@@ -34,8 +36,8 @@ public sealed partial class MainWindow
 
     internal string? Attention(MainPage? page) => page.HasValue ? _attention.GetValueOrDefault(page.Value) : null;
     internal bool BarVisible => _bar?.IsVisible == true;
-    internal bool ToolsOpen => Tools.Parent is not null;
-    internal bool ShelfIsActive => CurrentPage == MainPage.Shelf && IsVisible && !_controller.IsQuitting;
+    internal bool SettingsOpen => _settingsLayer is not null;
+    internal bool ShelfIsActive => (SettingsOpen ? _underSettings : CurrentPage) == MainPage.Shelf && IsVisible && !_controller.IsQuitting;
 
     private void BuildShell()
     {
@@ -59,24 +61,31 @@ public sealed partial class MainWindow
             if (!_updating) _controller.Run(() => _controller.SetShelfCollapseAfterPinAsync(_pinSwitch.IsChecked == true));
         };
         Activated += (_, _) => Shelf.RefreshPlayback();
-        Deactivated += (_, _) => { _header.CancelDrag(); Shelf.CancelCardGesture(); Shelf.PausePlayback(); };
+        Deactivated += (_, _) => { Shelf.CancelCardGesture(); Shelf.PausePlayback(); };
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Shelf.RefreshPlayback(); };
         _barSwitch.IsCheckedChanged += (_, _) =>
         {
             if (!_updating) _controller.Run(() => _controller.SetShelfBarAutoHideAsync(_barSwitch.IsChecked == true));
         };
         _pages[MainPage.Shelf] = Page(Shelf);
-        _header = new ShelfHeader(this);
-        var header = new Border
-        {
-            BorderBrush = Brush.Parse(DesignTokens.Hairline),
-            BorderThickness = new Thickness(0, 0, 0, 1),
-            Child = _header
-        };
-        DockPanel.SetDock(header, Dock.Top);
+        Sidebar = new PanelSidebar(this, _controller);
         _workSurface.Child = _body;
-        _shell.Children.Add(new DockPanel { Children = { header, _status, _workSurface } });
-        _shell.Children.Add(Ui.TitleBarDragRegion());
+        _workspace.Children.Add(Sidebar);
+        _workspace.Children.Add(Ui.Column(new DockPanel
+        {
+            Margin = new Thickness(0, 34, 0, 0), Children = { _status, _workSurface }
+        }, 1));
+        _shell.Children.Add(_workspace);
+        var drag = Ui.TitleBarDragRegion();
+        _shell.Children.Add(drag);
+        void Fit()
+        {
+            Sidebar.Fit(ClientSize.Width, ClientSize.Height);
+            drag.Margin = new Thickness(Sidebar.Width, 0, OperatingSystem.IsMacOS() ? 0 : 150, 0);
+            UpdateShell();
+        }
+        SizeChanged += (_, _) => Fit();
+        Fit();
         Content = _shell;
         AddHandler(KeyDownEvent, ShellKeys, RoutingStrategies.Tunnel);
         if (_ssh is not null) _ssh.Changed += OnDeviceChanged;
@@ -93,11 +102,19 @@ public sealed partial class MainWindow
 
     private void UpdateShell()
     {
-        var shelf = CurrentPage == MainPage.Shelf;
-        _header.SelectPage(CurrentPage);
+        var page = SettingsOpen ? _underSettings : CurrentPage;
+        var shelf = page == MainPage.Shelf;
+        Sidebar.Select(page);
         _workSurface.Background = ShelfUi.Canvas;
-        _workSurface.CornerRadius = new CornerRadius(shelf ? 0 : 14);
-        _workSurface.Margin = shelf ? default : new Thickness(10, 3, 10, 10);
+        var media = page is MainPage.ImageResizer or MainPage.VideoConverter;
+        var inset = ClientSize.Width <= 740 ? 18 : 28;
+        var mediaMargin = new Thickness(inset, 5, inset, 10);
+        Converter.Margin = mediaMargin;
+        ImageResizer.Margin = mediaMargin;
+        _workSurface.Margin = shelf || media ? default :
+            new Thickness(ClientSize.Width <= 740 ? 2 : 12, 0, ClientSize.Width <= 740 ? 2 : 12, 0);
+        _recent.Height = Math.Max(156, Math.Min(Math.Min(300, ClientSize.Height - 303),
+            (ClientSize.Width - Sidebar.Width - (ClientSize.Width <= 740 ? 36 : 56)) / 2.28));
         _body.Foreground = ShelfUi.Text;
     }
 
@@ -116,9 +133,7 @@ public sealed partial class MainWindow
 
     private void RefreshAttention()
     {
-        _header.SetAttention(_attention.Values.Contains(DesignTokens.Recording) ? DesignTokens.Recording
-            : _attention.Values.Any(color => color is not null) ? DesignTokens.AttentionDot : null);
-        if (ToolsOpen) Tools.Refresh();
+        Sidebar.Refresh(Activities(), _controller.Settings.ScreenPasteEnabled);
     }
 
     private void OnDeviceChanged() => Dispatcher.UIThread.Post(RefreshActivities);
@@ -149,74 +164,91 @@ public sealed partial class MainWindow
     {
         if (_shellReleased) return;
         var active = Activities();
-        var shortcuts = Tools.Favorites().ToArray();
         var enabled = _controller.Settings.ScreenPasteEnabled;
-        var key = $"{enabled}|{ShortcutLabels.Capture}|{ShortcutLabels.Pin}|" + string.Join(',', shortcuts.Select(t => t.Action))
-            + "|" + string.Join('|', active.Values);
+        var key = $"{enabled}|" + string.Join('|', active.Values);
         if (key == _activityKey) return;
         _activityKey = key;
-        _header.Refresh(enabled, shortcuts, active);
-        if (ToolsOpen) Tools.UpdateActivityHints(active);
+        Sidebar.Refresh(active, enabled);
         if (BarVisible) _bar!.Sync();
     }
 
-    internal ToolFocus CaptureToolFocus() => FocusManager?.GetFocusedElement() switch
+    internal void RememberSettingsFocus()
     {
-        TextBox input => new(input, input.SelectionStart, input.SelectionEnd),
-        Control target => new(target),
-        _ => default
-    };
+        _settingsFocus = FocusManager?.GetFocusedElement() as Control;
+        if (_settingsFocus is TextBox editor) _settingsSelection = (editor.SelectionStart, editor.SelectionEnd);
+    }
 
-    internal void OpenTools(ToolFocus? previous = null)
+    private void ShowSettings()
     {
-        if (ToolsOpen || _controller.IsQuitting) return;
-        _header.CancelDrag();
+        if (SettingsOpen || _controller.IsQuitting) return;
+        if (_settingsFocus is null || !_settingsFocus.IsEffectivelyVisible || FocusManager?.GetFocusedElement() is TextBox)
+            RememberSettingsFocus();
         StopRecordingShortcut();
-        _focusBeforeTools = previous ?? CaptureToolFocus();
+        _underSettings = CurrentPage;
+        CurrentPage = MainPage.Settings;
+        _lidMonitor.Stop();
         Shelf.CancelCardGesture();
         Shelf.PausePlayback();
-        _shell.Children.Add(Tools);
-        Tools.Open();
+        Converter.Pause();
+        var shade = new Border { Background = Brush.Parse("#AA080912") };
+        shade.PointerPressed += (_, e) => { e.Handled = true; CloseSettings(); };
+        var close = Button("关闭设置", IconKind.Close, () => CloseSettings(), label: false);
+        var heading = new Grid
+        {
+            ColumnDefinitions = new("*,Auto"), Margin = new Thickness(18, 12, 12, 0),
+            Children = { PageHeader("设置", null), Ui.Column(close, 1) }
+        };
+        _settingsMessage.Margin = new Thickness(18, 8, 18, 12);
+        _settingsMessage.IsVisible = _status.IsVisible;
+        var panel = new Border
+        {
+            Background = ShelfUi.Canvas, BorderBrush = Stroke, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(16), Margin = new Thickness(20, 40, 20, 20),
+            MaxWidth = 620, MaxHeight = 660,
+            Child = new Grid { RowDefinitions = new("Auto,*,Auto"),
+                Children = { heading, At(_pages[MainPage.Settings], 1), At(_settingsMessage, 2) } }
+        };
+        _settingsLayer = new Grid { Children = { shade, panel } };
+        KeyboardNavigation.SetTabNavigation(_settingsLayer, KeyboardNavigationMode.Cycle);
+        _workspace.IsEnabled = false;
+        _shell.Children.Add(_settingsLayer);
+        close.Focus();
+        _controller.Run(_models.OpenAsync);
     }
 
-    internal void MoveShortcut(ShelfAction source, ShelfAction target) =>
-        _controller.Run(() => _controller.MoveFavoriteToolAsync(source, target));
-
-    internal void CloseTools(bool restoreFocus = true)
+    internal void CloseSettings(bool restoreFocus = true)
     {
-        if (!ToolsOpen) return;
-        _shell.Children.Remove(Tools);
-        var (target, start, end) = _focusBeforeTools;
-        _focusBeforeTools = default;
-        if (!IsVisible) return;
-        if (restoreFocus && target is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } &&
-            TopLevel.GetTopLevel(target) == this && target.Focus() && target is TextBox input)
+        if (_settingsLayer is null) return;
+        StopRecordingShortcut();
+        _models.Leave();
+        _shell.Children.Remove(_settingsLayer);
+        if (_pages[MainPage.Settings].Parent is Grid host)
         {
-            input.SelectionStart = start;
-            input.SelectionEnd = end;
+            host.Children.Remove(_pages[MainPage.Settings]);
+            host.Children.Remove(_settingsMessage);
+        }
+        _settingsLayer = null;
+        _workspace.IsEnabled = true;
+        CurrentPage = _underSettings;
+        UpdateShell();
+        var target = _settingsFocus;
+        _settingsFocus = null;
+        if (!IsVisible || !restoreFocus) return;
+        if (target is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && TopLevel.GetTopLevel(target) == this &&
+            target.Focus() && target is TextBox editor)
+        {
+            editor.SelectionStart = _settingsSelection.Start;
+            editor.SelectionEnd = _settingsSelection.End;
         }
         Shelf.RefreshPlayback();
-    }
-
-    internal void RunTool(ShelfAction action)
-    {
-        var dismiss = ToolsOpen;
-        var tool = ShelfTools.Get(action);
-        var samePage = tool.Page == CurrentPage && action != ShelfAction.Models;
-        CloseTools(restoreFocus: samePage);
-        if (samePage) return;
-        _controller.Run(async () =>
-        {
-            // Give the compositor time to remove the search surface before a normal capture.
-            if (dismiss && action == ShelfAction.Capture && _controller.Settings.ScreenPasteEnabled)
-                await Task.Delay(100);
-            if (!_controller.IsQuitting) await Shelf.RunToolAsync(action, fromTools: true);
-        });
+        if (CurrentPage == MainPage.KeepAwake) RefreshKeepAwake();
+        if (CurrentPage == MainPage.Capture) RefreshRecent();
+        if (CurrentPage == MainPage.Translation && !_translation.Session.IsRunning) _controller.Run(_translation.OpenAsync);
     }
 
     internal void ShowShelf()
     {
-        CloseTools(restoreFocus: false);
+        CloseSettings(false);
         Shelf.Home();
         if (CurrentPage != MainPage.Shelf) Navigate(MainPage.Shelf);
     }
@@ -255,6 +287,19 @@ public sealed partial class MainWindow
         _controller.Run(_translation.OpenAsync);
     }
 
+    internal void ShowShortcut(HotkeyAction action)
+    {
+        var page = action == HotkeyAction.Capture ? MainPage.Capture : MainPage.Settings;
+        Navigate(page);
+        Dispatcher.UIThread.Post(() =>
+        {
+            var row = _shortcuts[action];
+            if (CurrentPage != page || !row.IsEffectivelyVisible) return;
+            row.BringIntoView();
+            row.Recorder.Focus(NavigationMethod.Directional);
+        }, DispatcherPriority.Loaded);
+    }
+
     internal void OpenModelSettings()
     {
         if (CurrentPage != MainPage.Settings) Navigate(MainPage.Settings);
@@ -264,22 +309,18 @@ public sealed partial class MainWindow
     private void ShellKeys(object? sender, KeyEventArgs e)
     {
         if (e.Handled || _shortcuts.Values.Any(row => row.Recorder.IsRecording)) return;
-        if (e.Key == Key.Escape && _header.CancelDrag()) { e.Handled = true; return; }
-        var command = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (e.Key == Key.K && e.KeyModifiers == command)
+        if (SettingsOpen)
         {
-            e.Handled = true;
-            if (ToolsOpen) CloseTools(); else OpenTools();
+            if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None &&
+                e.Source is not ComboBox { IsDropDownOpen: true })
+            {
+                e.Handled = true;
+                CloseSettings();
+            }
             return;
         }
-        if (ToolsOpen) { Tools.HandleKey(e); return; }
-        if (CurrentPage == MainPage.Shelf) { Shelf.HandleKey(e, command); return; }
-        if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None && e.Source is Visual visual &&
-            !visual.GetSelfAndVisualAncestors().Any(c => c is TextBox or ComboBox or Popup or Slider))
-        {
-            e.Handled = true;
-            ShowShelf();
-        }
+        if (CurrentPage == MainPage.Shelf)
+            Shelf.HandleKey(e, OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control);
     }
 
     internal void ReleaseShell()
@@ -290,6 +331,7 @@ public sealed partial class MainWindow
         _noticeTimer.Stop();
         _lidMonitor.Stop();
         _bar?.Close();
+        Sidebar.Dispose();
         Shelf.Dispose();
     }
 }

@@ -66,7 +66,7 @@ internal sealed class ShelfBar : Window
         if (!_positioned && Screens.ScreenFromWindow(_owner) is { } screen)
         {
             var area = screen.WorkingArea;
-            Position = new PixelPoint(area.X + Math.Max(0, (area.Width - (int)(360 * screen.Scaling)) / 2),
+            Position = new PixelPoint(area.X + Math.Max(0, (area.Width - (int)(172 * screen.Scaling)) / 2),
                 area.Y + (int)(18 * screen.Scaling));
             _positioned = true;
         }
@@ -84,15 +84,8 @@ internal sealed class ShelfBar : Window
     internal void Sync()
     {
         if (!_controller.Settings.ShelfBarAutoHide) _small = false;
-        var favorites = _owner.Tools.Favorites().Take(3).ToArray();
-        var activities = _owner.Activities();
-        var key = $"{_small}|{_owner.Shelf.Session.Items.Count}|" + string.Join(',', favorites.Select(t => t.Action));
-        if (_key == key)
-        {
-            foreach (var shortcut in _row.Children.OfType<ShelfShortcut>())
-                shortcut.Update(_controller.Settings.ScreenPasteEnabled, activities);
-            return;
-        }
+        var key = $"{_small}|{_owner.Shelf.Session.Items.Count}";
+        if (_key == key) return;
         _key = key;
         _row.Children.Clear();
         var home = ShelfUi.Button("展开暂存台", IconKind.Expand, () => Open(MainPage.Shelf), false);
@@ -112,22 +105,6 @@ internal sealed class ShelfBar : Window
         _row.Children.Add(home);
         if (_small) return;
         _row.Children.Add(Separator());
-        foreach (var tool in favorites)
-        {
-            var shortcut = new ShelfShortcut(tool.Title, tool.Icon, () =>
-            {
-                if (tool.Action is not (ShelfAction.Capture or ShelfAction.Long or ShelfAction.Record or ShelfAction.PastePin))
-                    Open(MainPage.Shelf);
-                _controller.Run(() => _owner.Shelf.RunToolAsync(tool.Action, fromTools: true));
-            }, tool);
-            shortcut.Update(_controller.Settings.ScreenPasteEnabled, activities);
-            _row.Children.Add(shortcut);
-        }
-        _row.Children.Add(ToolbarButton("全部工具", IconKind.Grid, () =>
-        {
-            Open(MainPage.Shelf);
-            _owner.OpenTools();
-        }));
         _row.Children.Add(ToolbarButton("隐藏浮动工具条", IconKind.Close, Hide));
         Dispatcher.UIThread.Post(Constrain, DispatcherPriority.Loaded);
     }

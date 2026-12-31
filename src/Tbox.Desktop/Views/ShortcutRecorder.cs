@@ -132,7 +132,7 @@ internal sealed class ShortcutRow : SettingsLine
     private static bool InBanner(HotkeyAction action) => action is HotkeyAction.Folder or HotkeyAction.WindowTopmost or HotkeyAction.QuickLook;
 
     public ShortcutRow(DesktopController controller, HotkeyAction action)
-        : base(ShortcutPolicy.Name(action) + "快捷键", "", stacked: InBanner(action))
+        : base(action == HotkeyAction.Capture ? "快捷键" : ShortcutPolicy.Name(action) + "快捷键", "", stacked: InBanner(action))
     {
         _controller = controller; _action = action;
         Recorder = new ShortcutRecorder(controller, action);
@@ -172,7 +172,7 @@ internal sealed class ShortcutRow : SettingsLine
         }
         SetDescription(InBanner(_action) ? "" : _action switch
         {
-            HotkeyAction.Capture => "框选区域后标注、贴图或识别文字",
+            HotkeyAction.Capture => "",
             HotkeyAction.Pin => "把剪贴板里的图片或文字贴到屏幕",
             HotkeyAction.Toggle => "隐藏或重新显示所有贴图",
             HotkeyAction.OpenMain => "从其他应用呼出 Tbox",

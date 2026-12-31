@@ -40,8 +40,8 @@ internal sealed class VideoConversionEditor : UserControl
     // Standalone video conversion defaults to ContactSheet first; recording review keeps MP4 first.
     internal static readonly RecordingExportFormat[] RecordingFormats = [RecordingExportFormat.Mp4, RecordingExportFormat.Gif, RecordingExportFormat.WebP, RecordingExportFormat.ContactSheet];
     internal static readonly RecordingExportFormat[] ConverterFormats = [RecordingExportFormat.ContactSheet, RecordingExportFormat.Mp4, RecordingExportFormat.Gif, RecordingExportFormat.WebP];
-    private static readonly string[] RecordingFormatNames = ["MP4", "GIF", "WebP", "宫格图"];
-    private static readonly string[] ConverterFormatNames = ["宫格图", "MP4", "GIF", "WebP"];
+    internal static readonly string[] RecordingFormatNames = ["MP4", "GIF", "WebP", "宫格图"];
+    internal static readonly string[] ConverterFormatNames = ["宫格图", "MP4", "GIF", "WebP"];
     private readonly RecordingExportFormat[] _formats;
     private readonly string[] _formatNames;
     private readonly Func<int> _formatIndex;
@@ -87,6 +87,7 @@ internal sealed class VideoConversionEditor : UserControl
     internal Popup ThumbnailPopup { get; }
     internal bool PlaybackTimerRunning => _timer.IsEnabled;
     internal Task PlaybackInitialization => _initialization;
+    internal Task ReleaseCompletion => _released.Task;
     internal int LoadedThumbnails => _track.Ticks.Count(_thumbnails.ContainsKey);
     private Task _saveTask = Task.CompletedTask;
     private Task _initialization = Task.CompletedTask;

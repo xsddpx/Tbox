@@ -21,10 +21,10 @@ internal sealed class TranslationSession(ITextModelService models) : IDisposable
     public bool IsRunning => State == TranslationState.Running;
     public event Action? Changed;
 
-    public async Task TranslateAsync(string source, string languageId, ModelReference? model = null)
+    public async Task TranslateAsync(string source, string languageId, ModelReference? model = null, string? sourceLanguageId = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var request = TranslationPolicy.CreateRequest(source, languageId, model);
+        var request = TranslationPolicy.CreateRequest(source, languageId, model, sourceLanguageId);
         _current?.Cancel();
         var operation = _current = new CancellationTokenSource();
         var revision = ++Revision;

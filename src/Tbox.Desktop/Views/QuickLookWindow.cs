@@ -151,6 +151,10 @@ internal sealed class QuickLookWindow : Window
     {
         Topmost = settings.AlwaysOnTop;
         ShowInTaskbar = settings.ShowInTaskbar;
+        if ((!settings.PreviewImages && _preview is QuickLookImage or QuickLookSvg) ||
+            (!settings.PreviewText && _preview is QuickLookText or QuickLookMarkdown) ||
+            (!settings.PreviewAudio && _preview is not null && QuickLookPolicy.IsAudio(_preview.Path)))
+            Dismiss();
     }
 
     private bool _toggling;
@@ -523,7 +527,7 @@ internal sealed class QuickLookWindow : Window
                 var dialog = new QuickLookDeleteDialog();
                 var answer = await dialog.ShowDialog<bool>(this);
                 if (!answer) return;
-                if (dialog.DontAskAgain) await _controller.SetQuickLookAsync(_controller.Settings.QuickLook with { ConfirmFileDelete = false });
+                if (dialog.DontAskAgain) await _controller.SetQuickLookAsync(current => current with { ConfirmFileDelete = false });
             }
             if (revision != _revision) return;
             revision = ++_revision;

@@ -18,7 +18,7 @@ internal sealed partial class ShelfView
         _ => true
     };
 
-    internal async Task RunToolAsync(ShelfAction action, bool fromTools = false)
+    internal async Task RunToolAsync(ShelfAction action)
     {
         if (_disposed) return;
         var tool = ShelfTools.Get(action);
@@ -32,27 +32,13 @@ internal sealed partial class ShelfView
         {
             case ShelfAction.Capture: await _controller.CaptureAsync(); return;
             case ShelfAction.Long: await _controller.LongCaptureAsync(); return;
-            case ShelfAction.Record: await _controller.RecordRegionAsync(); return;
             case ShelfAction.PastePin: await _controller.PinClipboardAsync(); return;
-            case ShelfAction.Models: _owner.OpenModelSettings(); return;
             case ShelfAction.Library: _owner.ShowShelf(); Show(Display.Grid); return;
-            case ShelfAction.Shortcuts: _owner.ShowShelf(); Show(Display.Shortcuts); return;
-            case ShelfAction.Paste: _owner.ShowShelf(); await PasteAsync(); return;
-            case ShelfAction.Import: _owner.ShowShelf(); Show(Display.Add); return;
             case ShelfAction.Text: _owner.ShowShelf(); Edit(null); return;
             case ShelfAction.Translate:
-                if (!fromTools && item?.Text is { } value) await _owner.PrepareTranslationAsync(value, item.Id);
+                if (item?.Text is { } value) await _owner.PrepareTranslationAsync(value, item.Id);
                 else _owner.Navigate(MainPage.Translation);
                 return;
-            case ShelfAction.Resize when fromTools:
-            case ShelfAction.Video when fromTools:
-                _owner.Navigate(tool.Page!.Value);
-                return;
-        }
-        if (tool.Page is { } page && action is not (ShelfAction.Resize or ShelfAction.Video))
-        {
-            _owner.Navigate(page);
-            return;
         }
         if (item is null || !Supports(item, action))
         {
@@ -100,7 +86,7 @@ internal sealed partial class ShelfView
         if (items.Count == 0 || items.Any(item => !item.CanResize)) return;
         var paths = new List<string>();
         foreach (var item in items) paths.Add(await PathForTransferAsync(item));
-        if (_disposed || _private || !_owner.IsVisible || _owner.ToolsOpen || _owner.CurrentPage != MainPage.Shelf) return;
+        if (_disposed || _private || !_owner.IsVisible || _owner.SettingsOpen || _owner.CurrentPage != MainPage.Shelf) return;
         _owner.Navigate(MainPage.ImageResizer);
         await _owner.ImageResizer.AddPathsAsync(paths, fromShelf: true);
     }
@@ -138,7 +124,7 @@ internal sealed partial class ShelfView
         if (_disposed || !_enabled) return;
         if (Session.AddFile(path, capture: true) is null)
         {
-            _owner.SetStatus("截图已保存。暂存台已满，可在「截图与贴图」中查看。");
+            _owner.SetStatus("截图已保存。暂存台已满，可在「截图」面板中查看。");
             return;
         }
         if (Active && _display is Display.Cards or Display.Grid) Draw();
@@ -180,7 +166,7 @@ internal sealed partial class ShelfView
         PresentResult(reveal);
     }
 
-    private bool ConverterInFront => _owner.IsVisible && !_owner.ToolsOpen && _owner.CurrentPage == MainPage.VideoConverter &&
+    private bool ConverterInFront => _owner.IsVisible && !_owner.SettingsOpen && _owner.CurrentPage == MainPage.VideoConverter &&
         _owner.WindowState != WindowState.Minimized;
 
     // A background export must not interrupt a different tool, an edit or a collapsed window.

@@ -35,7 +35,7 @@ internal sealed class ToolBanner : Border
             action.VerticalAlignment = VerticalAlignment.Center;
             _layout.Children.Add(Ui.Column(action, 2));
         }
-        CornerRadius = new(14); ClipToBounds = true; MinHeight = 112;
+        CornerRadius = new(14); ClipToBounds = true; MinHeight = 96;
         Background = Brush.Parse(DesignTokens.Surface);
         Child = new Panel { Children = { new ShelfBackdrop { IsHitTestVisible = false, Opacity = .52 }, _layout } };
     }

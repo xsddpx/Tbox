@@ -26,7 +26,7 @@ public sealed class SettingsTests
 {
     [AvaloniaTheory]
     [InlineData(17)]
-    [InlineData(110)]
+    [InlineData(56)]
     public void ConverterTitleAreasMoveTheWindowOnlyWhileHeld(int titleY)
     {
         using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
@@ -74,10 +74,11 @@ public sealed class SettingsTests
                 {
                     var actions = window.CurrentPageView.GetVisualDescendants().OfType<Button>()
                         .Where(b => b.IsEffectivelyVisible).Select(b => AutomationProperties.GetName(b) ?? "").ToArray();
-                    Assert.Equal(["使用 Tbox 账号登录", "使用 GitHub 登录", "使用 Google 登录"], actions);
-                    Assert.Empty(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
+                    Assert.Equal(["选择登录方式"], actions);
+                    var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
+                    Assert.Equal("连接你的设备", banner.Title.Text);
                 }
-                else if (page is not (MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer or MainPage.Shelf))
+                else if (page is not (MainPage.Capture or MainPage.Translation or MainPage.Settings or MainPage.VideoConverter or MainPage.ImageResizer or MainPage.Shelf))
                 {
                     var banner = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<ToolBanner>());
                     Assert.True(banner.IsEffectivelyVisible);
@@ -91,7 +92,14 @@ public sealed class SettingsTests
                     Assert.Equal(1, actions.Count(name => name == "选择文件…"));
                     Assert.DoesNotContain("导入", actions);
                     Assert.DoesNotContain("重新录屏", actions);
-                    AssertConverterFits(window, "保存宫格图…");
+                    Assert.DoesNotContain("保存宫格图…", actions);
+                    var formatButtons = window.CurrentPageView.GetVisualDescendants().OfType<Button>()
+                        .Where(b => AutomationProperties.GetName(b) is "宫格图" or "MP4" or "GIF" or "WebP").ToArray();
+                    Assert.All(formatButtons, button =>
+                    {
+                        Assert.True(button.IsEffectivelyEnabled);
+                        Assert.InRange(button.TranslatePoint(default, window)!.Value.Y, 0, window.ClientSize.Height - button.Bounds.Height);
+                    });
                     var order = window.CurrentPageView.GetVisualDescendants().OfType<Button>()
                         .Select(AutomationProperties.GetName)
                         .OfType<string>()
@@ -106,7 +114,11 @@ public sealed class SettingsTests
                     Assert.Contains(window.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible && AutomationProperties.GetName(c) == "缩放比例");
                 else
                     Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "翻译原文");
-                Assert.True(window.CurrentPageView.Bounds.Width >= window.ClientSize.Width - 20);
+                if (page == MainPage.Settings)
+                    Assert.InRange(window.CurrentPageView.Bounds.Width, 600, 620);
+                else
+                    Assert.InRange(window.CurrentPageView.Bounds.Width,
+                        window.ClientSize.Width - window.Sidebar.Width - 24, window.ClientSize.Width - window.Sidebar.Width);
                 foreach (var control in window.CurrentPageView.GetVisualDescendants().OfType<Control>()
                     .Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0 && c is Button or ToggleSwitch or ComboBox or TextBox))
                 {
@@ -121,18 +133,45 @@ public sealed class SettingsTests
                     preview.Render(window); preview.Save(Path.Combine(directory, $"main-{page}-{width}.png"));
                 }
             }
-            window.OpenTools(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
-            Assert.Single(window.Tools.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "搜索工具或操作");
-            Assert.Equal(window.ClientSize, window.Tools.Bounds.Size);
-            foreach (var button in window.Tools.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
+            window.CloseSettings(); window.UpdateLayout();
+            var navigation = window.Sidebar;
+            Assert.Equal(11, navigation.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible));
+            Assert.Empty(navigation.GetVisualDescendants().OfType<TextBox>());
+            foreach (var button in navigation.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible))
             {
                 var position = button.TranslatePoint(default, window)!.Value;
-                Assert.InRange(position.X, 0, width - button.Bounds.Width);
+                Assert.InRange(position.X, 0, navigation.Width - button.Bounds.Width);
+                Assert.InRange(position.Y, 0, window.ClientSize.Height - button.Bounds.Height);
             }
-            TaskToolbarTests.Preview(window, $"main-Tools-{width}");
-            window.CloseTools();
         }
         controller.Dispose(); window.Close();
+    }
+
+    [AvaloniaTheory]
+    [InlineData("GIF", "Gif")]
+    [InlineData("WebP", "WebP")]
+    [InlineData("MP4", "Mp4")]
+    [InlineData("宫格图", "ContactSheet")]
+    public async Task ConverterUsesTheSelectedFormatWhenLoadingMedia(string chip, string expected)
+    {
+        await using var scope = new MainWindowTests.Scope(new FakePlatform());
+        var window = scope.Controller.Main;
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository is not null && !File.Exists(Path.Combine(repository.FullName, "assets", "media-test", "fixture.mp4"))) repository = repository.Parent;
+        Assert.NotNull(repository);
+        var fixture = Path.Combine(repository.FullName, "assets", "media-test", "fixture.mp4");
+        scope.Controller.ShowMain(MainPage.VideoConverter);
+        window.UpdateLayout();
+        var button = Assert.Single(window.Converter.GetVisualDescendants().OfType<Button>(), b => AutomationProperties.GetName(b) == chip);
+        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        window.Navigate(MainPage.Capture);
+        window.Navigate(MainPage.VideoConverter);
+        window.Converter.SetSource(new RecordingWorkspace(), new(fixture, "fixture.mp4", new(720, 1280), TimeSpan.FromSeconds(2), 10, true, false));
+        try
+        {
+            Assert.Equal(expected, window.Converter.Editor!.Format.ToString());
+        }
+        finally { await window.Converter.RequestCloseAsync(window, true, () => { }); }
     }
 
     [AvaloniaFact]
@@ -213,11 +252,36 @@ public sealed class SettingsTests
             TaskToolbarTests.Preview(window, "video-converter-minimum-loaded");
             var remove = window.CurrentPageView.GetVisualDescendants().OfType<Button>().Single(button => AutomationProperties.GetName(button) == "移除素材");
             remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            for (var wait = 0; wait < 50 && window.Converter.Editor is not null; wait++) await Task.Delay(20);
+            // Detachment clears Editor before native playback has finished releasing
+            // and before the empty ScrollViewer has applied its template.
+            await editorForPreview.ReleaseCompletion.WaitAsync(TimeSpan.FromSeconds(10));
+            window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             Assert.Null(window.Converter.Editor);
             Assert.True(File.Exists(fixture));
-            Assert.Contains(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button =>
+            var choose = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(), button =>
                 button.IsEffectivelyVisible && AutomationProperties.GetName(button) == "选择文件…");
+            Assert.True(choose.IsEffectivelyEnabled);
+            var center = choose.TranslatePoint(new Point(choose.Bounds.Width / 2, choose.Bounds.Height / 2), window)!.Value;
+            // Layout alone does not update Avalonia's hit-test scene. Fast disposal
+            // (notably without a media runtime) can finish before the next frame.
+            using var rendered = window.CaptureRenderedFrame();
+            Assert.NotNull(rendered);
+            var hit = Assert.IsAssignableFrom<Visual>(window.InputHitTest(center));
+            Assert.True(hit == choose || hit.GetVisualAncestors().Contains(choose),
+                $"Expected the file button at {center}, hit {hit.GetType().Name}.");
+            // Press the file button, then release outside it to avoid a native picker.
+            window.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+            Assert.True(choose.IsPressed);
+            window.MouseMove(new Point(1, 1), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(1, 1), MouseButton.Left, RawInputModifiers.None);
+            var preset = Assert.Single(window.CurrentPageView.GetVisualDescendants().OfType<Button>(),
+                button => AutomationProperties.GetName(button) == "WebP");
+            var presetCenter = preset.TranslatePoint(new Point(preset.Bounds.Width / 2, preset.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(presetCenter, MouseButton.Left, RawInputModifiers.None);
+            window.MouseUp(presetCenter, MouseButton.Left, RawInputModifiers.None);
+            window.Converter.SetSource(new RecordingWorkspace(), new(fixture, "second.mp4", new(720, 1280), duration, 10, true, false));
+            window.UpdateLayout();
+            Assert.Equal(RecordingExportFormat.WebP, window.Converter.Editor!.Format);
         }
         finally
         {

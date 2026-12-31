@@ -56,6 +56,7 @@ public sealed class KeepAwakeTests
         await WaitAsync(() => scope.Platform.KeepAwake.Applied == KeepAwakeRequest.None);
         Layout(scope.Main);
         Assert.False(display.IsChecked); Assert.False(display.IsEffectivelyEnabled);
+        Assert.False(display.IsEffectivelyVisible);
         Assert.False(lid.IsChecked); Assert.False(lid.IsEffectivelyEnabled);
         var saved = await scope.ReadSettingsAsync();
         Assert.False(saved.KeepAwakeEnabled); Assert.True(saved.KeepAwakeDisplay); Assert.True(saved.KeepAwakeLidClosed);
@@ -64,6 +65,7 @@ public sealed class KeepAwakeTests
         await WaitAsync(() => scope.Platform.KeepAwake.Applied == new KeepAwakeRequest(true, true, true));
         Layout(scope.Main);
         Assert.True(display.IsChecked); Assert.True(display.IsEffectivelyEnabled);
+        Assert.True(display.IsEffectivelyVisible);
         Assert.True(lid.IsChecked); Assert.True(lid.IsEffectivelyEnabled);
     }
 
@@ -325,7 +327,7 @@ public sealed class KeepAwakeTests
         Assert.DoesNotContain("恢复系统睡眠", Texts(scope.Main));
 
         awake.SystemSleep = SystemSleepStatus.Normal;
-        scope.Main.OpenTools();
+        scope.Main.Navigate(MainPage.Settings);
         scope.Main.Navigate(MainPage.KeepAwake);
         await scope.Controller.RefreshKeepAwakeApprovalAsync(); Layout(scope.Main);
         Assert.Single(awake.Requests);
@@ -435,8 +437,8 @@ public sealed class KeepAwakeTests
         using var scope = new Scope(new FakePlatform());
         await scope.InitializeAsync(new AppSettings());
         scope.Controller.ShowMain();
-        scope.Main.OpenTools(); Layout(scope.Main);
-        var item = Assert.Single(scope.Main.Tools.GetVisualDescendants().OfType<Button>(),
+        Layout(scope.Main);
+        var item = Assert.Single(scope.Main.Sidebar.GetVisualDescendants().OfType<Button>(),
             b => b.IsEffectivelyVisible && AutomationProperties.GetName(b) == "保持唤醒");
         item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); Layout(scope.Main);
         Assert.Equal(MainPage.KeepAwake, scope.Main.CurrentPage);

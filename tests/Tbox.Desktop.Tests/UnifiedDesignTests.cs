@@ -163,7 +163,7 @@ public sealed class UnifiedDesignTests
     }
 
     [AvaloniaFact]
-    public void MainWindowAndToolsShareTheShelfAppearanceWithOnePrimaryAction()
+    public void MainWindowAndSidebarShareTheDarkAppearanceWithOnePrimaryAction()
     {
         if (!Application.Current!.Styles.OfType<FluentTheme>().Any()) Application.Current.Styles.Add(DesignTokens.CreateTheme());
         using var controller = new DesktopController(new FakePlatform { HasScreenPermission = true }, new ClassicDesktopStyleApplicationLifetime());
@@ -180,15 +180,13 @@ public sealed class UnifiedDesignTests
                 Assert.True(buttons.Count(b => b.Classes.Contains("accent")) <= 1, page.ToString());
                 var isShelf = page == MainPage.Shelf;
                 Assert.Equal(ThemeVariant.Dark, main.CurrentPageView.ActualThemeVariant);
-                if (!isShelf)
+                if (!isShelf && page != MainPage.Settings)
                     Assert.Contains(main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>(), t => t.FontSize == DesignTokens.PageTitle);
                 Assert.All(buttons.Where(b => b.GetType() == typeof(Button)), b => Assert.True(b.MinHeight <= 36, AutomationProperties.GetName(b)));
                 Preview(main, $"main-{page}");
             }
-            main.OpenTools(); main.UpdateLayout(); Dispatcher.UIThread.RunJobs(); main.UpdateLayout();
-            Assert.Equal(ThemeVariant.Dark, main.Tools.ActualThemeVariant);
-            Assert.DoesNotContain(main.Tools.GetVisualDescendants().OfType<Button>(), button => button.Classes.Contains("accent"));
-            Preview(main, "main-Tools");
+            Assert.Equal(ThemeVariant.Dark, main.Sidebar.ActualThemeVariant);
+            Assert.DoesNotContain(main.Sidebar.GetVisualDescendants().OfType<Button>(), button => button.Classes.Contains("accent"));
         }
         finally { controller.Dispose(); main.Close(); }
     }
