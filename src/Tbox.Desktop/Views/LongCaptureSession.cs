@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Tbox.Core;
 using Tbox.Desktop.Models;
@@ -24,7 +23,7 @@ internal sealed class LongCaptureSession
     private readonly LongPreview _surface = new();
     private readonly TextBlock _size = Ui.ToolbarLabel("…");
     private readonly TextBlock _progress = new() { Text = "向下滚动开始拼接", FontSize = 11, FontWeight = FontWeight.SemiBold,
-        Foreground = Brush.Parse(DesignTokens.TaskSecondaryText), Margin = new Thickness(4, 8, 4, 2) };
+        Foreground = DesignTokens.Paint(DesignTokens.TaskSecondaryText), Margin = new Thickness(4, 8, 4, 2) };
     private int _frames;
     private readonly List<Button> _actions = [];
     private Task _loop = Task.CompletedTask;
@@ -249,7 +248,7 @@ internal sealed class LongCaptureSession
     private static Window Floating(string title, Control content) => new()
     {
         Title = title, Content = content, SystemDecorations = SystemDecorations.None, CanResize = false,
-        ShowInTaskbar = false, Topmost = true, RequestedThemeVariant = ThemeVariant.Dark,
+        ShowInTaskbar = false, Topmost = true,
         Background = Brushes.Transparent, TransparencyLevelHint = [WindowTransparencyLevel.Transparent]
     };
 }

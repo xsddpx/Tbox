@@ -15,8 +15,8 @@ internal sealed class FolderJumpBarWindow : Window
 {
     internal const double CompactHeight = 112;
     private const double RowHeight = 42;
-    private static readonly IBrush Selected = Brush.Parse(DesignTokens.ActiveSurface);
-    private static readonly IBrush Outline = Brush.Parse(DesignTokens.Accent);
+    private static readonly IBrush Selected = DesignTokens.Paint(DesignTokens.ActiveSurface);
+    private static readonly IBrush Outline = DesignTokens.Paint(DesignTokens.Accent);
     private readonly DesktopController _controller;
     private readonly IFolderNavigation _navigation;
     private readonly Func<string, Shortcut?, Task> _jump;
@@ -54,7 +54,6 @@ internal sealed class FolderJumpBarWindow : Window
         _returnToDialog = returnToDialog;
         _layoutChanged = layoutChanged;
         Title = "Tbox 文件夹跳转";
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ShowActivated = false;
         ShowInTaskbar = false;
         Topmost = true;
@@ -77,11 +76,11 @@ internal sealed class FolderJumpBarWindow : Window
         var scroller = new ScrollViewer { Content = _rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _heading.Margin = new Thickness(6, 4, 0, 1);
-        _heading.Foreground = Brush.Parse(DesignTokens.Hint);
+        _heading.Foreground = DesignTokens.Paint(DesignTokens.Hint);
         _hint.Margin = new Thickness(6, 2, 0, 0);
         _hint.Foreground = _heading.Foreground;
         _failure.Margin = new Thickness(6, 2, 0, 0);
-        _failure.Foreground = Brush.Parse(DesignTokens.Error);
+        _failure.Foreground = DesignTokens.Paint(DesignTokens.Error);
         _failure.IsVisible = false;
         Content = new Border
         {
@@ -209,7 +208,7 @@ internal sealed class FolderJumpBarWindow : Window
             var active = _view == view;
             button.Classes.Set("accent", active);
             if (button.Content is StackPanel panel && panel.Children[0] is LineIcon glyph)
-                glyph.Stroke = Brush.Parse(active ? DesignTokens.OnAccent : DesignTokens.Hint);
+                glyph.Stroke = DesignTokens.Paint(active ? DesignTokens.OnAccent : DesignTokens.Hint);
         }
         HighlightTab(_favorites, View.Favorites);
         HighlightTab(_recent, View.Recent);
@@ -269,7 +268,7 @@ internal sealed class FolderJumpBarWindow : Window
         if (star.Content is LineIcon glyph)
         {
             glyph.Width = glyph.Height = 16;
-            glyph.Stroke = Brush.Parse(favorite ? DesignTokens.Accent : DesignTokens.Hint);
+            glyph.Stroke = DesignTokens.Paint(favorite ? DesignTokens.Accent : DesignTokens.Hint);
         }
         star.MinWidth = 29;
         star.MinHeight = 29;

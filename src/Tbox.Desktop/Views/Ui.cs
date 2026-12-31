@@ -7,7 +7,6 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
-using Avalonia.Styling;
 using Avalonia.VisualTree;
 
 namespace Tbox.Desktop.Views;
@@ -23,9 +22,9 @@ internal static class Ui
     {
         CaptureAction.Record => RecordRed, CaptureAction.Long => LongYellow, _ => Blue
     };
-    public static readonly IBrush ToolbarBackground = Brush.Parse(DesignTokens.TaskBackground);
-    public static readonly IBrush ToolbarBorder = Brush.Parse(DesignTokens.TaskBorder);
-    public static readonly IBrush ToolbarText = Brush.Parse(DesignTokens.TaskText);
+    public static readonly IBrush ToolbarBackground = DesignTokens.Paint(DesignTokens.TaskBackground);
+    public static readonly IBrush ToolbarBorder = DesignTokens.Paint(DesignTokens.TaskBorder);
+    public static readonly IBrush ToolbarText = DesignTokens.Paint(DesignTokens.TaskText);
 
     public static TextBlock Text(string text, double size = 14) => new()
     {
@@ -53,9 +52,9 @@ internal static class Ui
         button.FontWeight = FontWeight.SemiBold;
         foreach (var (state, color) in new[] { ("", DesignTokens.Danger), ("PointerOver", "#C42F37"), ("Pressed", "#AE2830") })
         {
-            button.Resources["ButtonBackground" + state] = Brush.Parse(color);
+            button.Resources["ButtonBackground" + state] = DesignTokens.Paint(color);
             button.Resources["ButtonForeground" + state] = Brushes.White;
-            button.Resources["ButtonBorderBrush" + state] = Brush.Parse(color);
+            button.Resources["ButtonBorderBrush" + state] = DesignTokens.Paint(color);
         }
         return button;
     }
@@ -66,10 +65,10 @@ internal static class Ui
         button.Classes.Add("link"); button.Padding = new Thickness(6, 2); button.MinHeight = 0;
         return Themed(button, (b, c) =>
         {
-            b.Foreground = Brush.Parse(accent ? c.Accent : c.SecondaryText); b.Background = Brushes.Transparent; b.BorderThickness = default;
-            b.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(c.Hover);
+            b.Foreground = DesignTokens.Paint(accent ? c.Accent : c.SecondaryText); b.Background = Brushes.Transparent; b.BorderThickness = default;
+            b.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(c.Hover);
             b.Resources["ButtonForegroundPointerOver"] = b.Foreground;
-            b.Resources["ButtonBackgroundPressed"] = Brush.Parse(c.Border);
+            b.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(c.Border);
             b.Resources["ButtonForegroundPressed"] = b.Foreground;
         });
     }
@@ -82,12 +81,12 @@ internal static class Ui
         return Themed(button, (b, c) =>
         {
             b.Background = Brushes.Transparent; b.BorderThickness = default;
-            b.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(c.Hover);
-            b.Resources["ButtonBackgroundPressed"] = Brush.Parse(c.Border);
+            b.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(c.Hover);
+            b.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(c.Border);
         });
     }
 
-    // Icon button for the dark task surfaces: capture, pin, long capture and recording toolbars.
+    // Icon button for the shared task surfaces: capture, pin, long capture and recording toolbars.
     public static Button ToolbarButton(IconKind icon, string tooltip, Action action, IBrush? brush = null)
     {
         if (icon == IconKind.Copy) return ToolbarCopy(tooltip, action);
@@ -111,7 +110,7 @@ internal static class Ui
                     VerticalAlignment = VerticalAlignment.Center }
             }
         };
-        button.Background = Brush.Parse(DesignTokens.Accent);
+        button.Background = DesignTokens.Fill;
         button.Resources["ButtonBackgroundDisabled"] = button.Background;
         button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.AccentHover);
         button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.AccentPressed);
@@ -132,8 +131,8 @@ internal static class Ui
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
         button.VerticalContentAlignment = VerticalAlignment.Center;
         button.Background = Brushes.Transparent; button.BorderThickness = default; button.Foreground = ToolbarText;
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.TaskHover);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.TaskBorder);
+        button.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(DesignTokens.TaskHover);
+        button.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(DesignTokens.TaskBorder);
         button.Resources["ButtonForegroundPointerOver"] = ToolbarText;
         button.Resources["ButtonForegroundPressed"] = ToolbarText;
         button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
@@ -144,7 +143,7 @@ internal static class Ui
         };
         return button;
     }
-    // Dark rounded surface shared by every task toolbar.
+    // Rounded surface shared by every task toolbar.
     public static Border ToolbarSurface(Control child, double padding = 4) => new()
     {
         Child = child, Background = ToolbarBackground, BorderBrush = ToolbarBorder, BorderThickness = new Thickness(1),
@@ -169,19 +168,19 @@ internal static class Ui
     public static TextBlock ToolbarLabel(string text, bool strong = true) => new()
     {
         Text = text, FontSize = strong ? 12 : 13, FontWeight = strong ? FontWeight.SemiBold : FontWeight.Normal,
-        Foreground = Brush.Parse(DesignTokens.TaskSecondaryText), Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center
+        Foreground = DesignTokens.Paint(DesignTokens.TaskSecondaryText), Margin = new Thickness(8, 0), VerticalAlignment = VerticalAlignment.Center
     };
     // A selected drawing tool keeps its foreground stable while hovered or pressed.
     public static void SetToolbarSelected(Button button, bool selected)
     {
         if (button.Classes.Contains("selected") == selected) return;
         button.Classes.Set("selected", selected);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(selected ? DesignTokens.SelectedPressed : DesignTokens.TaskBorder);
-        button.Background = selected ? Brush.Parse(DesignTokens.TaskSelected) : Brushes.Transparent;
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(selected ? DesignTokens.SelectedHover : DesignTokens.TaskHover);
-        if (button.Content is LineIcon icon && !button.Classes.Contains("tinted")) icon.Stroke = selected ? Brush.Parse(DesignTokens.Accent) : ToolbarText;
+        button.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(selected ? DesignTokens.SelectedPressed : DesignTokens.TaskBorder);
+        button.Background = selected ? DesignTokens.Paint(DesignTokens.TaskSelected) : Brushes.Transparent;
+        button.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(selected ? DesignTokens.SelectedHover : DesignTokens.TaskHover);
+        if (button.Content is LineIcon icon && !button.Classes.Contains("tinted")) icon.Stroke = selected ? DesignTokens.Paint(DesignTokens.Accent) : ToolbarText;
     }
-    // Dark segmented choice used by the recording frame rate.
+    // Segmented choice used by the recording frame rate.
     public static Border ToolbarSegmented(IReadOnlyList<string> options, int selected, out Func<int> current, out Action<bool> enable)
     {
         var buttons = new List<Button>();
@@ -191,9 +190,9 @@ internal static class Ui
             for (var i = 0; i < buttons.Count; i++)
             {
                 var on = i == index;
-                buttons[i].Background = on ? Brush.Parse(DesignTokens.Raised) : Brushes.Transparent;
-                buttons[i].Foreground = on ? Brushes.White : Brush.Parse(DesignTokens.TaskSecondaryText);
-                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brush.Parse(DesignTokens.Raised) : Brush.Parse(DesignTokens.Hover);
+                buttons[i].Background = on ? DesignTokens.Paint(DesignTokens.Raised) : Brushes.Transparent;
+                buttons[i].Foreground = on ? ToolbarText : DesignTokens.Paint(DesignTokens.TaskSecondaryText);
+                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? DesignTokens.Paint(DesignTokens.Raised) : DesignTokens.Paint(DesignTokens.Hover);
             }
         }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
@@ -205,15 +204,15 @@ internal static class Ui
                 VerticalContentAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(button, $"{options[i]} 帧每秒");
             ToolTip.SetTip(button, $"{options[i]} 帧每秒");
-            foreach (var state in new[] { "PointerOver", "Pressed" }) button.Resources["ButtonForeground" + state] = Brushes.White;
-            button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Raised);
+            foreach (var state in new[] { "PointerOver", "Pressed" }) button.Resources["ButtonForeground" + state] = ToolbarText;
+            button.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(DesignTokens.Raised);
             button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
             button.Click += (_, _) => { index = position; Paint(); };
             buttons.Add(button); row.Children.Add(button);
         }
         Paint();
         current = () => index;
-        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(8), Background = Brush.Parse(DesignTokens.TaskHover), Child = row,
+        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(8), Background = DesignTokens.Paint(DesignTokens.TaskHover), Child = row,
             VerticalAlignment = VerticalAlignment.Center };
         enable = on => { surface.IsEnabled = on; surface.Opacity = on ? 1 : .5; };
         return surface;
@@ -230,8 +229,8 @@ internal static class Ui
         button.Height = 32; button.MinHeight = 32; button.Padding = new Thickness(12, 0); button.Margin = new Thickness(2, 0);
         foreach (var (state, color) in new[] { ("", DesignTokens.Recording), ("PointerOver", "#D63C41"), ("Pressed", "#BF3439"), ("Disabled", DesignTokens.Recording) })
         {
-            button.Resources["ButtonBackground" + state] = Brush.Parse(color);
-            button.Resources["ButtonBorderBrush" + state] = Brush.Parse(color);
+            button.Resources["ButtonBackground" + state] = DesignTokens.Paint(color);
+            button.Resources["ButtonBorderBrush" + state] = DesignTokens.Paint(color);
             button.Resources["ButtonForeground" + state] = Brushes.White;
         }
         return button;
@@ -250,7 +249,7 @@ internal static class Ui
             Child = content, Padding = new Thickness(24), CornerRadius = new CornerRadius(DesignTokens.CardRadius),
             BorderThickness = new Thickness(1)
         };
-        return Themed(card, (b, c) => { b.Background = Brush.Parse(c.Surface); b.BorderBrush = Brush.Parse(c.Border); });
+        return Themed(card, (b, c) => { b.Background = DesignTokens.Paint(c.Surface); b.BorderBrush = DesignTokens.Paint(c.Border); });
     }
 
     // Window header used by settings, OCR and update: brand mark, title, optional subtitle and trailing actions.
@@ -280,7 +279,7 @@ internal static class Ui
         var panel = new StackPanel();
         for (var i = 0; i < rows.Length; i++)
         {
-            if (i > 0) panel.Children.Add(Themed(new Border { Height = 1 }, (b, c) => b.Background = Brush.Parse(c.Border)));
+            if (i > 0) panel.Children.Add(Themed(new Border { Height = 1 }, (b, c) => b.Background = DesignTokens.Paint(c.Border)));
             panel.Children.Add(rows[i]);
         }
         var card = Card(panel); card.Padding = default; card.ClipToBounds = true;
@@ -295,14 +294,14 @@ internal static class Ui
             HorizontalAlignment = HorizontalAlignment.Center }
     }, (b, c) =>
     {
-        b.Background = onAccent ? new SolidColorBrush(Color.Parse(DesignTokens.OnAccent), .13) : Brush.Parse(DesignTokens.Raised);
-        ((TextBlock)b.Child!).Foreground = onAccent ? Brush.Parse(DesignTokens.OnAccent) : Brush.Parse(c.SecondaryText);
+        b.Background = onAccent ? new SolidColorBrush(Color.Parse(DesignTokens.OnAccent), .13) : DesignTokens.Paint(DesignTokens.Raised);
+        ((TextBlock)b.Child!).Foreground = onAccent ? Brush.Parse(DesignTokens.OnAccent) : DesignTokens.Paint(c.SecondaryText);
     });
 
     // Page building blocks from spec ③: grey group title, 46 px rows with hairlines, dot statuses, notes and the warning bar.
     public static TextBlock GroupTitle(string text) => new()
     {
-        Text = text, FontSize = DesignTokens.Caption, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Hint),
+        Text = text, FontSize = DesignTokens.Caption, FontWeight = FontWeight.SemiBold, Foreground = DesignTokens.Paint(DesignTokens.Hint),
         VerticalAlignment = VerticalAlignment.Center
     };
     public static Grid GroupHeader(string text, Control? trailing = null)
@@ -318,24 +317,28 @@ internal static class Ui
         foreach (var row in rows)
         {
             if (panel.Children.Count > 0)
-                panel.Children.Add(new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline) });
+            {
+                var separator = new Border { Height = 1, Background = DesignTokens.Paint(DesignTokens.Hairline) };
+                separator.Bind(Visual.IsVisibleProperty, row.GetObservable(Visual.IsVisibleProperty));
+                panel.Children.Add(separator);
+            }
             row.MinHeight = Math.Max(49, row.MinHeight);
             panel.Children.Add(row);
         }
         return new Border
         {
             Margin = new Thickness(0, 7, 0, 0), Padding = new Thickness(16, 1),
-            CornerRadius = new CornerRadius(13), Background = Brush.Parse(DesignTokens.Surface), Child = panel
+            CornerRadius = new CornerRadius(13), Background = DesignTokens.Paint(DesignTokens.Surface), Child = panel
         };
     }
     public static TextBlock Description(string text) => new()
     {
-        Text = text, FontSize = DesignTokens.Description, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Hint)
+        Text = text, FontSize = DesignTokens.Description, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Foreground = DesignTokens.Paint(DesignTokens.Hint)
     };
     // Coloured dot plus a word: 可用, 冲突, 未授权.
     public static StackPanel Status(string text, string color)
     {
-        var brush = Brush.Parse(color);
+        var brush = DesignTokens.Paint(color);
         return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children =
         {
             new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3), Background = brush, VerticalAlignment = VerticalAlignment.Center },
@@ -344,10 +347,10 @@ internal static class Ui
     }
     public static Border Note(string text) => new()
     {
-        CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse(DesignTokens.Surface),
+        CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = DesignTokens.Paint(DesignTokens.Surface),
         Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children =
         {
-            new LineIcon(IconKind.Info, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) },
+            new LineIcon(IconKind.Info, brush: DesignTokens.Paint(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) },
             Column(Description(text), 1)
         } }
     };
@@ -356,17 +359,17 @@ internal static class Ui
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children =
         {
-            new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Text) },
-            new TextBlock { Text = detail, FontSize = DesignTokens.Caption, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Attention) }
+            new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = DesignTokens.Paint(DesignTokens.Text) },
+            new TextBlock { Text = detail, FontSize = DesignTokens.Caption, TextWrapping = TextWrapping.Wrap, Foreground = DesignTokens.Paint(DesignTokens.Attention) }
         } };
         action.MinHeight = 30; action.Height = 30; action.Padding = new Thickness(12, 0);
         return new Border
         {
-            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Background = Brush.Parse(DesignTokens.WarningSurface),
-            BorderBrush = Brush.Parse(DesignTokens.WarningBorder), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Background = DesignTokens.Paint(DesignTokens.WarningSurface),
+            BorderBrush = DesignTokens.Paint(DesignTokens.WarningBorder), BorderThickness = new Thickness(1),
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12, Children =
             {
-                new LineIcon(icon, brush: Brush.Parse(DesignTokens.Attention)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
+                new LineIcon(icon, brush: DesignTokens.Paint(DesignTokens.Attention)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center },
                 Column(text, 1), Column(action, 2)
             } }
         };
@@ -377,8 +380,8 @@ internal static class Ui
         return new Border
         {
             Width = size, Height = size, CornerRadius = new CornerRadius(size >= 40 ? 12 : 8),
-            Background = Brush.Parse(DesignTokens.Surface),
-            Child = new LineIcon(icon, brush: Brush.Parse(DesignTokens.Text)) { Width = glyph, Height = glyph, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+            Background = DesignTokens.Paint(DesignTokens.Surface),
+            Child = new LineIcon(icon, brush: DesignTokens.Paint(DesignTokens.Text)) { Width = glyph, Height = glyph, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
         };
     }
     public static T Column<T>(T control, int column) where T : Control { Grid.SetColumn(control, column); return control; }
@@ -388,7 +391,7 @@ internal static class Ui
     {
         subtitle.FontSize = DesignTokens.Caption; subtitle.LineHeight = 16;
         var titleText = new TextBlock { Text = title, FontSize = DesignTokens.SectionTitle, LineHeight = 22,
-            FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Text),
+            FontWeight = FontWeight.SemiBold, Foreground = DesignTokens.Paint(DesignTokens.Text),
             TextTrimming = trimTitle ? TextTrimming.CharacterEllipsis : TextTrimming.None };
         if (trimTitle) ToolTip.SetTip(titleText, title);
         var titles = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { titleText, subtitle } };
@@ -399,7 +402,7 @@ internal static class Ui
     }
     public static Border Sheet(Control content) => new()
     {
-        Child = content, Background = Brush.Parse(DesignTokens.Surface), CornerRadius = new CornerRadius(DesignTokens.PanelRadius), Margin = new Thickness(12, 0, 12, 0),
+        Child = content, Background = DesignTokens.Paint(DesignTokens.Surface), CornerRadius = new CornerRadius(DesignTokens.PanelRadius), Margin = new Thickness(12, 0, 12, 0),
         ClipToBounds = true, BoxShadow = BoxShadows.Parse("0 0 0 1 #1CFFFFFF, 0 10 30 0 #26000000")
     };
     // Bottom bar: status on the left, buttons on the right with the primary one last.
@@ -420,7 +423,7 @@ internal static class Ui
                 VerticalAlignment = VerticalAlignment.Center, Children =
                 {
                     new Image { Source = brand, Width = 16, Height = 16 },
-                    new TextBlock { Text = title, FontSize = 12, Foreground = Brush.Parse(DesignTokens.Text), VerticalAlignment = VerticalAlignment.Center }
+                    new TextBlock { Text = title, FontSize = 12, Foreground = DesignTokens.Paint(DesignTokens.Text), VerticalAlignment = VerticalAlignment.Center }
                 } }
         }
     };
@@ -512,14 +515,14 @@ internal static class Ui
             for (var i = 0; i < buttons.Count; i++)
             {
                 var on = i == index;
-                chips[i].Background = on ? Brush.Parse(DesignTokens.Hover) : Brushes.Transparent;
+                chips[i].Background = on ? DesignTokens.Paint(DesignTokens.Hover) : Brushes.Transparent;
                 chips[i].BoxShadow = on ? BoxShadows.Parse("0 1 2 0 #1A101220, 0 0 0 1 #0A101220") : default;
                 buttons[i].FontWeight = on ? FontWeight.SemiBold : FontWeight.Normal;
-                buttons[i].Foreground = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.Hint);
+                buttons[i].Foreground = DesignTokens.Paint(on ? DesignTokens.Accent : DesignTokens.Hint);
                 buttons[i].Resources["ButtonForegroundPointerOver"] = buttons[i].Foreground;
                 buttons[i].Resources["ButtonForegroundPressed"] = buttons[i].Foreground;
                 buttons[i].Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
-                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brushes.Transparent : Brush.Parse(DesignTokens.Raised);
+                buttons[i].Resources["ButtonBackgroundPointerOver"] = on ? Brushes.Transparent : DesignTokens.Paint(DesignTokens.Raised);
             }
         }
         Panel row = equalWidth
@@ -540,7 +543,7 @@ internal static class Ui
         }
         Paint();
         current = () => index;
-        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(9), Background = Brush.Parse(DesignTokens.Surface), Child = row,
+        var surface = new Border { Padding = new Thickness(3), CornerRadius = new CornerRadius(9), Background = DesignTokens.Paint(DesignTokens.Surface), Child = row,
             VerticalAlignment = VerticalAlignment.Center };
         enable = on => { surface.IsEnabled = on; surface.Opacity = on ? 1 : .5; };
         return surface;
@@ -550,22 +553,21 @@ internal static class Ui
     public static Border Hero(Control content, double minHeight = 112) => new()
     {
         MinHeight = minHeight, CornerRadius = new CornerRadius(14), Padding = new Thickness(20, 18), ClipToBounds = true,
-        Background = Brush.Parse(DesignTokens.Surface), Child = content
+        Background = DesignTokens.Paint(DesignTokens.Surface), Child = content
     };
 
     public static void Configure(Window window, string title, int width, int height)
     {
-        window.RequestedThemeVariant = ThemeVariant.Dark;
         window.Title = title;
         window.Width = width;
         window.Height = height;
         window.FontSize = DesignTokens.Body;
         window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Themed(window, (w, c) => { w.Background = Brush.Parse(c.Background); w.Foreground = Brush.Parse(c.Text); });
+        Themed(window, (w, c) => { w.Background = DesignTokens.Paint(c.Background); w.Foreground = DesignTokens.Paint(c.Text); });
     }
 
     public static TextBlock Caption(string text) =>
-        Themed(Text(text, DesignTokens.Caption), (b, c) => b.Foreground = Brush.Parse(c.SecondaryText));
+        Themed(Text(text, DesignTokens.Caption), (b, c) => b.Foreground = DesignTokens.Paint(c.SecondaryText));
 
     public static T Themed<T>(T control, Action<T, ThemeColors> apply) where T : Control
     {

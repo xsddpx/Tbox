@@ -107,19 +107,17 @@ public sealed class SettingsTests
                         .Where(name => name is "宫格图" or "MP4" or "GIF" or "WebP").ToArray();
                     Assert.Equal(["宫格图", "MP4", "GIF", "WebP"], order);
                 }
-                if (page is not (MainPage.Settings or MainPage.Translation or MainPage.ImageResizer))
+                if (page is not (MainPage.Translation or MainPage.ImageResizer))
                     Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible);
-                else if (page == MainPage.Settings)
-                    AssertModelPageOffersAKeyField(window);
                 else if (page == MainPage.ImageResizer)
                     Assert.Contains(window.GetVisualDescendants().OfType<ComboBox>(), c => c.IsEffectivelyVisible && AutomationProperties.GetName(c) == "缩放比例");
                 else
                     Assert.Contains(window.GetVisualDescendants().OfType<TextBox>(), t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "翻译原文");
                 if (page == MainPage.Settings)
-                    Assert.InRange(window.CurrentPageView.Bounds.Width, 600, 620);
-                else
-                    Assert.InRange(window.CurrentPageView.Bounds.Width,
-                        window.ClientSize.Width - window.Sidebar.Width - 24, window.ClientSize.Width - window.Sidebar.Width);
+                    Assert.True(window.CurrentPageView.Extent.Height <= window.CurrentPageView.Viewport.Height + 1,
+                        $"At {width}×{window.ClientSize.Height}: {window.CurrentPageView.Extent} exceeds {window.CurrentPageView.Viewport}");
+                Assert.InRange(window.CurrentPageView.Bounds.Width,
+                    window.ClientSize.Width - window.Sidebar.Width - 24, window.ClientSize.Width - window.Sidebar.Width);
                 foreach (var control in window.CurrentPageView.GetVisualDescendants().OfType<Control>()
                     .Where(c => c.IsEffectivelyVisible && c.Bounds.Width > 0 && c is Button or ToggleSwitch or ComboBox or TextBox))
                 {
@@ -134,7 +132,11 @@ public sealed class SettingsTests
                     preview.Render(window); preview.Save(Path.Combine(directory, $"main-{page}-{width}.png"));
                 }
             }
-            window.CloseSettings(); window.UpdateLayout();
+            window.CloseSettings(); window.Navigate(MainPage.Translation);
+            window.OpenModelSettings(); window.UpdateLayout(); Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
+            AssertModelPageOffersAKeyField(window);
+            Assert.Equal(MainPage.Translation, window.CurrentPage);
+            window.Navigate(MainPage.Capture); window.UpdateLayout();
             var navigation = window.Sidebar;
             Assert.Equal(11, navigation.GetVisualDescendants().OfType<Button>().Count(b => b.IsEffectivelyVisible));
             Assert.Empty(navigation.GetVisualDescendants().OfType<TextBox>());
@@ -359,13 +361,15 @@ public sealed class SettingsTests
     [Fact]
     public void SharedPaletteKeepsTextAndActionIconsReadable()
     {
-        var c = DesignTokens.Palette;
-        foreach (var background in new[] { c.Background, c.Surface, c.SecondarySurface })
+        foreach (var c in new[] { DesignTokens.Palette, DesignTokens.LightPalette })
         {
-            Assert.True(Contrast(c.Text, background) >= 4.5);
-            Assert.True(Contrast(c.SecondaryText, background) >= 4.5);
+            foreach (var background in new[] { c.Background, c.Surface, c.SecondarySurface })
+            {
+                Assert.True(Contrast(c.Text, background) >= 4.5);
+                Assert.True(Contrast(c.SecondaryText, background) >= 4.5);
+            }
+            Assert.True(Contrast(c.Accent, c.AccentSurface) >= 4.5);
         }
-        Assert.True(Contrast(c.Accent, c.AccentSurface) >= 3);
         static double Contrast(string foreground, string background)
         {
             static double Luminance(string value)

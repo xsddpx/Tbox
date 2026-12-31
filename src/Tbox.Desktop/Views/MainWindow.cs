@@ -16,11 +16,11 @@ using Tbox.Desktop.Platform;
 
 namespace Tbox.Desktop.Views;
 
-// One window hosts the panels, the temporary result workspace and modal settings.
+// The sidebar stays active while tools, settings and their detail pages share one content host.
 public sealed partial class MainWindow : Window
 {
     public const int DefaultWidth = 800, DefaultHeight = 600, MinimumWidth = 680, MinimumHeight = 520, RecentCount = 4;
-    private static readonly IBrush Strong = Brush.Parse(DesignTokens.Text);
+    private static readonly IBrush Strong = DesignTokens.Paint(DesignTokens.Text);
     private readonly DesktopController _controller;
     private readonly Dictionary<MainPage, string?> _attention = [];
     private readonly Dictionary<MainPage, ScrollViewer> _pages = [];
@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
     private readonly SettingsLine _cache;
     private readonly TextBlock _cachePath = new()
     {
-        Foreground = Brush.Parse(DesignTokens.Hint), FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
+        Foreground = DesignTokens.Paint(DesignTokens.Hint), FontSize = 13, VerticalAlignment = VerticalAlignment.Center,
         TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230
     };
     private readonly StackPanel _captureContent = new();
@@ -108,7 +108,7 @@ public sealed partial class MainWindow : Window
     internal static string Version => typeof(MainWindow).Assembly.GetName().Version?.ToString(3) ?? "";
     internal MainPage CurrentPage { get; private set; }
     internal bool SupportsPanel(MainPage page) => _pages.ContainsKey(page);
-    internal ScrollViewer CurrentPageView => _pages[CurrentPage];
+    internal ScrollViewer CurrentPageView => SettingsOpen ? _pages[MainPage.Settings] : _panelDetail ?? _pages[CurrentPage];
     internal IReadOnlyList<string> RecentPaths => _recentFiles.Select(file => file.Path).ToArray();
 
     public MainWindow(DesktopController controller) : this(controller, null) { }
@@ -119,7 +119,6 @@ public sealed partial class MainWindow : Window
         _controller = controller;
         Ui.Configure(this, "Tbox", DefaultWidth, DefaultHeight);
         MinWidth = MinimumWidth; MinHeight = MinimumHeight;
-        RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
         ExtendClientAreaToDecorationsHint = true; ExtendClientAreaTitleBarHeightHint = 34;
 
         _capturePermissionButton = Ui.Primary("去授权", controller.RequestPermission, "允许屏幕录制");
@@ -137,14 +136,12 @@ public sealed partial class MainWindow : Window
             Ui.Button("更改…", () => controller.Run(controller.ChooseCacheAsync), "更改保存位置")));
         ConfigureCaptureActions();
         _folderPermission = Ui.Primary("去授权", controller.RequestFolderPermission, "允许辅助功能");
-        _folderHero = new ToolBanner(IconKind.Jump, "", "", new Panel
-            { Children = { _folderPermission, _shortcuts[HotkeyAction.Folder] } });
+        _folderHero = new ToolBanner(IconKind.Jump, "", "", _folderPermission);
         AutomationProperties.SetName(_quickLookMethod, "激活方法");
-        _quickLookHero = new ToolBanner(IconKind.QuickLook, "", "", new StackPanel { Spacing = 5, Children =
-            { _quickLookMethod, _shortcuts[HotkeyAction.QuickLook] } });
+        _quickLookHero = new ToolBanner(IconKind.QuickLook, "", "");
         _quickLookSettings = QuickLookSettingsRows();
         _awakeHero = new ToolBanner(IconKind.Awake, "", "", action: new Panel { Children = { _restoreSleep, _cancelLidRequest } }, status: _awakeStatus);
-        _topmostHero = new ToolBanner(IconKind.WindowTopmost, "", "", _shortcuts[HotkeyAction.WindowTopmost]);
+        _topmostHero = new ToolBanner(IconKind.WindowTopmost, "", "");
         _topmostClear = Ui.Link("解除全部", () => controller.WindowTopmost?.Clear(), "解除全部窗口置顶");
         _topmostScreenPermission = Ui.WarningBar(IconKind.Warn, "需要屏幕录制权限", "允许后 Tbox 才能在浮窗中显示窗口画面",
             Ui.Primary("去授权", controller.RequestTopmostScreenPermission, "允许窗口置顶录制屏幕"));
@@ -152,7 +149,8 @@ public sealed partial class MainWindow : Window
             Ui.Button("去授权", controller.RequestTopmostAccessibilityPermission, "允许窗口置顶使用辅助功能"));
         _cancelStartup = Ui.Button("取消申请", () => controller.Run(() => controller.SetStartupAsync(false)), "取消开机启动申请");
         _startup = new SettingsLine("开机时启动", "启动后只在托盘运行，不打开窗口", Ui.Row(_cancelStartup, _startupToggle));
-        _update = new UpdateCard(controller);
+        _update = new UpdateCard(controller, feedback: Feedback);
+        _appearance = new ThemeChoice(light => controller.Run(() => controller.SetAppearanceAsync(light)));
         _models = new ModelServicesPage(controller.Models, () => this);
         _translation = new TranslationPage(controller.Models, async () =>
         {
@@ -166,9 +164,9 @@ public sealed partial class MainWindow : Window
         BuildPages();
         RefreshShortcutLabels();
 
-        var statusIcon = new LineIcon(IconKind.Info, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
+        var statusIcon = new LineIcon(IconKind.Info, brush: DesignTokens.Paint(DesignTokens.Hint)) { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 0, 0) };
         _status = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 10), Margin = new Thickness(26, 0, 26, 16),
-            Background = Brush.Parse(DesignTokens.Surface), IsVisible = false,
+            Background = DesignTokens.Paint(DesignTokens.Surface), IsVisible = false,
             Child = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 8, Children = { statusIcon, Ui.Column(_statusText, 1) } } };
         DockPanel.SetDock(_status, Dock.Bottom);
         BuildShell();
@@ -211,6 +209,7 @@ public sealed partial class MainWindow : Window
             else
             {
                 CloseSettings(restoreFocus: false);
+                LeavePanelDetail();
                 Shelf.Suspend();
                 ImageResizer.ReleasePreviews();
                 StopRecentRefresh();
@@ -247,7 +246,9 @@ public sealed partial class MainWindow : Window
     internal void Navigate(MainPage page)
     {
         if (page == MainPage.Settings) { ShowSettings(); return; }
+        if (SettingsOpen && _underSettings == page && _panelDetail is null) { CloseSettings(); return; }
         CloseSettings(restoreFocus: false);
+        LeavePanelDetail();
         StopRecordingShortcut();
         if (page != MainPage.KeepAwake) _lidMonitor.Stop();
         if (CurrentPage == MainPage.Translation && page != MainPage.Translation) _translation.Leave();
@@ -274,8 +275,6 @@ public sealed partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(message)) message = _controller.SettingsLoadWarning ?? "";
         _statusText.Text = message;
-        _settingsMessage.Text = message;
-        _settingsMessage.IsVisible = !string.IsNullOrWhiteSpace(message);
         _status.IsVisible = !string.IsNullOrWhiteSpace(message);
         _noticeTimer.Stop();
         if (_status.IsVisible && message != _controller.SettingsLoadWarning) _noticeTimer.Start();
@@ -284,6 +283,7 @@ public sealed partial class MainWindow : Window
     public void Refresh()
     {
         var settings = _controller.Settings;
+        ApplyAppearance(settings.AppTheme);
         var capture = settings.ScreenPasteEnabled;
         var folders = settings.FolderJumpEnabled;
         _updating = true;
@@ -482,8 +482,7 @@ public sealed partial class MainWindow : Window
             : folders && !_controller.HasFolderPermission ? DesignTokens.AttentionDot : null;
         _attention[MainPage.QuickLook] = _controller.Settings.QuickLook is { Enabled: true, SpaceToActivate: false } &&
             _controller.HasHotkeyConflictFor(HotkeyAction.QuickLook) ? DesignTokens.Recording : null;
-        var otherConflict = capture && (_controller.HasHotkeyConflictFor(HotkeyAction.Pin) || _controller.HasHotkeyConflictFor(HotkeyAction.Toggle));
-        _attention[MainPage.Settings] = otherConflict || _controller.HasHotkeyConflictFor(HotkeyAction.OpenMain) ? DesignTokens.Recording
+        _attention[MainPage.Settings] = _controller.HasHotkeyConflictFor(HotkeyAction.OpenMain) ? DesignTokens.Recording
             : _update.UpdateAvailable ? DesignTokens.AttentionDot : null;
         RefreshAttention();
     }
@@ -492,6 +491,7 @@ public sealed partial class MainWindow : Window
     {
         void On(ToggleSwitch toggle, Func<bool, Task> change) =>
             toggle.IsCheckedChanged += (_, _) => { if (!_updating) _controller.Run(() => change(toggle.IsChecked == true)); };
+        On(_capturePrivacy, _controller.SetShelfPrivacyAsync);
         On(_captureToggle, enabled => _controller.SetModulesAsync(enabled, null));
         On(_systemScreenshotShortcutToggle, _controller.SetSystemScreenshotShortcutTakeoverAsync);
         On(_folderToggle, enabled => _controller.SetModulesAsync(null, enabled));
@@ -538,12 +538,15 @@ public sealed partial class MainWindow : Window
         _recentEmpty.Margin = new Thickness(0, 6, 0, 0);
         var history = new SettingsLine("截图历史", "截图时按 , / . 翻看最近 7 天的截图，最多 50 张",
             Ui.Button("清除…", () => _controller.Run(_controller.ClearCaptureHistoryAsync), "清除截图历史"));
-        var otherShortcuts = new List<Control> { _shortcuts[HotkeyAction.Pin], _shortcuts[HotkeyAction.Toggle] };
-        if (_systemScreenshotShortcut.IsVisible) otherShortcuts.Add(_systemScreenshotShortcut);
-        otherShortcuts.Add(history);
+        var captureKeys = new List<Control> { _shortcuts[HotkeyAction.Capture], _shortcuts[HotkeyAction.Pin], _shortcuts[HotkeyAction.Toggle] };
+        if (_systemScreenshotShortcut.IsVisible) captureKeys.Add(_systemScreenshotShortcut);
         _captureContent.Children.AddRange([
             Ui.GroupHeader("最近截图", openCache), _recent, _recentEmpty,
-            Ui.GroupHeader("截图设置"), Ui.Rows(_shortcuts[HotkeyAction.Capture], _cache)
+            Ui.GroupHeader("快捷键", Ui.Description("点击按键修改")), Ui.Rows([.. captureKeys]),
+            Ui.GroupHeader("存储与预览"), Ui.Rows(_cache,
+                new SettingsLine("隐藏素材预览", "同时隐藏暂存台中的内容", _capturePrivacy), history),
+            Ui.GroupHeader("文字识别"), Ui.Rows(new SettingsLine("识别模型", "与翻译共用模型连接",
+                Ui.Link("模型服务", OpenModelSettings)))
         ]);
         AddPage(MainPage.Capture, PageHeader("截图", _captureToggle, _captureButton),
             Spaced(_capturePermission, 12), Spaced(_captureOff, 12), _captureContent);
@@ -563,7 +566,8 @@ public sealed partial class MainWindow : Window
         _dialogOptions.Children.AddRange([
             Ui.GroupHeader("文件对话框"),
             Ui.Rows(new SettingsLine("显示文件对话框跳转栏", "", _folderBarToggle),
-                new SettingsLine("启用文件夹跳转快捷键", "", _folderHotkeyToggle))
+                new SettingsLine("启用文件夹跳转快捷键", "", _folderHotkeyToggle),
+                _shortcuts[HotkeyAction.Folder])
         ]);
         ToolTip.SetTip(_folderBarToggle, "在打开和保存对话框旁显示可跳转的文件夹");
         ToolTip.SetTip(_folderHotkeyToggle, "直接跳到首个推荐目录。关闭后仍可点击跳转栏");
@@ -585,6 +589,7 @@ public sealed partial class MainWindow : Window
         {
             _topmostOptions.Children.AddRange([
                 Spaced(_topmostScreenPermission, 12), Spaced(_topmostAccessPermission, 12),
+                Ui.GroupHeader("快捷键"), Ui.Rows(_shortcuts[HotkeyAction.WindowTopmost]),
                 Ui.GroupHeader("已置顶的窗口", _topmostClear), _topmostList,
                 Ui.GroupHeader("外观"), Ui.Rows(new SettingsLine("显示紫色边框", "仅标记由 Tbox 置顶的窗口", _topmostBorder))
             ]);
@@ -599,21 +604,7 @@ public sealed partial class MainWindow : Window
         AddPage(MainPage.Translation, _translation);
         AddPage(MainPage.Ssh, new SshPage(_ssh, OperatingSystem.IsWindows()));
 
-        var feedback = new SurfaceButton("反馈问题", () => _controller.Run(async () =>
-        {
-            if (!await Launcher.LaunchUriAsync(new Uri("https://github.com/xsddpx/Tbox/issues"))) SetStatus("无法打开反馈页面。");
-        }));
-        feedback.Content = new SettingsLine("反馈问题", "在 GitHub 提交问题或建议", new LineIcon(IconKind.Chevron, brush: Brush.Parse(DesignTokens.Hint)) { Width = 16, Height = 16 });
-        Hover(feedback, DesignTokens.Hover, 8);
-        AddPage(MainPage.Settings, _update,
-            Ui.GroupHeader("应用行为"), Ui.Rows(_startup, _shortcuts[HotkeyAction.OpenMain],
-                new SettingsLine("隐藏素材预览", "隐藏最近截图和暂存台中的画面、文件名与文字。", _privacySwitch),
-                new SettingsLine("自动播放素材预览", "在暂存台静音循环播放选中的视频或动图。", _playSwitch),
-                new SettingsLine("贴图后收起暂存台", "从素材卡片贴图后，主窗口收起为浮动条。", _pinSwitch),
-                new SettingsLine("浮动条自动收起", "指针离开后只保留图标，移入时展开。", _barSwitch),
-                new SettingsLine("失败时提示", "操作失败时在屏幕角落说明原因", _failureToggle)),
-            Ui.GroupHeader("贴图与截图历史"), Ui.Rows([.. otherShortcuts]),
-            Spaced(_models, 24), Spaced(feedback, 20));
+        BuildPreferences();
     }
 
     private static Expander Disclosure(string name, Control content)
@@ -626,9 +617,14 @@ public sealed partial class MainWindow : Window
 
     private void AddPage(MainPage key, params Control[] content)
     {
+        _pages[key] = ContentPage(content);
+    }
+
+    private static ScrollViewer ContentPage(params Control[] content)
+    {
         var panel = new StackPanel { Margin = new Thickness(16, 4, 16, 12) };
         foreach (var child in content) panel.Children.Add(child);
-        _pages[key] = new ScrollViewer
+        return new ScrollViewer
         {
             Content = panel, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
@@ -734,6 +730,7 @@ public sealed partial class MainWindow : Window
         var hint = Ui.Note("关闭的类型只显示文件信息。仍可预览视频、PDF、压缩包、文件夹等。←/→ 切换，Enter 打开，Delete 删除，Esc 关闭。");
         return new StackPanel { Children =
         {
+            Ui.GroupHeader("快捷键"), Ui.Rows(new SettingsLine("激活方式", "", _quickLookMethod), _shortcuts[HotkeyAction.QuickLook]),
             Ui.GroupHeader("预览类型"), Ui.Rows([.. types]),
             Disclosure("预览窗口与文件操作", Ui.Rows([.. behaviour, .. fileActions])),
             Disclosure("文本和代码文件", Ui.Rows(
@@ -749,6 +746,7 @@ public sealed partial class MainWindow : Window
         ToolTip.SetTip(_captureButton, $"截图 · {ShortcutLabels.Capture}\n右键可贴图、长截图、录屏或识别文字");
         AutomationProperties.SetName(_captureButton, $"截图 · {ShortcutLabels.Capture}");
         foreach (var row in _shortcuts.Values) row.Refresh();
+        Shelf.RefreshShortcutLabels();
     }
 
     private string? _recentDirectory;
@@ -767,11 +765,11 @@ public sealed partial class MainWindow : Window
         if (_controller.Settings.ShelfPrivate || !_controller.Settings.ScreenPasteEnabled)
         {
             ReleaseThumbnails();
-            _recentEmpty.Text = "素材预览已隐藏，可在设置中恢复。";
+            _recentEmpty.Text = "素材预览已隐藏，可在下方“存储与预览”中恢复。";
             return;
         }
         _recentEmpty.Text = "截图后会显示在这里。";
-        if (!IsVisible || CurrentPage != MainPage.Capture || _controller.IsQuitting) return;
+        if (!IsVisible || CurrentPage != MainPage.Capture || _panelDetail is not null || _controller.IsQuitting) return;
         if (_recentDirectory != _controller.CacheDirectory)
         {
             ReleaseThumbnails();
@@ -895,13 +893,13 @@ public sealed partial class MainWindow : Window
         };
         var frame = new Border
         {
-            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = Brush.Parse(DesignTokens.Border),
+            CornerRadius = new CornerRadius(10), ClipToBounds = true, BorderThickness = new Thickness(1), BorderBrush = DesignTokens.Paint(DesignTokens.Border),
             Child = new Grid { Children = { new Image { Source = bitmap, Stretch = Stretch.UniformToFill }, stamp, actions } }
         };
         var card = new SurfaceButton($"打开截图 · {label}", () => _controller.Run(() => _controller.OpenCachedAsync(path))) { Content = frame, CornerRadius = new CornerRadius(10) };
         ToolTip.SetTip(card, $"{label} · {System.IO.Path.GetFileName(path)}");
         card.Resources["ButtonBackgroundPointerOver"] = Brushes.Transparent; card.Resources["ButtonBackgroundPressed"] = Brushes.Transparent;
-        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? Brush.Parse(DesignTokens.Accent) : Brush.Parse(DesignTokens.Border); }
+        void Show(bool visible) { actions.IsVisible = visible; frame.BorderThickness = new Thickness(visible ? 2 : 1); frame.BorderBrush = visible ? DesignTokens.Paint(DesignTokens.Accent) : DesignTokens.Paint(DesignTokens.Border); }
         card.PointerEntered += (_, _) => Show(true);
         card.PointerExited += (_, _) => Show(false);
         // Keyboard users reach the two actions directly, so focus also reveals them.
@@ -916,9 +914,9 @@ public sealed partial class MainWindow : Window
         button.Content = new LineIcon(icon, brush: Strong) { Width = 16, Height = 16 };
         button.Padding = new Thickness(6); button.MinHeight = 0; button.Width = button.Height = 28; button.MinWidth = 28;
         button.CornerRadius = new CornerRadius(7); button.BorderThickness = default;
-        button.Background = Brush.Parse(DesignTokens.Surface);
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(DesignTokens.Hover);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
+        button.Background = DesignTokens.Paint(DesignTokens.Surface);
+        button.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(DesignTokens.Hover);
+        button.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(DesignTokens.Hover);
         return button;
     }
 
@@ -936,8 +934,8 @@ public sealed partial class MainWindow : Window
     private static void Hover(Button button, string color, double radius)
     {
         button.CornerRadius = new CornerRadius(radius);
-        button.Resources["ButtonBackgroundPointerOver"] = Brush.Parse(color);
-        button.Resources["ButtonBackgroundPressed"] = Brush.Parse(DesignTokens.Hover);
+        button.Resources["ButtonBackgroundPointerOver"] = DesignTokens.Paint(color);
+        button.Resources["ButtonBackgroundPressed"] = DesignTokens.Paint(DesignTokens.Hover);
         foreach (var state in new[] { "", "PointerOver", "Pressed", "Disabled" }) button.Resources["ButtonForeground" + state] = Strong;
         button.Resources["ButtonBackgroundDisabled"] = Brushes.Transparent;
     }
@@ -969,26 +967,14 @@ internal class SettingsLine : Grid
 {
     private readonly TextBlock _description = Ui.Description("");
     private Control? _trailing;
-    private readonly bool _stacked;
-    public SettingsLine(string title, string description, Control? trailing = null, bool stacked = false)
+    public SettingsLine(string title, string description, Control? trailing = null)
     {
-        _stacked = stacked;
-        if (stacked)
-        {
-            RowDefinitions = new("Auto,Auto,Auto"); RowSpacing = 3;
-            Children.Add(Ui.Description(title));
-            SetRow(_description, 2); Children.Add(_description);
-            _description.MaxWidth = 185; _description.FontSize = DesignTokens.Caption;
-            SetDescription(description);
-            Trailing = trailing;
-            return;
-        }
         MinHeight = 46; ColumnSpacing = 14; ColumnDefinitions = new ColumnDefinitions("*,Auto");
         _description.FontSize = DesignTokens.Caption; _description.LineHeight = 16; _description.TextWrapping = TextWrapping.NoWrap;
         _description.TextTrimming = TextTrimming.CharacterEllipsis;
         Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 6), Children =
         {
-            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = Brush.Parse(DesignTokens.Text) }, _description
+            new TextBlock { Text = title, FontSize = DesignTokens.Body, Foreground = DesignTokens.Paint(DesignTokens.Text) }, _description
         } });
         SetDescription(description);
         Trailing = trailing;
@@ -1002,7 +988,7 @@ internal class SettingsLine : Grid
             _trailing = value;
             if (value is null) return;
             value.VerticalAlignment = VerticalAlignment.Center;
-            if (_stacked) SetRow(value, 1); else SetColumn(value, 1);
+            SetColumn(value, 1);
             Children.Add(value);
         }
     }
@@ -1010,7 +996,7 @@ internal class SettingsLine : Grid
     public void SetDescription(string text, bool error = false)
     {
         _description.Text = text; _description.IsVisible = text.Length > 0;
-        _description.Foreground = Brush.Parse(error ? DesignTokens.Error : DesignTokens.Hint);
+        _description.Foreground = DesignTokens.Paint(error ? DesignTokens.Error : DesignTokens.Hint);
         ToolTip.SetTip(_description, text.Length > 0 ? text : null);
     }
 }

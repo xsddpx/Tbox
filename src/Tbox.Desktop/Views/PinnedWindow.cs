@@ -4,7 +4,6 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Tbox.Core;
 using Tbox.Desktop.Models;
@@ -18,7 +17,7 @@ public sealed class PinnedWindow : Window
     private readonly PinSurface _surface;
     private readonly AnnotationTextEditor _text;
     private readonly ContextMenu _menu = new();
-    private readonly TextBlock _zoomLabel = new() { Foreground = Brushes.White, FontSize = 12 };
+    private readonly TextBlock _zoomLabel = new() { Foreground = Ui.ToolbarText, FontSize = 12 };
     private readonly Border _zoomBadge;
     private readonly DispatcherTimer _zoomBadgeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private Window? _toolbarWindow;
@@ -231,7 +230,7 @@ public sealed class PinnedWindow : Window
             {
                 Title = "Tbox 贴图工具条", Content = toolbar, Width = toolbar.DesiredSize.Width, Height = toolbar.DesiredSize.Height,
                 SystemDecorations = SystemDecorations.None, CanResize = false, Topmost = true, ShowInTaskbar = false, ShowActivated = false,
-                RequestedThemeVariant = ThemeVariant.Dark, Background = Brushes.Transparent, TransparencyLevelHint = [WindowTransparencyLevel.Transparent]
+                Background = Brushes.Transparent, TransparencyLevelHint = [WindowTransparencyLevel.Transparent]
             };
             _toolbarWindow.AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
             _toolbarWindow.Activated += (_, _) => _surface.InvalidateVisual();

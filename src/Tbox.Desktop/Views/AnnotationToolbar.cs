@@ -192,8 +192,8 @@ public sealed class AnnotationToolbar : Border
                     HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
                     Padding = default, Background = Brushes.Transparent, BorderThickness = default, Content = ring };
                 AutomationProperties.SetName(swatch, $"颜色 {color & 0xFFFFFF:X6}"); ToolTip.SetTip(swatch, $"颜色 #{color & 0xFFFFFF:X6}");
-                var hover = Brush.Parse(DesignTokens.TaskHover);
-                var pressed = Brush.Parse(DesignTokens.TaskBorder);
+                var hover = DesignTokens.Paint(DesignTokens.TaskHover);
+                var pressed = DesignTokens.Paint(DesignTokens.TaskBorder);
                 swatch.Resources["ToggleButtonBackgroundChecked"] = Brushes.Transparent;
                 swatch.Resources["ToggleButtonBackgroundPointerOver"] = swatch.Resources["ToggleButtonBackgroundCheckedPointerOver"] = hover;
                 swatch.Resources["ToggleButtonBackgroundPressed"] = swatch.Resources["ToggleButtonBackgroundCheckedPressed"] = pressed;
@@ -233,7 +233,7 @@ public sealed class AnnotationToolbar : Border
         _value.Text = $"{value:0} px";
         foreach (var (color, button, ring) in _swatches)
         {
-            ring.BorderBrush = color == _editor.Color ? Brushes.White : Brushes.Transparent;
+            ring.BorderBrush = color == _editor.Color ? Ui.ToolbarText : Brushes.Transparent;
             ((ToggleButton)button).IsChecked = color == _editor.Color;
         }
     }

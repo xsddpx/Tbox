@@ -68,6 +68,7 @@ internal static class SmokeTest
             await WriteResultAsync(directory, JsonSerializer.Serialize(new
             {
                 success = true, nativeOcr = true, pixelCrop = true, uiRendered = true, shelf = true, quickAccess = true,
+                inlineSettings = true, themeSwitching = true,
                 panels = Views.PanelSidebar.Panels(controller.SupportsQuickLook, controller.WindowTopmost is not null).Select(p => p.Title),
                 screenPermission = controller.Platform.HasScreenPermission, captureVerified, displayCount, recognizedText = ocr.Text,
                 recording, toolbar, modelServices, translation
@@ -114,7 +115,32 @@ internal static class SmokeTest
             .Any(image => image.IsEffectivelyVisible && image.Source is not null))
             throw new InvalidOperationException("图片缩放未显示导入的测试图片。");
         Open("设置");
-        if (!main.SettingsOpen) throw new InvalidOperationException("无法打开设置。");
+        if (!main.SettingsOpen || !main.Sidebar.IsEffectivelyEnabled ||
+            main.CurrentPageView.GetVisualDescendants().OfType<Views.ShortcutRecorder>().Count() != 1)
+            throw new InvalidOperationException("通用设置未在主窗口内打开。");
+
+        // The smoke profile is isolated from the installed user's preferences.
+        async Task Choose(string name, Avalonia.Styling.ThemeVariant theme)
+        {
+            var choice = main.CurrentPageView.GetVisualDescendants().OfType<Button>()
+                .Single(button => AutomationProperties.GetName(button) == name);
+            choice.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            for (var i = 0; i < 200 && main.ActualThemeVariant != theme; i++) await Task.Delay(25);
+            main.UpdateLayout();
+            if (main.ActualThemeVariant != theme || main.Sidebar.ActualThemeVariant != theme ||
+                AutomationProperties.GetItemStatus(choice) != "当前外观")
+                throw new InvalidOperationException("切换外观失败。");
+        }
+        await Choose("浅色", Avalonia.Styling.ThemeVariant.Light);
+        Render(main, Path.Combine(directory, "settings-light.png"));
+        Open("截图");
+        if (main.CurrentPage != MainPage.Capture || main.CurrentPageView.ActualThemeVariant != Avalonia.Styling.ThemeVariant.Light ||
+            main.CurrentPageView.GetVisualDescendants().OfType<Views.ShortcutRecorder>().Count() != 3)
+            throw new InvalidOperationException("无法从设置直接切到截图页修改三个快捷键。");
+        Open("图片缩放");
+        Open("设置");
+        await Choose("深色", Avalonia.Styling.ThemeVariant.Dark);
+        Render(main, Path.Combine(directory, "settings-dark.png"));
         main.CloseSettings();
         main.UpdateLayout();
         if (main.SettingsOpen || main.CurrentPage != MainPage.ImageResizer)

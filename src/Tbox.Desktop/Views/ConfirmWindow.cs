@@ -14,14 +14,14 @@ internal sealed class ConfirmWindow : Window
     {
         Ui.Configure(this, "Tbox", 400, 160);
         CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner; SizeToContent = SizeToContent.Height;
-        ShowInTaskbar = false; Background = Brush.Parse(DesignTokens.Surface);
+        ShowInTaskbar = false; Background = DesignTokens.Paint(DesignTokens.Surface);
         var action = destructive ? Ui.Destructive(confirm, () => Close(true)) : Ui.Primary(confirm, () => Close(true));
         var actions = Ui.Row(Ui.Button("返回", () => Close(false)), action);
         actions.HorizontalAlignment = HorizontalAlignment.Right; actions.Margin = new Thickness(0, 18, 0, 0);
         var body = new StackPanel { Margin = new Thickness(20, 20, 20, 16), Children =
         {
             new TextBlock { Text = title, FontSize = DesignTokens.SectionTitle, LineHeight = 22, FontWeight = FontWeight.SemiBold,
-                TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(DesignTokens.Text) }
+                TextWrapping = TextWrapping.Wrap, Foreground = DesignTokens.Paint(DesignTokens.Text) }
         } };
         if (detail is not null)
         {

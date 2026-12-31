@@ -4,7 +4,6 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Tbox.Desktop.Models;
 using static Tbox.Desktop.Views.ShelfUi;
@@ -28,7 +27,7 @@ internal sealed class ShelfBar : Window
         _controller = controller;
         Title = "Tbox · 浮动工具条";
         SystemDecorations = SystemDecorations.None;
-        RequestedThemeVariant = ThemeVariant.Dark;
+
         ShowInTaskbar = false; ShowActivated = false; Topmost = true; CanResize = false;
         SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual;

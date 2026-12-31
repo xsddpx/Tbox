@@ -22,6 +22,7 @@ internal sealed class LineIcon : Control
     private IBrush? _brush;
     public LineIcon(IconKind kind, bool accent = false, IBrush? brush = null)
     {
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
         Width = Height = 20; _accent = accent; _brush = brush;
         _filled = kind is IconKind.Play or IconKind.Stop or IconKind.Pause or IconKind.Favorite;
         _geometry = Geometry.Parse(kind switch
@@ -116,7 +117,7 @@ internal sealed class LineIcon : Control
     public override void Render(DrawingContext context)
     {
         var colors = DesignTokens.Palette;
-        var brush = _brush ?? Brush.Parse(_accent ? colors.Accent : colors.SecondaryText);
+        var brush = _brush ?? DesignTokens.Paint(_accent ? colors.Accent : colors.SecondaryText);
         using (context.PushTransform(Matrix.CreateScale(Bounds.Width / 24, Bounds.Height / 24)))
             context.DrawGeometry(_filled ? brush : null, new Pen(brush, 1.7, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), _geometry);
     }

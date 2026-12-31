@@ -4,7 +4,7 @@
 
 本功能是应用底座，本身不包含翻译业务、OCR 联动、聊天、MCP 或自主 Agent。现有 OCR 保持离线。工具依赖 `Tbox.Core.ModelServices.ITextModelService`，提交消息和可选模型引用，不接触密钥或提供商 HTTP 数据结构；用户后续新增的独立[翻译工具](translation.md)复用此接口。
 
-设置 → **模型服务** 可以维护多个连接。首版仅实现 **OpenAI 兼容 Chat Completions**，不将 Responses、Anthropic、Gemini 原生接口冒充为兼容协议；本机模型服务可使用其 OpenAI 兼容端点。API 地址应为基础地址（如 `https://api.example.com/v1`），页面显示实际 `/chat/completions` 请求地址。远程必须使用 HTTPS，本机回环地址可使用 HTTP。
+在「翻译 → 模型服务」或「截图 → 文字识别 → 模型服务」可以维护多个连接，两个入口使用同一份配置。首版仅实现 **OpenAI 兼容 Chat Completions**，不将 Responses、Anthropic、Gemini 原生接口冒充为兼容协议；本机模型服务可使用其 OpenAI 兼容端点。API 地址应为基础地址（如 `https://api.example.com/v1`），页面显示实际 `/chat/completions` 请求地址。远程必须使用 HTTPS，本机回环地址可使用 HTTP。
 
 模型服务采用“连接列表 → 添加/编辑子页”。列表显示连接、地址、当前配置的测试状态和模型数。添加/编辑页只收名称、基础地址、协议、密钥和模型目录，保存后停留在编辑页，可继续获取模型或测试。预设仅保留 OpenAI、DeepSeek、ZenMux，均按 OpenAI 兼容 Chat Completions 接入；Anthropic / Gemini 不提供，也不冒充兼容。新增连接默认选中 DeepSeek，地址与 `deepseek-chat` 预填（1.1.80 起改为 `deepseek-flash`）；自定义接口切换时清空未保存的名称、地址、密钥和模型。
 

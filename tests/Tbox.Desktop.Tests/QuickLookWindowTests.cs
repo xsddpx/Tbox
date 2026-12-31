@@ -258,6 +258,55 @@ public sealed class QuickLookWindowTests
     }
 
     [AvaloniaFact]
+    public async Task CodePreviewUpdatesThePaletteWithoutReloadingTheFileOrLosingSelection()
+    {
+        using var scope = await Scope.CreateAsync();
+        const string code = "class Preview { int count = 1; }";
+        var path = scope.File("Preview.cs", code);
+        scope.Source.Selection = new QuickLookSelection([path], true);
+        await scope.ActivateAsync();
+        var window = scope.Controller.QuickLookWindow!;
+        var editor = Assert.Single(window.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>());
+        editor.Select(6, 7);
+        async Task VerifyHighlightingAsync(bool light)
+        {
+            // TextMate assigns colours asynchronously. Check the rendered keyword, not just the editor background.
+            for (var i = 0; i < 100; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                var view = editor.TextArea.TextView;
+                if (view.VisualLinesValid && view.VisualLines.FirstOrDefault()?.Elements.FirstOrDefault()?
+                    .TextRunProperties.ForegroundBrush is Avalonia.Media.ISolidColorBrush brush &&
+                    brush.Color.B > brush.Color.R + 40 && (light ? brush.Color.G < 110 : brush.Color.G > 110)) return;
+                await Task.Delay(10);
+            }
+            Assert.Fail("Syntax highlighting did not follow the selected appearance.");
+        }
+        try
+        {
+            await scope.Controller.SetAppearanceAsync(true);
+            window.UpdateLayout();
+            Assert.Equal(Avalonia.Styling.ThemeVariant.Light, editor.ActualThemeVariant);
+            Assert.Equal(Avalonia.Media.Color.Parse(DesignTokens.LightPalette.Background),
+                Assert.IsAssignableFrom<Avalonia.Media.ISolidColorBrush>(editor.Background).Color);
+            Assert.Equal("Preview", editor.SelectedText);
+            Assert.Equal(code, editor.Text);
+            await VerifyHighlightingAsync(true);
+            TaskToolbarTests.Preview(window, "preferences-light-code");
+            Assert.Contains(editor.TextArea.TextView, window.GetVisualDescendants());
+            Assert.Contains(editor.TextArea.TextView.VisualLines, line => line.VisualLength > 0);
+            await scope.Controller.SetAppearanceAsync(false);
+            window.UpdateLayout();
+            await VerifyHighlightingAsync(false);
+            TaskToolbarTests.Preview(window, "preferences-dark-code");
+            Assert.Same(editor, Assert.Single(window.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>()));
+            Assert.Equal("Preview", editor.SelectedText);
+        }
+        finally { DesignTokens.Apply(false); }
+    }
+
+    [AvaloniaFact]
     public async Task TextFollowsTheSizeLimitAndWrapSetting()
     {
         using var scope = await Scope.CreateAsync();

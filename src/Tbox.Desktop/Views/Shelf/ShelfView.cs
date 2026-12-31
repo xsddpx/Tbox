@@ -135,6 +135,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
         ReleasePlayback();
         _refresh?.Cancel();
         _visible.Clear();
+        _shortcutLabels.Clear();
         Content = null;
         _editor = null;
         foreach (var preview in _loaded.Values) preview.Dispose();
@@ -154,6 +155,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             _loaded.Clear();
         }
         _loadedGrid = _display == Display.Grid;
+        _shortcutLabels.Clear();
         _visible.Clear();
         _editor = null;
         var dark = _private && _display is Display.Cards or Display.Grid or Display.Editor or Display.More or Display.Info;
@@ -186,7 +188,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             var next = FillPreviewsAsync(_visible.ToArray(), _refresh);
             PreviewReady = PreviewReady.IsCompleted ? next : Task.WhenAll(PreviewReady, next);
         }
-        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor && !_owner.SettingsOpen) editor.Focus(); }, DispatcherPriority.Loaded);
+        if (_editor is { } editor) Dispatcher.UIThread.Post(() => { if (editor == _editor && !_owner.SettingsOpen && !_owner.HasPanelDetail) editor.Focus(); }, DispatcherPriority.Loaded);
     }
 
     private async Task FillPreviewsAsync((ShelfItem Item, Image Image, TextBlock? Detail)[] cards, CancellationTokenSource source)
@@ -350,7 +352,7 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             grid.Background = Brush.Parse(DesignTokens.MediaCanvas);
             var preview = new Image { Stretch = front ? Stretch.Uniform : Stretch.UniformToFill };
             _visible.Add((item, preview, detail));
-            var icon = Glyph(item.CanConvert ? IconKind.Film : IconKind.Image, 34, Muted);
+            var icon = Glyph(item.CanConvert ? IconKind.Film : IconKind.Image, 34, Brush.Parse(DesignTokens.Hint));
             icon.HorizontalAlignment = HorizontalAlignment.Center;
             grid.Children.Add(icon);
             preview.PropertyChanged += (_, args) => { if (args.Property == Image.SourceProperty) icon.IsVisible = preview.Source is null; };
@@ -359,7 +361,8 @@ internal sealed partial class ShelfView : UserControl, IDisposable
             {
                 var badge = new ContentControl();
                 if (front) { _playBadge = badge; UpdatePlaybackBadge(); }
-                else badge.Content = Row(Glyph(IconKind.Play, 13), Label(item.Kind == ShelfKind.Animation ? "动图" : "视频", 11));
+                else badge.Content = Row(Glyph(IconKind.Play, 13, Brushes.White),
+                    Label(item.Kind == ShelfKind.Animation ? "动图" : "视频", 11, Brushes.White));
                 grid.Children.Add(new Border
                 {
                     Background = Brush.Parse("#B30D0D17"),

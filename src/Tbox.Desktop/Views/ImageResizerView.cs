@@ -24,11 +24,11 @@ internal sealed partial class ImageResizerView : UserControl
     private static readonly double[] PercentagePresets = [25, 50, 75, 100, 125, 150, 200];
     private static readonly int[] QualityValues = [75, 85, 90, 95, 100];
 
-    private static readonly IBrush RowBackground = Brush.Parse(DesignTokens.Raised);
-    private static readonly IBrush RowBorder = Brush.Parse(DesignTokens.Border);
-    private static readonly IBrush HintBrush = Brush.Parse(DesignTokens.Hint);
-    private static readonly IBrush ReadyBrush = Brush.Parse(DesignTokens.Ready);
-    private static readonly IBrush ErrorBrush = Brush.Parse(DesignTokens.Error);
+    private static readonly IBrush RowBackground = DesignTokens.Paint(DesignTokens.Raised);
+    private static readonly IBrush RowBorder = DesignTokens.Paint(DesignTokens.Border);
+    private static readonly IBrush HintBrush = DesignTokens.Paint(DesignTokens.Hint);
+    private static readonly IBrush ReadyBrush = DesignTokens.Paint(DesignTokens.Ready);
+    private static readonly IBrush ErrorBrush = DesignTokens.Paint(DesignTokens.Error);
 
     private readonly DesktopController _controller;
     private readonly AvaloniaList<ImageQueueItem> _items = [];
@@ -42,7 +42,7 @@ internal sealed partial class ImageResizerView : UserControl
     private readonly Control _empty, _workspace, _modes;
     private readonly StackPanel _emptyOptions = new(), _editorOptions = new(), _sizeOptions = new();
     private readonly TextBlock _emptyStatus = Ui.Description("");
-    private readonly Border _divider = new() { Height = 1, Background = Brush.Parse(DesignTokens.Hairline) };
+    private readonly Border _divider = new() { Height = 1, Background = DesignTokens.Paint(DesignTokens.Hairline) };
     private readonly Grid _shrinkRow;
     private readonly Grid _queueDock;
     private readonly Border _previewCanvas;
@@ -114,7 +114,7 @@ internal sealed partial class ImageResizerView : UserControl
         {
             Children =
             {
-                new Border { CornerRadius = new CornerRadius(13), Background = Brush.Parse(DesignTokens.Surface),
+                new Border { CornerRadius = new CornerRadius(13), Background = DesignTokens.Paint(DesignTokens.Surface),
                     Padding = new Thickness(16, 1), Margin = new Thickness(0, 7, 0, 0), Child = _emptyOptions },
                 _emptyStatus
             }
@@ -145,8 +145,8 @@ internal sealed partial class ImageResizerView : UserControl
         var leftCard = new Border
         {
             Padding = new Thickness(10),
-            Background = Brush.Parse(DesignTokens.Surface),
-            BorderBrush = Brush.Parse(DesignTokens.Border),
+            Background = DesignTokens.Paint(DesignTokens.Surface),
+            BorderBrush = DesignTokens.Paint(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             CornerRadius = new(DesignTokens.CardRadius),
             Child = _queueDock
@@ -194,7 +194,7 @@ internal sealed partial class ImageResizerView : UserControl
         _sizeOptions.Children.AddRange([_modes, _percentageSection, _dimensionsSection, _divider, _shrinkRow]);
         _onlyShrinkCheck.IsCheckedChanged += (_, _) => OnOptionsChanged();
 
-        var sectionDivider = new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline), Margin = new Thickness(0, 2) };
+        var sectionDivider = new Border { Height = 1, Background = DesignTokens.Paint(DesignTokens.Hairline), Margin = new Thickness(0, 2) };
 
         _formatCombo = StyledCombo(["原格式", "PNG", "JPEG", "WebP"], 0, "输出格式");
         _formatCombo.SelectionChanged += (_, _) => OnOptionsChanged();
@@ -228,8 +228,8 @@ internal sealed partial class ImageResizerView : UserControl
         _actionButton.IsEnabled = false;
         _actionButton.HorizontalAlignment = HorizontalAlignment.Stretch;
         _actionButton.HorizontalContentAlignment = HorizontalAlignment.Center;
-        _actionButton.Resources["ButtonBackgroundDisabled"] = Brush.Parse(DesignTokens.Disabled);
-        _actionButton.Resources["ButtonForegroundDisabled"] = Brush.Parse(DesignTokens.DisabledText);
+        _actionButton.Resources["ButtonBackgroundDisabled"] = DesignTokens.Paint(DesignTokens.Disabled);
+        _actionButton.Resources["ButtonForegroundDisabled"] = DesignTokens.Paint(DesignTokens.DisabledText);
         _actionButton.Classes.Remove("accent");
 
         var bottomDock = new StackPanel
@@ -266,10 +266,10 @@ internal sealed partial class ImageResizerView : UserControl
 
         var rightCard = new Border
         {
-            Background = Brush.Parse(DesignTokens.Surface),
+            Background = DesignTokens.Paint(DesignTokens.Surface),
             Padding = new Thickness(14),
             CornerRadius = new(DesignTokens.CardRadius),
-            BorderBrush = Brush.Parse(DesignTokens.Border),
+            BorderBrush = DesignTokens.Paint(DesignTokens.Border),
             BorderThickness = new Thickness(1),
             Child = settingsDock
         };

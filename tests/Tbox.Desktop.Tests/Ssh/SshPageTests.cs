@@ -361,6 +361,27 @@ public sealed class SshPageTests
     }
 
     [AvaloniaFact]
+    public void LocalSettingsStayInsideThePanelAndSurviveRemoteDeviceRefresh()
+    {
+        var state = SignedIn();
+        using var view = new Page(state);
+        view.Click("本机设置");
+        var alias = view.Find<TextBox>("SSH 别名");
+        Assert.Contains(alias.GetVisualAncestors(), parent => parent is SshPage);
+        Assert.DoesNotContain(alias.GetVisualAncestors(), parent => parent is OverlayLayer);
+        alias.Text = "my-draft";
+        view.Update(state with { Devices = [] });
+        Assert.Same(alias, view.Find<TextBox>("SSH 别名"));
+        Assert.Equal("my-draft", alias.Text);
+        view.Click("取消");
+        Assert.Empty(view.Requests);
+        view.Click("本机设置");
+        Assert.Equal(state.Local.Alias, view.Find<TextBox>("SSH 别名").Text);
+        view.Update(state with { SupportsReceive = false });
+        Assert.True(view.Find<Button>("本机设置").IsEnabled);
+    }
+
+    [AvaloniaFact]
     public void SettingsRejectDuplicateAliasesAndSaveTheOnlyAccountWithoutAnExtraPrompt()
     {
         using var view = new Page(SignedIn());

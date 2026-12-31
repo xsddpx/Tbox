@@ -16,7 +16,7 @@ internal sealed class ToolBanner : Border
     public ToolBanner(IconKind icon, string title, string detail, Control? action = null, Control? status = null)
     {
         Title = new TextBlock { Text = title, FontSize = DesignTokens.PageTitle, FontWeight = FontWeight.SemiBold,
-            Foreground = Brush.Parse(DesignTokens.Text), TextWrapping = TextWrapping.Wrap };
+            Foreground = DesignTokens.Paint(DesignTokens.Text), TextWrapping = TextWrapping.Wrap };
         Detail = Ui.Description(detail);
         Detail.TextWrapping = TextWrapping.Wrap;
         Detail.MaxLines = 3; Detail.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -25,7 +25,7 @@ internal sealed class ToolBanner : Border
         copy.Children.Add(Title); copy.Children.Add(Detail);
         var chip = Ui.IconChip(icon, ToolTone.Grey, 44, 24);
         chip.VerticalAlignment = VerticalAlignment.Center;
-        chip.Background = Brush.Parse(DesignTokens.Raised);
+        chip.Background = DesignTokens.Paint(DesignTokens.Raised);
         _layout = new Grid { Margin = new Thickness(18, 16), ColumnDefinitions = new("Auto,*,Auto"),
             RowDefinitions = new("Auto,Auto"), ColumnSpacing = 12, VerticalAlignment = VerticalAlignment.Center,
             Children = { chip, Ui.Column(copy, 1) } };
@@ -36,7 +36,7 @@ internal sealed class ToolBanner : Border
             _layout.Children.Add(Ui.Column(action, 2));
         }
         CornerRadius = new(14); ClipToBounds = true; MinHeight = 96;
-        Background = Brush.Parse(DesignTokens.Surface);
+        Background = DesignTokens.Paint(DesignTokens.Surface);
         Child = new Panel { Children = { new ShelfBackdrop { IsHitTestVisible = false, Opacity = .52 }, _layout } };
     }
 

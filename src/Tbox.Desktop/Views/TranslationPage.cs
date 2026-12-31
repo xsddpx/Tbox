@@ -90,7 +90,9 @@ internal sealed class TranslationPage : UserControl, IDisposable
         _footer.RowSpacing = 6;
         Content = new StackPanel { Spacing = 12, Children =
         {
-            heading, _banner, _choices, _editors, _footer, _destination, _status
+            new Grid { ColumnDefinitions = new("*,Auto"), Children = { heading,
+                Ui.Column(ShelfUi.Button("模型服务", IconKind.Model, configure, iconSize: 17), 1) } },
+            _banner, _choices, _editors, _footer, _destination, _status
         } };
         Source.PropertyChanged += (_, args) => { if (args.Property == TextBox.TextProperty && !_loading) Session.Invalidate(); };
         From.SelectionChanged += (_, _) => { if (!_loading) Session.Invalidate(); };
@@ -270,7 +272,7 @@ internal sealed class TranslationPage : UserControl, IDisposable
     private static Border Pane(string label, Control editor, Control trailing)
     {
         var title = new Grid { ColumnDefinitions = new("*,Auto"), Margin = new Thickness(10, 8, 10, 0), Children = { Ui.Description(label), Ui.Column(trailing, 1) } };
-        return new Border { Background = Brush.Parse(DesignTokens.Surface), BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
+        return new Border { Background = DesignTokens.Paint(DesignTokens.Surface), BorderBrush = DesignTokens.Paint(DesignTokens.Border), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), ClipToBounds = true,
             Child = new StackPanel { Children = { title, editor } } };
     }
     private static TextBlock ModelLabel(string? text) => new() { Text = text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis };

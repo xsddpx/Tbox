@@ -15,7 +15,7 @@ namespace Tbox.Desktop.Views;
 internal sealed class RecordingTrimBar : Control
 {
     private const double HandleWidth = 10, HeadSize = 16, Inset = 6, Snap = 8;
-    private static readonly IBrush Rail = Brush.Parse(DesignTokens.Border), Tip = Brush.Parse(DesignTokens.Surface), Muted = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush Rail = DesignTokens.Paint(DesignTokens.Border), Tip = DesignTokens.Paint(DesignTokens.Surface), Muted = DesignTokens.Paint(DesignTokens.Hint);
     internal Func<TimeSpan, IImage?>? ThumbnailAt { get; set; }
     private IReadOnlyList<TimeSpan> _frameTimes = [];
     internal IReadOnlyList<TimeSpan> FrameTimes
@@ -38,6 +38,7 @@ internal sealed class RecordingTrimBar : Control
 
     public RecordingTrimBar()
     {
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
         Height = 54; MinWidth = 100; Focusable = true; Cursor = new Cursor(StandardCursorType.Hand); ClipToBounds = false;
         AutomationProperties.SetName(this, "播放进度与导出范围");
     }
@@ -100,13 +101,13 @@ internal sealed class RecordingTrimBar : Control
             Label(context, (i + 1).ToString("00"), X(_ticks[i]), rail.Bottom + 2, i == _hot ? red : Muted, 10, null);
         DrawHandle(context, red, rail, start);
         DrawHandle(context, red, rail, end);
-        context.FillRectangle(Brushes.White, new Rect(head - 2, 0, 4, rail.Bottom + 2), 2);
+        context.FillRectangle(Ui.ToolbarText, new Rect(head - 2, 0, 4, rail.Bottom + 2), 2);
         context.FillRectangle(Tip, new Rect(head - 1, 0, 2, rail.Bottom + 2), 1);
         context.FillRectangle(Tip, new Rect(head - 3, 0, 6, 5), 2);
         if (_drag is Part.Start or Part.End)
         {
             var at = _drag == Part.Start ? _range.Start : _range.End;
-            Label(context, FormatPrecise(at), X(at), 0, Brushes.White, 11, Tip, Bounds.Width);
+            Label(context, FormatPrecise(at), X(at), 0, Ui.ToolbarText, 11, Tip, Bounds.Width);
         }
     }
 

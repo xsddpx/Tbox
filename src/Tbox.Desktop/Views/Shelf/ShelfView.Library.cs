@@ -93,7 +93,7 @@ internal sealed partial class ShelfView
                     () => { Toggle(item.Id); Draw(); }, false, primary: active);
                 check.HorizontalAlignment = HorizontalAlignment.Right; check.VerticalAlignment = VerticalAlignment.Top;
                 check.Margin = new Thickness(5); check.MinWidth = check.MinHeight = 28; check.Padding = new Thickness(4);
-                check.Background = active ? Lime : Brush.Parse("#D0202029");
+                check.Background = active ? DesignTokens.Fill : Brush.Parse("#D0202029");
                 tile.Children.Add(check);
                 card.AddHandler(PointerPressedEvent, (_, e) =>
                 {
@@ -289,16 +289,29 @@ internal sealed partial class ShelfView
         };
     }
 
+    private readonly Dictionary<HotkeyAction, TextBlock> _shortcutLabels = [];
+
+    // A shortcut can change while the shelf is behind general preferences.
+    // Update the key caps in place to keep the focused link and its scroll position.
+    internal void RefreshShortcutLabels()
+    {
+        foreach (var (action, label) in _shortcutLabels) label.Text = ShortcutLabels.Label(action);
+    }
+
     private Control Shortcuts()
     {
         var command = ShortcutLabels.Command;
         var rows = new List<Control>();
         void Shortcut(string label, string keys, HotkeyAction? shortcut = null)
         {
-            var content = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Label(label), At(KeyCap(keys), column: 1) } };
+            var cap = KeyCap(keys);
+            var content = new Grid { ColumnDefinitions = new("*,Auto"), Children = { Label(label), At(cap, column: 1) } };
             if (shortcut is { } target)
+            {
+                _shortcutLabels[target] = (TextBlock)cap.Child!;
                 rows.Add(new SurfaceButton("设置" + label, () => _owner.ShowShortcut(target))
                 { Content = content, Background = ShelfUi.Panel, CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 5) });
+            }
             else rows.Add(new Border { Padding = new Thickness(12, 5), Child = content });
         }
         Shortcut("切换素材", "←    →");

@@ -86,7 +86,7 @@ internal sealed partial class ShelfView
         if (items.Count == 0 || items.Any(item => !item.CanResize)) return;
         var paths = new List<string>();
         foreach (var item in items) paths.Add(await PathForTransferAsync(item));
-        if (_disposed || _private || !_owner.IsVisible || _owner.SettingsOpen || _owner.CurrentPage != MainPage.Shelf) return;
+        if (_disposed || _private || !_owner.IsVisible || _owner.SettingsOpen || _owner.HasPanelDetail || _owner.CurrentPage != MainPage.Shelf) return;
         _owner.Navigate(MainPage.ImageResizer);
         await _owner.ImageResizer.AddPathsAsync(paths, fromShelf: true);
     }

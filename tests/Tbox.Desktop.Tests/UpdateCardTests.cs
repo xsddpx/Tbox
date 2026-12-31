@@ -35,6 +35,29 @@ public sealed class UpdateCardTests
         card.Release(); window.Close(); controller.Main.Close();
     }
 
+    [AvaloniaFact]
+    public void VersionAndFeedbackFitAlongsideUpdateActionsInTheNarrowPanel()
+    {
+        using var controller = new DesktopController(new FakePlatform(), new ClassicDesktopStyleApplicationLifetime());
+        controller.Main = new MainWindow(controller);
+        var card = new UpdateCard(controller, new GitHubUpdateClient(new AvailableRelease()), feedback: () => { });
+        var window = new Window { Content = card, Width = 490, Height = 110, Background = DesignTokens.Paint(DesignTokens.Canvas) };
+        try
+        {
+            window.Show(); window.UpdateLayout();
+            var check = Assert.Single(card.GetVisualDescendants().OfType<Button>(), b => Equals(b.Content, "检查更新"));
+            Click(check);
+            window.UpdateLayout();
+            TaskToolbarTests.Preview(window, "preferences-update-narrow");
+            Assert.True(card.UpdateAvailable);
+            foreach (var label in new[] { "下载并安装", "更新内容", "反馈问题" })
+                Assert.Contains(card.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == label);
+            var title = Assert.Single(card.GetVisualDescendants().OfType<TextBlock>(), t => t.Text?.StartsWith("Tbox ") == true);
+            Assert.True(title.Bounds.Width >= 90);
+        }
+        finally { window.Close(); card.Release(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(false)]
     [InlineData(true)]

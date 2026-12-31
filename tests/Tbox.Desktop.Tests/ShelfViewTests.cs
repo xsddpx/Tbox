@@ -406,7 +406,7 @@ public sealed partial class ShelfViewTests
         TaskToolbarTests.Preview(main, "shelf-grid");
         ClickAt(main, Find(main.Sidebar, "设置"));
         TaskToolbarTests.Preview(main, "shelf-settings");
-        KeyDown(Find(main, "关闭设置"), Key.Escape); Layout(main);
+        KeyDown(Find(main, "深色"), Key.Escape); Layout(main);
         Assert.True(Find(main, "缩放 2 张").IsEnabled);
         ClickAt(main, Find(main.Sidebar, "图片缩放"));
         ClickAt(main, Find(main.Sidebar, "暂存台"));

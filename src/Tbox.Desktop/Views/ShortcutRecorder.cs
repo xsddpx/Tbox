@@ -15,7 +15,7 @@ internal sealed class ShortcutRecorder : Button
     private readonly DesktopController _controller;
     private readonly HotkeyAction _action;
     private readonly StackPanel _caps = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _prompt = new() { FontSize = DesignTokens.Caption, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse(DesignTokens.Accent) };
+    private readonly TextBlock _prompt = new() { FontSize = DesignTokens.Caption, VerticalAlignment = VerticalAlignment.Center, Foreground = DesignTokens.Paint(DesignTokens.Accent) };
     private bool _saving;
 
     public bool IsRecording { get; private set; }
@@ -52,8 +52,8 @@ internal sealed class ShortcutRecorder : Button
         }
         _caps.IsVisible = !IsRecording; _prompt.IsVisible = IsRecording;
         _prompt.Text = "按下组合键…";
-        // Idle uses the theme's secondary-button outline; recording shows an amethyst one.
-        if (IsRecording) { BorderBrush = Brush.Parse(DesignTokens.Accent); BorderThickness = new Thickness(1.5); }
+        // Keep the armed shortcut visible even when focus came from the pointer.
+        if (IsRecording) { BorderBrush = DesignTokens.Paint(DesignTokens.Accent); BorderThickness = new Thickness(1.5); }
         else { ClearValue(BorderBrushProperty); ClearValue(BorderThicknessProperty); }
     }
 
@@ -129,10 +129,14 @@ internal sealed class ShortcutRow : SettingsLine
     private string? _error;
     public ShortcutRecorder Recorder { get; }
 
-    private static bool InBanner(HotkeyAction action) => action is HotkeyAction.Folder or HotkeyAction.WindowTopmost or HotkeyAction.QuickLook;
-
     public ShortcutRow(DesktopController controller, HotkeyAction action)
-        : base(action == HotkeyAction.Capture ? "快捷键" : ShortcutPolicy.Name(action) + "快捷键", "", stacked: InBanner(action))
+        : base(action switch
+        {
+            HotkeyAction.Capture => "区域截图",
+            HotkeyAction.Folder => "跳转到首个推荐目录",
+            HotkeyAction.QuickLook => "打开速览",
+            _ => ShortcutPolicy.Name(action)
+        }, "")
     {
         _controller = controller; _action = action;
         Recorder = new ShortcutRecorder(controller, action);
@@ -154,7 +158,7 @@ internal sealed class ShortcutRow : SettingsLine
             HotkeyAction.OpenMain => true,
             _ => _controller.Settings.ScreenPasteEnabled
         };
-        if (InBanner(_action)) IsEnabled = enabled;
+        IsEnabled = enabled;
         if (_action == HotkeyAction.Folder && !enabled) _error = null;
         _reset.IsVisible = !_controller.IsDefaultShortcut(_action) && !Recorder.IsRecording;
         if (Recorder.IsRecording) { SetDescription("按 Esc 取消"); return; }
@@ -170,15 +174,6 @@ internal sealed class ShortcutRow : SettingsLine
             SetDescription("此组合由系统处理；可开启下方接管选项或改绑");
             return;
         }
-        SetDescription(InBanner(_action) ? "" : _action switch
-        {
-            HotkeyAction.Capture => "",
-            HotkeyAction.Pin => "把剪贴板里的图片或文字贴到屏幕",
-            HotkeyAction.Toggle => "隐藏或重新显示所有贴图",
-            HotkeyAction.OpenMain => "从其他应用呼出 Tbox",
-            HotkeyAction.QuickLook => "自定义激活此模块的快捷键",
-            HotkeyAction.WindowTopmost => "对当前窗口按一次置顶，再按一次解除",
-            _ => "只在打开 / 保存对话框里生效"
-        });
+        SetDescription(_action == HotkeyAction.OpenMain ? "从其他应用呼出 Tbox" : "");
     }
 }

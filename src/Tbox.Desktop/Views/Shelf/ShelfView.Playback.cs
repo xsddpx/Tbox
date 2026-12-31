@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
@@ -27,8 +28,8 @@ internal sealed partial class ShelfView
     {
         if (_playBadge is null) return;
         _playBadge.Content = IsPlaying
-            ? Row(Glyph(IconKind.Pause, 13), Label("暂停", 11))
-            : Row(Glyph(IconKind.Play, 13), Label("播放", 11));
+            ? Row(Glyph(IconKind.Pause, 13, Brushes.White), Label("暂停", 11, Brushes.White))
+            : Row(Glyph(IconKind.Play, 13, Brushes.White), Label("播放", 11, Brushes.White));
     }
 
     private void TogglePlayback()
@@ -40,7 +41,7 @@ internal sealed partial class ShelfView
 
     internal void RefreshPlayback()
     {
-        if (!Active || _private || _display != Display.Cards || !_owner.IsActive || _owner.SettingsOpen ||
+        if (!Active || _private || _display != Display.Cards || !_owner.IsActive || _owner.SettingsOpen || _owner.HasPanelDetail ||
             _owner.WindowState == WindowState.Minimized || Session.Current is not { CanConvert: true } item)
         {
             PausePlayback();

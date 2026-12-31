@@ -14,8 +14,8 @@ namespace Tbox.Desktop.Views;
 internal sealed class ModelOrderList : StackPanel
 {
     private const double RowHeight = 38;
-    private static readonly IBrush Divider = Brush.Parse(DesignTokens.Hairline);
-    private static readonly IBrush Accent = Brush.Parse(DesignTokens.Accent);
+    private static readonly IBrush Divider = DesignTokens.Paint(DesignTokens.Hairline);
+    private static readonly IBrush Accent = DesignTokens.Paint(DesignTokens.Accent);
     private readonly StackPanel _rows = new();
     private readonly TextBlock _hint = Ui.Description("上下拖动调整顺序");
     private readonly TextBlock _error = Ui.Description("");

@@ -1142,6 +1142,9 @@ public sealed class DesktopController : IDisposable
         finally { _moduleChanges.Release(); Main.Refresh(); }
     }
 
+    internal Task SetAppearanceAsync(bool light) =>
+        UpdateSettingsAsync(settings => settings with { AppTheme = light ? "light" : "dark" });
+
     internal Task SetShelfPrivacyAsync(bool enabled) =>
         UpdateSettingsAsync(settings => settings with { ShelfPrivate = enabled });
 

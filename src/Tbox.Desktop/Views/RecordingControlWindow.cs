@@ -5,7 +5,6 @@ using Avalonia.Controls.Shapes;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Styling;
 using Avalonia.Threading;
 using Tbox.Core;
 using Tbox.Desktop.Models;
@@ -112,7 +111,7 @@ internal sealed class RecordingControlWindow : Window
     private static void ConfigureFloating(Window window)
     {
         window.SystemDecorations = SystemDecorations.None; window.CanResize = false;
-        window.ShowInTaskbar = false; window.Topmost = true; window.RequestedThemeVariant = ThemeVariant.Dark;
+        window.ShowInTaskbar = false; window.Topmost = true;
         window.Background = Brushes.Transparent; window.TransparencyLevelHint = [WindowTransparencyLevel.Transparent];
     }
 

@@ -37,7 +37,7 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
         if (_disposed || cancellationToken.IsCancellationRequested) return;
         var editor = new TextEditor
         {
-            IsReadOnly = true, ShowLineNumbers = true, Background = Brush.Parse(DesignTokens.Canvas), Foreground = Brush.Parse(DesignTokens.Text),
+            IsReadOnly = true, ShowLineNumbers = true, Background = DesignTokens.Paint(DesignTokens.Canvas), Foreground = DesignTokens.Paint(DesignTokens.Text),
             FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI, monospace"),
             FontSize = QuickLookPolicy.ClampFontSize(settings.TextFontSize), WordWrap = settings.WrapText,
             HorizontalScrollBarVisibility = settings.WrapText ? Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled : Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -45,6 +45,8 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
         };
         editor.TextArea.TextView.Options.EnableHyperlinks = false;
         editor.TextArea.Caret.CaretBrush = Brushes.Transparent;
+        editor.TextArea.SelectionBrush = DesignTokens.Paint(DesignTokens.ActiveSurface);
+        editor.TextArea.SelectionForeground = DesignTokens.Paint(DesignTokens.Text);
         editor.Document = new AvaloniaEdit.Document.TextDocument(text);
         var scope = Scope(Path);
         if (scope is not null)
@@ -53,18 +55,30 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
             {
                 _textMate = editor.InstallTextMate(Grammars);
                 _textMate.SetGrammar(scope);
+                void UpdateHighlighting()
+                {
+                    if (_disposed || _textMate is null) return;
+                    var light = editor.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Light;
+                    _textMate.SetTheme(Grammars.LoadTheme(light ? ThemeName.LightPlus : ThemeName.DarkPlus));
+                    editor.Background = DesignTokens.Paint(DesignTokens.Canvas);
+                    editor.Foreground = DesignTokens.Paint(DesignTokens.Text);
+                    editor.LineNumbersForeground = DesignTokens.Paint(DesignTokens.Hint);
+                    editor.TextArea.TextView.Redraw();
+                }
+                UpdateHighlighting();
+                editor.ActualThemeVariantChanged += (_, _) => UpdateHighlighting();
             }
             catch (Exception error) when (error is not OperationCanceledException) { Platform.AppLog.Write("QuickLook grammar: " + error.GetType().Name); }
         }
         var status = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Margin = new Thickness(12, 6), Children =
         {
-            Label(encoding, 12, Brush.Parse(DesignTokens.Hint)),
-            Label($"{editor.Document.LineCount:N0} 行", 12, Brush.Parse(DesignTokens.Hint))
+            Label(encoding, 12, DesignTokens.Paint(DesignTokens.Hint)),
+            Label($"{editor.Document.LineCount:N0} 行", 12, DesignTokens.Paint(DesignTokens.Hint))
         } };
-        if (truncated) status.Children.Add(Label($"文件超过 {QuickLookPolicy.ReadableSize(maxBytes, false)}，只显示开头部分", 12, Brush.Parse(DesignTokens.Attention)));
-        var bar = new Border { BorderBrush = Brush.Parse(DesignTokens.Hairline), BorderThickness = new Thickness(0, 1, 0, 0), Child = status };
+        if (truncated) status.Children.Add(Label($"文件超过 {QuickLookPolicy.ReadableSize(maxBytes, false)}，只显示开头部分", 12, DesignTokens.Paint(DesignTokens.Attention)));
+        var bar = new Border { BorderBrush = DesignTokens.Paint(DesignTokens.Hairline), BorderThickness = new Thickness(0, 1, 0, 0), Child = status };
         DockPanel.SetDock(bar, Dock.Bottom);
-        View = new DockPanel { Background = Brush.Parse(DesignTokens.Canvas), Children = { bar, editor } };
+        View = new DockPanel { Background = DesignTokens.Paint(DesignTokens.Canvas), Children = { bar, editor } };
     }
 
     // TextMate grammars are chosen by extension; files named Dockerfile or Makefile have none.
@@ -87,7 +101,7 @@ internal sealed class QuickLookText(string path, QuickLookContext context) : Qui
 internal sealed class QuickLookMarkdown(string path, QuickLookContext context) : QuickLookPreview(path, context)
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder().UsePipeTables().UseTaskLists().UseAutoLinks().UseEmphasisExtras().Build();
-    private static readonly IBrush Text = Brush.Parse(DesignTokens.Text), Muted = Brush.Parse(DesignTokens.Hint), Line = Brush.Parse(DesignTokens.Hairline), CodeBack = Brush.Parse(DesignTokens.Raised), Link = Brush.Parse(DesignTokens.Accent);
+    private static readonly IBrush Text = DesignTokens.Paint(DesignTokens.Text), Muted = DesignTokens.Paint(DesignTokens.Hint), Line = DesignTokens.Paint(DesignTokens.Hairline), CodeBack = DesignTokens.Paint(DesignTokens.Raised), Link = DesignTokens.Paint(DesignTokens.Accent);
     private static readonly FontFamily Mono = new("Cascadia Mono, Consolas, Microsoft YaHei UI, monospace");
     private readonly List<Bitmap> _images = [];
     private Dictionary<string, Bitmap> _decodedImages = new(StringComparer.OrdinalIgnoreCase);
@@ -118,7 +132,7 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
         foreach (var bitmap in _decodedImages.Values)
             if (!_images.Contains(bitmap)) bitmap.Dispose();
         _decodedImages.Clear();
-        View = new ScrollViewer { Background = Brush.Parse(DesignTokens.Canvas), Focusable = true, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        View = new ScrollViewer { Background = DesignTokens.Paint(DesignTokens.Canvas), Focusable = true, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             Content = body };
     }
 
@@ -258,7 +272,7 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
                 var border = new Border
                 {
                     BorderBrush = Line, BorderThickness = new Thickness(cellIndex == 0 ? 1 : 0, rowIndex == 0 ? 1 : 0, 1, 1), Padding = new Thickness(13, 6),
-                    Background = rowIndex % 2 == 0 || row.IsHeader ? Brush.Parse(DesignTokens.Canvas) : CodeBack, Child = content
+                    Background = rowIndex % 2 == 0 || row.IsHeader ? DesignTokens.Paint(DesignTokens.Canvas) : CodeBack, Child = content
                 };
                 Grid.SetRow(border, rowIndex); Grid.SetColumn(border, cellIndex);
                 grid.Children.Add(border);
@@ -327,8 +341,8 @@ internal sealed class QuickLookMarkdown(string path, QuickLookContext context) :
 
     private static Control Note(string text) => new Border
     {
-        Background = Brush.Parse(DesignTokens.WarningSurface), BorderBrush = Brush.Parse(DesignTokens.WarningBorder), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-        Padding = new Thickness(12, 8), Child = Label(text, 13, Brush.Parse(DesignTokens.Attention))
+        Background = DesignTokens.Paint(DesignTokens.WarningSurface), BorderBrush = DesignTokens.Paint(DesignTokens.WarningBorder), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+        Padding = new Thickness(12, 8), Child = Label(text, 13, DesignTokens.Paint(DesignTokens.Attention))
     };
 
     public override void Dispose()
@@ -458,9 +472,9 @@ internal sealed class QuickLookSvg(string path, QuickLookContext context) : Quic
     {
         var tile = new DrawingGroup { Children =
         {
-            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Canvas), Geometry = new RectangleGeometry(new Rect(0, 0, 16, 16)) },
-            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(0, 0, 8, 8)) },
-            new GeometryDrawing { Brush = Brush.Parse(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(8, 8, 8, 8)) }
+            new GeometryDrawing { Brush = DesignTokens.Paint(DesignTokens.Canvas), Geometry = new RectangleGeometry(new Rect(0, 0, 16, 16)) },
+            new GeometryDrawing { Brush = DesignTokens.Paint(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(0, 0, 8, 8)) },
+            new GeometryDrawing { Brush = DesignTokens.Paint(DesignTokens.Raised), Geometry = new RectangleGeometry(new Rect(8, 8, 8, 8)) }
         } };
         return new DrawingBrush(tile) { TileMode = TileMode.Tile, DestinationRect = new RelativeRect(0, 0, 16, 16, RelativeUnit.Absolute) };
     }
@@ -525,7 +539,7 @@ internal sealed class QuickLookShellHandler(string path, QuickLookContext contex
 // Excel the first sheet as a grid, PowerPoint the text of each slide.
 internal sealed class QuickLookOfficeView(string path, QuickLookContext context) : QuickLookPreview(path, context)
 {
-    private static readonly IBrush Text = Brush.Parse(DesignTokens.Text), Muted = Brush.Parse(DesignTokens.Hint), Line = Brush.Parse(DesignTokens.Hairline), Header = Brush.Parse(DesignTokens.Raised);
+    private static readonly IBrush Text = DesignTokens.Paint(DesignTokens.Text), Muted = DesignTokens.Paint(DesignTokens.Hint), Line = DesignTokens.Paint(DesignTokens.Hairline), Header = DesignTokens.Paint(DesignTokens.Raised);
     private Bitmap? _thumbnail;
     private bool _disposed;
 
@@ -558,22 +572,22 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
                 for (var index = 0; index < office.Slides.Count; index++) body.Children.Add(Slide(index + 1, office.Slides[index]));
                 break;
         }
-        if (office.Truncated) body.Children.Add(Label("内容较多，只显示前一部分。", 13, Brush.Parse(DesignTokens.Attention)));
+        if (office.Truncated) body.Children.Add(Label("内容较多，只显示前一部分。", 13, DesignTokens.Paint(DesignTokens.Attention)));
         if (office.Paragraphs.Count == 0 && office.Rows.Count == 0 && office.Slides.All(slide => slide.Count == 0))
             body.Children.Add(Label("文件中没有可显示的文字。", 14, Muted));
-        View = new ScrollViewer { Background = Brush.Parse(DesignTokens.Canvas), Focusable = true, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Content = body };
+        View = new ScrollViewer { Background = DesignTokens.Paint(DesignTokens.Canvas), Focusable = true, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, Content = body };
     }
 
     // States plainly that this is a text extract, so missing layout is not mistaken for a broken file.
     private static Control Banner(QuickLookOffice office) => new Border
     {
-        Background = Brush.Parse(DesignTokens.ActiveSurface), BorderBrush = Brush.Parse(DesignTokens.Accent), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8),
+        Background = DesignTokens.Paint(DesignTokens.ActiveSurface), BorderBrush = DesignTokens.Paint(DesignTokens.Accent), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 8),
         Child = Label(office.Kind switch
         {
             QuickLookOfficeKind.Word => "未安装 Office 预览，以下是文档中的文字，排版与原文件不同。",
             QuickLookOfficeKind.Excel => "未安装 Office 预览，以下是第一个工作表的数据，格式和公式不显示。",
             _ => "未安装 Office 预览，以下是每张幻灯片中的文字，图片和版式不显示。"
-        }, 13, Brush.Parse(DesignTokens.Text))
+        }, 13, DesignTokens.Paint(DesignTokens.Text))
     };
 
     private const int MaximumRenderedExcelRows = 250;
@@ -592,7 +606,7 @@ internal sealed class QuickLookOfficeView(string path, QuickLookContext context)
             var border = new Border
             {
                 BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(8, 4), MinWidth = header && row == 0 && column > 0 ? 64 : 0,
-                Background = header ? Header : Brush.Parse(DesignTokens.Canvas),
+                Background = header ? Header : DesignTokens.Paint(DesignTokens.Canvas),
                 Child = text.Length == 0 && !header ? null : new TextBlock { Text = text, FontSize = 13, Foreground = header ? Muted : Text, MaxWidth = 320, TextTrimming = TextTrimming.CharacterEllipsis,
                     HorizontalAlignment = header ? HorizontalAlignment.Center : HorizontalAlignment.Left }
             };

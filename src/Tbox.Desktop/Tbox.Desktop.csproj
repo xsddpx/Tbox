@@ -9,9 +9,9 @@
     <Platform Condition="'$(TboxWindows)' == 'true' and ('$(Platform)' == '' or '$(Platform)' == 'AnyCPU')">x64</Platform>
     <PlatformTarget Condition="'$(TboxWindows)' == 'true'">$(Platform)</PlatformTarget>
     <TboxSshOrigin Condition="'$(TboxSshOrigin)' == ''">https://tbox.xsddpx.com</TboxSshOrigin>
-    <Version>1.1.227</Version>
-    <AssemblyVersion>1.1.227.0</AssemblyVersion>
-    <FileVersion>1.1.227.0</FileVersion>
+    <Version>1.1.228</Version>
+    <AssemblyVersion>1.1.228.0</AssemblyVersion>
+    <FileVersion>1.1.228.0</FileVersion>
     <TboxWindowsFfmpegRoot>$(MSBuildThisFileDirectory)../../TEMP/media-runtime/windows</TboxWindowsFfmpegRoot>
     <ApplicationIcon Condition="'$(TboxWindows)' == 'true'">Assets/Tbox.ico</ApplicationIcon>
     <ApplicationManifest Condition="'$(TboxWindows)' == 'true'">Platform/windows/app.manifest</ApplicationManifest>
