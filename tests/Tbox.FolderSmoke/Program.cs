@@ -146,11 +146,33 @@ internal static class Program
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             var clock = Stopwatch.StartNew();
             var shortcut = Tbox.Core.ShortcutPolicy.Default(Tbox.Core.HotkeyAction.Folder, false);
-            FolderNavigationResult result;
-            if (barOwner is not null)
+            // Model a just-opened browser picker before the user clicks. Passive
+            // discovery and recommendations must leave both focus and text alone.
+            FolderDialogTarget? candidate = null;
+            if (hasFileName)
             {
-                var candidate = await navigation.FindDialogAsync(null, 0, timeout.Token);
-                if (candidate?.Id != dialog.ToInt64()) throw new InvalidOperationException("The native save dialog was not recognized.");
+                var before = FocusedControl(dialog);
+                using (var interrupted = new CancellationTokenSource())
+                {
+                    var pending = navigation.FindDialogAsync(null, 0, interrupted.Token);
+                    interrupted.Cancel();
+                    try
+                    {
+                        if (await pending is not null) throw new InvalidOperationException("A cancelled picker observation produced a target.");
+                    }
+                    catch (OperationCanceledException) when (interrupted.IsCancellationRequested) { }
+                }
+                candidate = await navigation.FindDialogAsync(null, 0, timeout.Token);
+                if (candidate?.Id != dialog.ToInt64()) throw new InvalidOperationException("The native file dialog was not recognized.");
+                var opened = await navigation.GetOpenFoldersAsync(timeout.Token);
+                if (opened.Count == 0 || !SamePath(opened[0], target))
+                    throw new InvalidOperationException("The picker did not retain the last open Explorer folder.");
+                if (GetForegroundWindow() != dialog || before == 0 || FocusedControl(dialog) != before || !HasFileName(dialog))
+                    throw new InvalidOperationException("Passive observation changed the picker focus or file name.");
+            }
+            FolderNavigationResult result;
+            if (barOwner is not null && candidate is not null)
+            {
                 result = await JumpOnOwnerAsync(barOwner, async () =>
                 {
                     using var bar = new Forms.Form { Text = "Folder bar focus fixture", ShowInTaskbar = false };
@@ -222,6 +244,12 @@ internal static class Program
                     new PropertyCondition(ValuePattern.ValueProperty, "TBOX_FILENAME_UNCHANGED"))) is not null;
         }
         catch (Exception error) when (error is ElementNotAvailableException or InvalidOperationException or COMException) { return false; }
+    }
+
+    private static nint FocusedControl(nint dialog)
+    {
+        var info = new NativeMethods.GuiThreadInfo { size = Marshal.SizeOf<NativeMethods.GuiThreadInfo>() };
+        return NativeMethods.GetGUIThreadInfo(GetWindowThreadProcessId(dialog, out _), ref info) ? info.focusWindow : 0;
     }
 
     private static bool HasMarker(nint dialog, string marker)

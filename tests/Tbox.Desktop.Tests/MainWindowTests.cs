@@ -240,8 +240,43 @@ public sealed class MainWindowTests
         Assert.Equal(reads, navigation.GeometryReads);
     }
 
+    [AvaloniaFact]
+    public async Task FolderBarIgnoresInactiveClicksAndCancelsTheJumpWhenItsDialogCloses()
+    {
+        using var scope = new Scope(new FakePlatform());
+        using var navigation = new ObservedDialog { Opened = [Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)] };
+        using var session = new FolderJumpBarSession(scope.Controller, navigation, CancellationToken.None);
+        session.Sync();
+        await session.CheckAsync();
+        var bar = Assert.Single(scope.Lifetime.Windows.OfType<FolderJumpBarWindow>());
+        Assert.False(bar.IsActive);
+        var entry = Assert.Single(bar.GetVisualDescendants().OfType<Button>(),
+            button => AutomationProperties.GetName(button) == bar.RecommendedPath);
+        entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(0, navigation.Jumps);
+
+        var jump = session.TryJumpAsync(ShortcutPolicy.Default(HotkeyAction.Folder, false));
+        Assert.Equal(1, navigation.Jumps);
+        Assert.False(jump.IsCompleted);
+        var next = navigation.Target! with { Id = 2 };
+        navigation.Target = null;
+        navigation.Notify!(FolderDialogChange.Closed);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(await jump.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.True(navigation.JumpToken.IsCancellationRequested);
+        navigation.Target = next;
+        await session.CheckAsync();
+        var replacement = Assert.Single(scope.Lifetime.Windows.OfType<FolderJumpBarWindow>());
+        Assert.NotSame(bar, replacement);
+        entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal(1, navigation.Jumps);
+    }
+
     private sealed class ObservedDialog : IFolderNavigation
     {
+        public IReadOnlyList<string> Opened { get; init; } = [];
+        public int Jumps { get; private set; }
+        public CancellationToken JumpToken { get; private set; }
         public FolderDialogTarget? Target { get; set; } = new(1, new(200, 80, 840, 500), new(0, 0, 1600, 1000), 1);
         public Action<FolderDialogChange>? Notify { get; private set; }
         public int GeometryReads { get; private set; }
@@ -266,14 +301,19 @@ public sealed class MainWindowTests
             FirstGeometryRead.TrySetResult();
             return Target;
         }
-        public Task<IReadOnlyList<string>> GetOpenFoldersAsync(CancellationToken token) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+        public Task<IReadOnlyList<string>> GetOpenFoldersAsync(CancellationToken token) => Task.FromResult(Opened);
         public Task<IReadOnlyList<string>> SearchFoldersAsync(string query, CancellationToken token) =>
             Task.FromResult<IReadOnlyList<string>>([]);
         public Task<bool> RestoreDialogAsync(long target, nint activeBar, CancellationToken token) => Task.FromResult(false);
         public Task<FolderNavigationResult> JumpAsync(Shortcut shortcut, CancellationToken token) => throw new NotSupportedException();
-        public Task<FolderNavigationResult> JumpToAsync(long target, nint activeBar, string path, Shortcut? shortcut,
-            CancellationToken token) => throw new NotSupportedException();
+        public async Task<FolderNavigationResult> JumpToAsync(long target, nint activeBar, string path, Shortcut? shortcut,
+            CancellationToken token)
+        {
+            Jumps++;
+            JumpToken = token;
+            await Task.Delay(Timeout.Infinite, token);
+            return new(true);
+        }
         public void Dispose() => Notify = null;
     }
 

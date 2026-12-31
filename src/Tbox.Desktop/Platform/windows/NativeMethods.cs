@@ -45,6 +45,7 @@ internal static partial class NativeMethods
     internal const uint WmKeyUp = 0x0101;
     internal const uint WmChar = 0x0102;
     internal const uint SmtoAbortIfHung = 0x0002;
+    internal const uint SmtoErrorOnExit = 0x0020;
     internal const uint GaRoot = 2;
     internal const uint ShgfiDisplayName = 0x000000200;
     private const int DwmwaTransitionsForcedisabled = 3;
@@ -271,6 +272,10 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsWindowEnabled(IntPtr hwnd);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool IsIconic(IntPtr hwnd);
 
     [LibraryImport("user32.dll")]
@@ -353,7 +358,7 @@ internal static partial class NativeMethods
         IntPtr hwnd,
         uint message,
         IntPtr wParam,
-        string lParam,
+        string? lParam,
         uint flags,
         uint timeout,
         out UIntPtr result);

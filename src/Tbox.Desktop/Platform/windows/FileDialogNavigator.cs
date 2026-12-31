@@ -5,6 +5,7 @@ internal enum NavigationResult
 {
     Success,
     UnsupportedWindow,
+    Busy,
     InvalidPath,
     InputFailed
 }
@@ -12,17 +13,34 @@ internal enum NavigationResult
 internal static class FileDialogNavigator
 {
     private const int AddressToolbarId = 1001;
-    private const ushort AltKey = 0x12;
-    private const ushort DKey = 0x44;
+    internal static bool IsDialogWindow(nint window) => window != 0 && HasClass(window, "#32770");
 
     internal static bool IsStandardDialog(IntPtr window) =>
-        window != IntPtr.Zero && NativeMethods.IsWindowVisible(window) && HasClass(window, "#32770") &&
+        IsDialogWindow(window) && NativeMethods.IsWindowVisible(window) && NativeMethods.IsWindowEnabled(window) &&
         FindAddressBand(window) != IntPtr.Zero;
 
-    internal static NavigationResult Navigate(IntPtr window, string path)
+    // Passive discovery only reads window-manager state. Do not send even a
+    // health probe to a dialog just because it appeared.
+    internal static bool HasDialogFocus(nint window, uint thread)
+    {
+        var info = new NativeMethods.GuiThreadInfo { size = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.GuiThreadInfo>() };
+        return thread != 0 && NativeMethods.GetGUIThreadInfo(thread, ref info) && info.activeWindow == window &&
+            info.captureWindow == 0 && info.menuOwner == 0 && info.moveSizeWindow == 0 &&
+            NativeMethods.IsChild(window, info.focusWindow) && NativeMethods.IsWindowVisible(info.focusWindow);
+    }
+
+    // Only for an explicit jump, on a worker thread with its own input queue.
+    internal static bool IsResponsive(nint window) =>
+        window != 0 && NativeMethods.SendMessageTimeout(window, 0 /* WM_NULL */, 0, null,
+            NativeMethods.SmtoAbortIfHung | NativeMethods.SmtoErrorOnExit, 150, out _) != 0;
+
+    internal static NavigationResult Navigate(IntPtr window, string path, CancellationToken cancellationToken)
     {
         if (!Directory.Exists(path)) return NavigationResult.InvalidPath;
-        if (!HasClass(window, "#32770") || !IsForeground(window)) return NavigationResult.UnsupportedWindow;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!IsDialogWindow(window) || !IsForeground(window)) return NavigationResult.UnsupportedWindow;
+        if (!IsResponsive(window) || !HasDialogFocus(window, NativeMethods.GetWindowThreadProcessId(window, out _)))
+            return NavigationResult.Busy;
 
         // Resolve the shell address band before the shortcut can hide or replace its breadcrumb.
         var addressHost = FindAddressBand(window);
@@ -30,26 +48,26 @@ internal static class FileDialogNavigator
         var addressBar = FindFocusedAddressEditor(window, addressHost);
         if (addressBar == IntPtr.Zero)
         {
-            addressBar = OpenAddressEditor(window, addressHost, NativeMethods.VkControl, NativeMethods.VkL);
-            if (addressBar == IntPtr.Zero) addressBar = OpenAddressEditor(window, addressHost, AltKey, DKey);
+            addressBar = OpenAddressEditor(window, addressHost, cancellationToken);
         }
         if (addressBar == IntPtr.Zero)
         {
             AppLog.Write("File-dialog navigation could not find the address-bar editor.");
             return NavigationResult.InputFailed;
         }
-        return NavigateAddress(window, addressHost, addressBar, path) ? NavigationResult.Success : NavigationResult.InputFailed;
+        return NavigateAddress(window, addressHost, addressBar, path, cancellationToken) ? NavigationResult.Success : NavigationResult.InputFailed;
     }
 
-    private static bool NavigateAddress(IntPtr dialog, IntPtr addressHost, IntPtr addressBar, string path)
+    private static bool NavigateAddress(IntPtr dialog, IntPtr addressHost, IntPtr addressBar, string path, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (FindFocusedAddressEditor(dialog, addressHost) != addressBar) return false;
         var setResult = NativeMethods.SendMessageTimeout(
             addressBar,
             NativeMethods.WmSetText,
             IntPtr.Zero,
             path,
-            NativeMethods.SmtoAbortIfHung,
+            NativeMethods.SmtoAbortIfHung | NativeMethods.SmtoErrorOnExit,
             750,
             out var textSet);
         if (setResult == IntPtr.Zero || textSet == 0)
@@ -59,23 +77,27 @@ internal static class FileDialogNavigator
         }
 
         // Submit once, and only while the confirmed editor still has focus.
+        cancellationToken.ThrowIfCancellationRequested();
         if (FindFocusedAddressEditor(dialog, addressHost) != addressBar ||
             !SendKeys(Key(NativeMethods.VkReturn), Key(NativeMethods.VkReturn, NativeMethods.KeyeventfKeyup))) return false;
-        if (WaitForNavigation(dialog, addressHost, addressBar, path, TimeSpan.FromMilliseconds(1500))) return true;
+        if (WaitForNavigation(dialog, addressHost, addressBar, path, cancellationToken)) return true;
         AppLog.Write("File-dialog navigation could not confirm the destination after submitting the address.");
         return false;
     }
 
-    private static IntPtr OpenAddressEditor(IntPtr dialog, IntPtr addressHost, ushort modifier, ushort key)
+    private static IntPtr OpenAddressEditor(IntPtr dialog, IntPtr addressHost, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (!IsForeground(dialog)) return IntPtr.Zero;
         var focused = FindFocusedAddressEditor(dialog, addressHost);
         if (focused != IntPtr.Zero) return focused;
-        if (!SendKeys(Key(modifier), Key(key), Key(key, NativeMethods.KeyeventfKeyup),
-                Key(modifier, NativeMethods.KeyeventfKeyup))) return IntPtr.Zero;
-        var deadline = Environment.TickCount64 + 500;
+        // Never enqueue a second shortcut behind one a busy picker has not processed.
+        if (!SendKeys(Key(NativeMethods.VkControl), Key(NativeMethods.VkL), Key(NativeMethods.VkL, NativeMethods.KeyeventfKeyup),
+                Key(NativeMethods.VkControl, NativeMethods.KeyeventfKeyup))) return IntPtr.Zero;
+        var deadline = Environment.TickCount64 + 900;
         do
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsForeground(dialog)) break;
             focused = FindFocusedAddressEditor(dialog, addressHost);
             if (focused != IntPtr.Zero) return focused;
@@ -104,12 +126,13 @@ internal static class FileDialogNavigator
         NativeMethods.SendInput((uint)inputs.Length, inputs,
             System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.INPUT>()) == inputs.Length;
 
-    private static bool WaitForNavigation(IntPtr dialog, IntPtr addressHost, IntPtr editor, string targetPath, TimeSpan timeout)
+    private static bool WaitForNavigation(IntPtr dialog, IntPtr addressHost, IntPtr editor, string targetPath, CancellationToken cancellationToken)
     {
         var shellDisplayName = GetShellDisplayName(targetPath);
-        var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        var deadline = Environment.TickCount64 + 1500;
         do
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!IsForeground(dialog)) return false;
             if (!NativeMethods.IsWindowVisible(editor) &&
                 TryGetCurrentAddress(addressHost, out var addressText) &&

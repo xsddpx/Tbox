@@ -14,6 +14,7 @@ internal sealed class FolderJumpBarSession : IDisposable
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly DispatcherTimer _followTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
     private CancellationTokenSource? _observation;
+    private CancellationTokenSource? _dialogLifetime;
     private IDisposable? _dialogWatch;
     private int _watchRevision;
     private FolderDialogTarget? _target;
@@ -24,8 +25,7 @@ internal sealed class FolderJumpBarSession : IDisposable
     private bool _refreshing;
     private bool _navigating;
     private long _refreshAfter;
-    // WinEvent callbacks are delivered on a non-UI thread.  Coalesce their
-    // high-frequency location notifications before touching Avalonia state.
+    // Observers can call from a worker. Coalesce moves on the UI dispatcher.
     private int _positionUpdateQueued;
 
     public FolderJumpBarSession(DesktopController controller, IFolderNavigation navigation, CancellationToken shutdown)
@@ -61,8 +61,9 @@ internal sealed class FolderJumpBarSession : IDisposable
                 : null;
             if (token.IsCancellationRequested || _navigating) return;
             SetTarget(next);
-            if (_bar is { IsVisible: true } bar && !_refreshing && ActiveBar == 0 && Environment.TickCount64 >= _refreshAfter)
-                _ = RefreshOpenedAsync(bar, token);
+            if (_bar is { IsVisible: true } bar && _dialogLifetime is { } lifetime &&
+                !_refreshing && ActiveBar == 0 && Environment.TickCount64 >= _refreshAfter)
+                _ = RefreshOpenedAsync(bar, lifetime.Token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
@@ -86,11 +87,15 @@ internal sealed class FolderJumpBarSession : IDisposable
         if (targetChanged)
         {
             var revision = _watchRevision;
+            _dialogLifetime = CancellationTokenSource.CreateLinkedTokenSource(_shutdown);
             _dialogWatch = _navigation.WatchDialog(next.Id, change => OnDialogChange(change, revision));
         }
         if (_bar is null && Placement(next, FolderJumpBarWindow.CompactHeight) is not null)
         {
-            var created = new FolderJumpBarWindow(_controller, _navigation, SelectAsync, ReturnAsync, LayoutBar);
+            var revision = _watchRevision;
+            var created = new FolderJumpBarWindow(_controller, _navigation,
+                (path, shortcut) => revision == _watchRevision ? SelectAsync(path, shortcut) : Task.CompletedTask,
+                () => revision == _watchRevision ? ReturnAsync() : Task.FromResult(false), LayoutBar);
             created.Closed += (_, _) =>
             {
                 if (_bar == created)
@@ -146,6 +151,9 @@ internal sealed class FolderJumpBarSession : IDisposable
     {
         _watchRevision++;
         _followTimer.Stop();
+        _dialogLifetime?.Cancel();
+        _dialogLifetime?.Dispose();
+        _dialogLifetime = null;
         var watch = _dialogWatch;
         _dialogWatch = null;
         watch?.Dispose();
@@ -162,7 +170,11 @@ internal sealed class FolderJumpBarSession : IDisposable
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error) { AppLog.Write("Folder bar open directories: " + error.GetType().Name); }
-        finally { _refreshAfter = Environment.TickCount64 + 3000; _refreshing = false; }
+        finally
+        {
+            if (bar == _bar) _refreshAfter = Environment.TickCount64 + 3000;
+            _refreshing = false;
+        }
     }
 
     private nint ActiveBar => _bar is { IsActive: true, IsVisible: true } ? _bar.TryGetPlatformHandle()?.Handle ?? 0 : 0;
@@ -172,7 +184,9 @@ internal sealed class FolderJumpBarSession : IDisposable
         if (_target is not { } target || _bar is not { IsVisible: true } bar) return false;
         var activeBar = ActiveBar;
         var current = await _navigation.FindDialogAsync(target.Id, activeBar, _shutdown);
-        if (current?.Id != target.Id || _bar != bar) return false;
+        // A shortcut that started on one picker must not fall through to a
+        // different foreground window while its target is being rechecked.
+        if (current?.Id != target.Id || _bar != bar) return true;
         if (bar.RecommendedPath is { } path)
         {
             await SelectAsync(path, shortcut);
@@ -184,23 +198,29 @@ internal sealed class FolderJumpBarSession : IDisposable
 
     private async Task SelectAsync(string path, Shortcut? shortcut)
     {
-        if (_navigating || _target is not { } target || _bar is not { } bar) return;
+        if (_navigating || _target is not { } target || _bar is not { IsVisible: true } bar ||
+            _dialogLifetime is not { } lifetime || shortcut is null && !bar.IsActive) return;
+        var token = lifetime.Token;
         _navigating = true;
         try
         {
-            var result = await _navigation.JumpToAsync(target.Id, ActiveBar, path, shortcut, _shutdown);
+            var result = await _navigation.JumpToAsync(target.Id, ActiveBar, path, shortcut, token);
+            if (token.IsCancellationRequested) return;
             if (result.Success && bar == _bar) bar.Reset();
             if (!result.Success && bar == _bar) bar.ShowFailure(result.Message);
             await _controller.ReportFolderJumpAsync(result, path);
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally { _navigating = false; }
     }
 
     private async Task<bool> ReturnAsync()
     {
-        if (_navigating || _target is not { } target) return false;
+        if (_navigating || _target is not { } target || _dialogLifetime is not { } lifetime) return false;
+        var token = lifetime.Token;
         _navigating = true;
-        try { return await _navigation.RestoreDialogAsync(target.Id, ActiveBar, _shutdown); }
+        try { return await _navigation.RestoreDialogAsync(target.Id, ActiveBar, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
         finally { _navigating = false; }
     }
 
