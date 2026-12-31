@@ -33,8 +33,8 @@ public sealed class OcrWindow : Window
     };
     private readonly Border _sourceCard;
     private readonly Border _editorCard;
-    private readonly Border _sourceDivider = new() { Background = Brush.Parse(DesignTokens.Hairline) };
-    private readonly TextBlock _sourceLabel = new() { FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint) };
+    private readonly Border _sourceDivider = new() { Background = DesignTokens.Paint(DesignTokens.Hairline) };
+    private readonly TextBlock _sourceLabel = new() { FontSize = DesignTokens.Caption, Foreground = DesignTokens.Paint(DesignTokens.Hint) };
     private readonly Control _empty;
     private readonly Button _sourceToggle;
     private readonly Button _copy, _translate, _shelf;
@@ -56,13 +56,12 @@ public sealed class OcrWindow : Window
         // The editor sits inside the sheet, so it draws no border or fill of its own.
         foreach (var state in new[] { "", "PointerOver", "Focused" }) _editor.Resources["TextControlBackground" + state] = Brushes.Transparent;
         _editor.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
-        _editor.Resources["TextControlSelectionHighlightColor"] = new SolidColorBrush(Color.Parse(DesignTokens.Accent), .2);
         _editor.LineHeight = 24;
         Ui.ConfigureResultWindow(this, "文字识别 · Tbox", 800, 600, 460, 360);
         var brand = Ui.Brand();
 
         // Separate the source canvas from the editable result.
-        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = Brush.Parse(DesignTokens.Raised), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
+        var canvas = new Border { CornerRadius = new CornerRadius(10), Background = DesignTokens.Paint(DesignTokens.Raised), Padding = new Thickness(12), ClipToBounds = true, Child = _original };
         var source = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 10, Children = { _sourceLabel, canvas } };
         Grid.SetRow(canvas, 1);
         _sourceCard = new Border { Padding = new Thickness(16), Child = source, IsVisible = false };
@@ -135,7 +134,7 @@ public sealed class OcrWindow : Window
         {
             new Border { Child = Ui.IconChip(IconKind.Ocr, ToolTone.Grey, 40, 20), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) },
             new TextBlock { Text = "未识别到文字", FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center },
-            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = Brush.Parse(DesignTokens.Hint), HorizontalAlignment = HorizontalAlignment.Center }
+            new TextBlock { Text = "可显示原图检查清晰度，或重新截取更大的区域。", FontSize = 13, Foreground = DesignTokens.Paint(DesignTokens.Hint), HorizontalAlignment = HorizontalAlignment.Center }
         }
     };
 
@@ -162,7 +161,7 @@ public sealed class OcrWindow : Window
     {
         _status.Text = text;
         _statusDot.IsVisible = dot is not null;
-        if (dot is not null) _statusDot.Background = Brush.Parse(dot);
+        if (dot is not null) _statusDot.Background = DesignTokens.Paint(dot);
     }
 
     private static int LineCount(string? text) => string.IsNullOrEmpty(text) ? 0 : OcrLineNumberPolicy.GetLogicalLineStarts(text).Count;
@@ -247,7 +246,7 @@ public sealed class OcrWindow : Window
             var configuration = _models.Configuration;
             if (!configuration.Connections.Any(c => c.Models.Length > 0))
             {
-                SetStatus("请先在「设置 → 模型服务」添加支持图片输入的模型。", DesignTokens.AttentionDot);
+                SetStatus("请在「截图 → 文字识别 → 模型服务」添加支持图片输入的模型。", DesignTokens.AttentionDot);
                 return;
             }
             var dialog = new OcrModelWindow(configuration) { Topmost = Topmost };
@@ -315,7 +314,7 @@ public sealed class OcrWindow : Window
 
 internal sealed class LogicalLineGutter : Control
 {
-    private static readonly IBrush Secondary = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush Secondary = DesignTokens.Paint(DesignTokens.Hint);
     private readonly TextBox _editor;
     private TextPresenter? _presenter;
     private IReadOnlyList<int> _lineStarts = [0];

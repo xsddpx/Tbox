@@ -85,7 +85,7 @@ internal abstract class QuickLookPreview(string path, QuickLookContext context) 
     internal static string Date(DateTime time) => time.ToString("yyyy/M/d H:mm", CultureInfo.InvariantCulture);
     internal static TextBlock Label(string text, double size = 14, IBrush? brush = null) => new()
     {
-        Text = text, FontSize = size, Foreground = brush ?? Brush.Parse(DesignTokens.Text), TextWrapping = TextWrapping.Wrap
+        Text = text, FontSize = size, Foreground = brush ?? DesignTokens.Paint(DesignTokens.Text), TextWrapping = TextWrapping.Wrap
     };
 }
 
@@ -233,11 +233,11 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context, bool
     private const double ControlsHeight = 48;
     private readonly VideoView? _video = audioOnly ? null : new();
     private readonly Slider _position = new() { Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _time = new() { FontSize = 12, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center, Text = "00:00 / 00:00" };
+    private readonly TextBlock _time = new() { FontSize = 12, Foreground = DesignTokens.Paint(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center, Text = "00:00 / 00:00" };
     private readonly TextBlock _error = new() { FontSize = 14, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, IsVisible = false,
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(24) };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private static readonly IBrush IconBrush = Brush.Parse(DesignTokens.Text);
+    private static readonly IBrush IconBrush = DesignTokens.Paint(DesignTokens.Text);
     private readonly LineIcon _playIcon = new(IconKind.Play, brush: IconBrush) { Width = 16, Height = 16 };
     private readonly LineIcon _pauseIcon = new(IconKind.Pause, brush: IconBrush) { Width = 16, Height = 16 };
     private readonly object _mediaLock = new();
@@ -301,7 +301,8 @@ internal sealed class QuickLookVideo(string path, QuickLookContext context, bool
             Margin = new Thickness(16, 0), Children = { _play, Ui.Column(_position, 1), Ui.Column(_time, 2) }
         };
         DockPanel.SetDock(controls, Dock.Bottom);
-        var canvas = new Grid { Background = Brush.Parse(DesignTokens.MediaCanvas) };
+        var canvas = new Grid { Background = audioOnly ? ShelfUi.Panel : Brush.Parse(DesignTokens.MediaCanvas) };
+        if (audioOnly) _error.Foreground = ShelfUi.Text;
         if (_video is not null) canvas.Children.Add(_video);
         else canvas.Children.Add(new StackPanel
         {
@@ -558,7 +559,7 @@ internal sealed class QuickLookPdf(string path, QuickLookContext context) : Quic
 internal sealed class QuickLookArchiveView(string path, QuickLookContext context) : QuickLookPreview(path, context)
 {
     private const int MaximumChildren = 2000;
-    private static readonly IBrush Secondary = Brush.Parse(DesignTokens.Hint);
+    private static readonly IBrush Secondary = DesignTokens.Paint(DesignTokens.Hint);
 
     public override async Task LoadAsync(CancellationToken cancellationToken)
     {
@@ -573,15 +574,15 @@ internal sealed class QuickLookArchiveView(string path, QuickLookContext context
             void Cell(string text, int column) => grid.Children.Add(Ui.Column(new TextBlock
             {
                 Text = text, FontSize = 13, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Foreground = Brush.Parse(DesignTokens.Text), TextTrimming = TextTrimming.CharacterEllipsis
+                Foreground = DesignTokens.Paint(DesignTokens.Text), TextTrimming = TextTrimming.CharacterEllipsis
             }, column));
-            void Divider(int column) => grid.Children.Add(Ui.Column(new Border { Width = 1, Height = 20, Background = Brush.Parse(DesignTokens.Hairline) }, column));
+            void Divider(int column) => grid.Children.Add(Ui.Column(new Border { Width = 1, Height = 20, Background = DesignTokens.Paint(DesignTokens.Hairline) }, column));
             Cell($"{archive.Directories:N0} 目录", 0); Divider(1); Cell($"{archive.Files:N0} 个文件", 2); Divider(3);
             Cell($"{QuickLookPolicy.ReadableSize(archive.ArchiveSize, false)} (已提取 {QuickLookPolicy.ReadableSize(archive.ExtractedSize, false)})", 4);
             return grid;
         }
-        var totals = new Border { Background = Brush.Parse(DesignTokens.Surface), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(12),
-            BorderBrush = Brush.Parse(DesignTokens.Hairline), BorderThickness = new Thickness(1), Child = Totals() };
+        var totals = new Border { Background = DesignTokens.Paint(DesignTokens.Surface), CornerRadius = new CornerRadius(8), Padding = new Thickness(12), Margin = new Thickness(12),
+            BorderBrush = DesignTokens.Paint(DesignTokens.Hairline), BorderThickness = new Thickness(1), Child = Totals() };
         DockPanel.SetDock(totals, Dock.Bottom);
         View = new DockPanel { Children = { totals, tree } };
     }
@@ -643,7 +644,7 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context, bool 
         var details = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center, Children =
         {
             new TextBlock { Text = info.Name.Length > 0 ? info.Name : Path, FontSize = 28, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
-                MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brush.Parse(DesignTokens.Text), Margin = new Thickness(0, 0, 0, 6) },
+                MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = DesignTokens.Paint(DesignTokens.Text), Margin = new Thickness(0, 0, 0, 6) },
             Label($"文件类型: {type}")
         } };
         var size = Label("大小: ");
@@ -653,7 +654,7 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context, bool 
         {
             var contains = Label("包含: ");
             var scanning = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new QuickLookSpinner { Width = 14, Height = 14 }, Label("正在扫描…") } };
-            var warning = new LineIcon(IconKind.Warn, brush: Brush.Parse(DesignTokens.Attention)) { Width = 14, Height = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+            var warning = new LineIcon(IconKind.Warn, brush: DesignTokens.Paint(DesignTokens.Attention)) { Width = 14, Height = 14, IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
             var containsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { contains, warning } };
             details.Children.Add(containsRow); details.Children.Add(scanning);
             void Show(QuickLookFolderTotals totals)
@@ -690,7 +691,7 @@ internal sealed class QuickLookInfo(string path, QuickLookContext context, bool 
 // Peek's ProgressRing: an arc turning once a second.
 internal sealed class QuickLookSpinner : Control
 {
-    private static readonly IBrush AccentBrush = Brush.Parse(DesignTokens.Accent);
+    private static readonly IBrush AccentBrush = DesignTokens.Paint(DesignTokens.Accent);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(16) };
     private double _angle;
     public QuickLookSpinner()

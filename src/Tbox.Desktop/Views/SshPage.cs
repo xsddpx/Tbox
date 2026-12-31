@@ -19,6 +19,7 @@ internal sealed partial class SshPage : UserControl
     private SshPageState _state = new();
     private bool _attached, _busy, _choosingProvider;
     private MenuFlyout? _menu;
+    private Control? _localEditor;
 
     public SshPage(ISshPageService? service, bool isWindows)
     {
@@ -64,6 +65,12 @@ internal sealed partial class SshPage : UserControl
     private void Render()
     {
         var state = _service?.State ?? new();
+        // A device-list refresh must not erase edits. Discard a stale draft if the active
+        // account, the local device, or its available receive permissions have changed.
+        if (!state.SignedIn || !state.Configured || state.Restoring || state.Username != _state.Username ||
+            state.Local != _state.Local || state.SupportsReceive != _state.SupportsReceive ||
+            !state.Accounts.SequenceEqual(_state.Accounts))
+            _localEditor = null;
         if (_state.SignedIn != state.SignedIn || _state.Configured != state.Configured ||
             _state.Username != state.Username || _state.Online != state.Online ||
             _state.Local != state.Local || _dialogDevice is { } device && !state.Devices.Contains(device))
@@ -71,6 +78,11 @@ internal sealed partial class SshPage : UserControl
         _menu?.Hide(); _menu = null;
         _state = state;
         if (state.Restoring || (state.Configured && state.SignedIn)) _choosingProvider = false;
+        if (_localEditor is not null)
+        {
+            Content = _localEditor;
+            return;
+        }
         var title = Strong("SSH 互连", DesignTokens.PageTitle);
         var header = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 36, Children = { title } };
         var panel = new StackPanel { Spacing = 10, Children = { header } };
@@ -170,7 +182,7 @@ internal sealed partial class SshPage : UserControl
         if (!_state.Online)
         {
             var warning = Ui.Note("控制服务暂时不可用。保留已有直连，暂停新连接和中继。");
-            warning.Background = Brush.Parse(DesignTokens.WarningSurface);
+            warning.Background = DesignTokens.Paint(DesignTokens.WarningSurface);
             panel.Children.Add(warning);
         }
 
@@ -183,7 +195,7 @@ internal sealed partial class SshPage : UserControl
             Children = { Ui.Row(Ui.GroupTitle("其他电脑"), Ui.Description(count)), Ui.Column(refresh, 1) } } } };
         foreach (var remote in devices)
         {
-            if (list.Children.Count > 1) list.Children.Add(new Border { Height = 1, Background = Brush.Parse(DesignTokens.Hairline) });
+            if (list.Children.Count > 1) list.Children.Add(new Border { Height = 1, Background = DesignTokens.Paint(DesignTokens.Hairline) });
             list.Children.Add(DeviceRow(remote));
         }
         if (devices.Count == 0)
@@ -236,7 +248,7 @@ internal sealed partial class SshPage : UserControl
     {
         var chip = Ui.IconChip(d.Platform.StartsWith("Windows", StringComparison.OrdinalIgnoreCase)
             ? IconKind.Display : IconKind.Laptop, ToolTone.Grey, 38, 22);
-        chip.Background = Brush.Parse(DesignTokens.Surface);
+        chip.Background = DesignTokens.Paint(DesignTokens.Surface);
         chip.Opacity = d.Online ? 1 : .68;
         return chip;
     }
@@ -246,7 +258,7 @@ internal sealed partial class SshPage : UserControl
         var title = SingleLine(d.Name, 14);
         title.FontWeight = FontWeight.SemiBold;
         var detail = SingleLine($"{d.Platform} · {d.Alias}" + (extra == null ? "" : $" · {extra}"), 12.5);
-        detail.Foreground = Brush.Parse(DesignTokens.Hint);
+        detail.Foreground = DesignTokens.Paint(DesignTokens.Hint);
         return new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center, Children = { title, detail } };
     }
 
@@ -256,7 +268,7 @@ internal sealed partial class SshPage : UserControl
         void Item(string label, IconKind icon, Action action, bool enabled = true)
         {
             var item = new MenuItem { Header = label, Icon = Icon(icon), IsEnabled = enabled };
-            if (icon == IconKind.Trash) item.Foreground = Brush.Parse(DesignTokens.Error);
+            if (icon == IconKind.Trash) item.Foreground = DesignTokens.Paint(DesignTokens.Error);
             item.Click += (_, _) => action();
             _menu.Items.Add(item);
         }
@@ -296,6 +308,7 @@ internal sealed partial class SshPage : UserControl
         catch { error = "操作未完成，请检查服务状态后重试。"; }
         _busy = false;
         IsEnabled = true;
+        if (error is null && request.Action == SshPageAction.SaveSettings) _localEditor = null;
         if (!_attached) return;
         if (_dialog != null) _dialog.IsEnabled = true;
         if (error == null) CloseDialog();
@@ -307,7 +320,7 @@ internal sealed partial class SshPage : UserControl
     {
         var label = _dialogNotice ?? _notice;
         label.Text = message;
-        label.Foreground = Brush.Parse(error ? DesignTokens.Error : DesignTokens.Hint);
+        label.Foreground = DesignTokens.Paint(error ? DesignTokens.Error : DesignTokens.Hint);
         label.IsVisible = !string.IsNullOrWhiteSpace(message);
     }
 
@@ -328,7 +341,7 @@ internal sealed partial class SshPage : UserControl
     private static StackPanel Status(string text, bool enabled, bool warn = false)
     {
         var status = Ui.Status(text, warn ? DesignTokens.AttentionDot : enabled ? DesignTokens.Ready : DesignTokens.Hint);
-        ((TextBlock)status.Children[1]).Foreground = Brush.Parse(DesignTokens.Hint);
+        ((TextBlock)status.Children[1]).Foreground = DesignTokens.Paint(DesignTokens.Hint);
         return status;
     }
 }

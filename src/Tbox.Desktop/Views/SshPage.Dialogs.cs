@@ -85,8 +85,26 @@ internal sealed partial class SshPage
         var receiveHint = _state.SupportsReceive
             ? "仅限你已绑定的电脑。退出 Tbox 即停止接收。"
             : "暂时无法接收连接，请重新打开 Tbox。";
-        Dialog("本机设置", Fields(Field("设备名称", name), Field("SSH 别名", alias),
-            Row("允许连接本机", receive, receiveHint)), Cancel(), save);
+        void Exit() { _localEditor = null; Render(); }
+        ShowLocalEditor("本机设置", Ui.Hero(Fields(Field("设备名称", name), Field("SSH 别名", alias),
+            Row("允许连接本机", receive, receiveHint))), "取消", Exit, save);
+    }
+
+    private void ShowLocalEditor(string title, Control body, string cancelLabel, Action cancel, Button submit)
+    {
+        var back = Ui.IconButton(IconKind.Back, "返回上一页", cancel);
+        var header = Ui.Row(back, Strong(title, DesignTokens.PageTitle));
+        var actions = Ui.Row(Ui.Button(cancelLabel, cancel), submit);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        if (_notice.Parent is Panel parent) parent.Children.Remove(_notice);
+        SetNotice(null);
+        _localEditor = Fields(header, body, _notice, actions);
+        _localEditor.KeyDown += (_, e) =>
+        {
+            if (!e.Handled && e.Key == Key.Escape && !_busy) { e.Handled = true; cancel(); }
+        };
+        Content = _localEditor;
+        back.Focus();
     }
 
     private void Save(SshLocalSettings value)
@@ -101,10 +119,9 @@ internal sealed partial class SshPage
         if (value.Receive && (_state.Accounts.Count != 1 || _state.Accounts[0] != value.Account ||
             (!_state.SupportsReceive && !local.Receive))) { SetNotice("无法确认当前用户，请重新打开 Tbox。", true); return; }
         void Apply() => Run(new(SshPageAction.SaveSettings, Settings: value));
-        var back = Ui.Button("返回", () => ShowSettings(value));
         if (!value.Receive && local.Receive)
-            Dialog("停止接收连接？", Ui.Description("本机将停止接收远程登录。仍可从本机连接其他电脑。"),
-                back, Danger("确认停止", Apply, true));
+            ShowLocalEditor("停止接收连接？", Ui.Note("本机将停止接收远程登录。仍可从本机连接其他电脑。"),
+                "返回", () => ShowSettings(value), Danger("确认停止", Apply, true));
         else Apply();
     }
 
@@ -124,7 +141,7 @@ internal sealed partial class SshPage
         {
             var copy = Ui.Button("复制", () => Copy(d));
             copy.Content = Ui.Row(Icon(IconKind.Copy), Ui.Text("复制", 13));
-            body.Children.Add(new Border { Background = Brush.Parse(DesignTokens.Surface), Padding = new(12, 8), CornerRadius = new(10),
+            body.Children.Add(new Border { Background = DesignTokens.Paint(DesignTokens.Surface), Padding = new(12, 8), CornerRadius = new(10),
                 Child = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 8, Children =
                 {
                     new SelectableTextBlock { Text = "ssh " + d.Alias, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center },
@@ -196,7 +213,7 @@ internal sealed partial class SshPage
     private static Button Danger(string label, Action action, bool fill = false)
     {
         var button = Ui.Button(label, action);
-        var red = Brush.Parse(fill ? DesignTokens.Danger : DesignTokens.Error);
+        var red = DesignTokens.Paint(fill ? DesignTokens.Danger : DesignTokens.Error);
         button.Foreground = fill ? Brushes.White : red;
         if (fill)
         {
@@ -222,7 +239,7 @@ internal sealed partial class SshPage
         _dialogNotice = Ui.Description("");
         _dialogNotice.IsVisible = false;
         var card = new Border { Width = 424, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
-            CornerRadius = new(15), Background = Brush.Parse(DesignTokens.Surface), Padding = new(22, 18),
+            CornerRadius = new(15), Background = DesignTokens.Paint(DesignTokens.Surface), Padding = new(22, 18),
             Child = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Content = Fields(header, body, _dialogNotice, actions) } };
         _dialog = new Border { Child = card, Focusable = true, Padding = new(12),

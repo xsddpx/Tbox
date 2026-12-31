@@ -40,8 +40,8 @@ public sealed partial class ShelfViewTests
             Assert.True(target.IsFocused);
             Assert.False(target.IsRecording);
             Assert.InRange(target.TranslatePoint(default, main)!.Value.Y, 0, main.Bounds.Height - target.Bounds.Height);
-            if (action == HotkeyAction.Capture) Assert.Equal(MainPage.Capture, main.CurrentPage);
-            else ClickAt(main, Find(main, "关闭设置"));
+            Assert.Equal(action == HotkeyAction.OpenMain ? MainPage.Settings : MainPage.Capture, main.CurrentPage);
+            ClickAt(main, Find(main.Sidebar, "暂存台"));
         }
     }
 
@@ -78,14 +78,18 @@ public sealed partial class ShelfViewTests
                 Assert.True(tiles[0].Bounds.Width > 3 * tiles[1].Bounds.Width);
                 Assert.True(tiles[0].Bounds.Height > 3 * tiles[1].Bounds.Height);
                 Assert.Equal(tiles[0].Bounds.Bottom, tiles[3].Bounds.Bottom, 1);
-                var change = Find(main.CurrentPageView, "更改保存位置");
-                Assert.InRange(change.TranslatePoint(default, main)!.Value.Y, 0, height - change.Bounds.Height);
+                var lastKey = Find(main.CurrentPageView, "修改显隐贴图快捷键");
+                Assert.InRange(lastKey.TranslatePoint(default, main)!.Value.Y, 0, height - lastKey.Bounds.Height);
                 TaskToolbarTests.Preview(main, $"nine-capture-{width}");
+                var change = Find(main.CurrentPageView, "更改保存位置");
+                change.BringIntoView(); Layout(main);
+                Assert.InRange(change.TranslatePoint(default, main)!.Value.Y, 0, height - change.Bounds.Height);
+                main.CurrentPageView.Offset = default;
             }
             ClickAt(main, Find(main.Sidebar, "设置"));
             await scope.Controller.SetShelfPrivacyAsync(true);
             Assert.Empty(main.RecentPaths);
-            ClickAt(main, Find(main, "关闭设置"));
+            ClickAt(main, Find(main.Sidebar, "截图"));
             Assert.Empty(Thumbnails());
             main.Hide();
             scope.Controller.ShowMain();
@@ -147,7 +151,9 @@ public sealed partial class ShelfViewTests
         await main.Shelf.PreviewReady;
         Layout(main);
         await SmokeTest.VerifyQuickAccessAsync(main, folder);
-        Assert.True(File.Exists(Path.Combine(folder, "quick-resize.png")));
+        foreach (var preview in new[] { "quick-resize.png", "settings-light.png", "settings-dark.png" })
+            Assert.True(File.Exists(Path.Combine(folder, preview)));
+        Assert.Equal("dark", (await scope.ReadSettingsAsync()).AppTheme);
         Assert.Equal(MainPage.ImageResizer, main.CurrentPage);
         Assert.Equal(other, main.Shelf.Session.Current!.FilePath);
         Assert.True(Find(main.ImageResizer, "移除 ocr-fixture.png").IsEffectivelyEnabled);
@@ -279,7 +285,7 @@ public sealed partial class ShelfViewTests
     }
 
     [AvaloniaFact]
-    public async Task SettingsKeepEditorSelectionAndBlockClicksBehindThePanel()
+    public async Task InlineSettingsPreserveEditorSelectionAndKeepTheWholeSidebarInteractive()
     {
         await using var scope = new Scope(new FakePlatform());
         var main = await ShowAsync(scope);
@@ -296,24 +302,20 @@ public sealed partial class ShelfViewTests
         Assert.True(main.SettingsOpen);
         Assert.Equal(MainPage.Settings, main.CurrentPage);
         Assert.Same(editor, Assert.Single(main.Shelf.GetVisualDescendants().OfType<TextBox>()));
-        KeyDown(Find(main, "关闭设置"), Key.Escape); Layout(main);
+        KeyDown(Find(main, "深色"), Key.Escape); Layout(main);
         Assert.False(main.SettingsOpen);
         Assert.True(editor.IsFocused);
         Assert.Equal("正在编辑一段文字", editor.Text);
         Assert.Equal("在编辑", editor.SelectedText);
         ClickAt(main, Find(main.Sidebar, "设置"));
         Assert.True(main.SettingsOpen);
-        // Left edge is outside the dialog even on a narrow window. A click on
-        // the shade must dismiss it without navigating to the panel underneath.
-        var behind = Find(main.Sidebar, "翻译").TranslatePoint(new Point(2, 14), main)!.Value;
-        main.MouseDown(behind, MouseButton.Left, RawInputModifiers.None);
-        main.MouseUp(behind, MouseButton.Left, RawInputModifiers.None);
-        Layout(main);
+        Assert.True(main.Sidebar.IsEffectivelyEnabled);
+        Assert.DoesNotContain(main.GetVisualDescendants(), control => control == editor);
+        ClickAt(main, Find(main.Sidebar, "翻译"));
         Assert.False(main.SettingsOpen);
-        Assert.Equal(MainPage.Shelf, main.CurrentPage);
-        Assert.Same(editor, Assert.Single(main.Shelf.GetVisualDescendants().OfType<TextBox>()));
-        Assert.True(editor.IsFocused);
-        Assert.Equal("在编辑", editor.SelectedText);
+        Assert.Equal(MainPage.Translation, main.CurrentPage);
+        ClickAt(main, Find(main.Sidebar, "暂存台"));
+        Assert.Equal("正在编辑一段文字", Assert.Single(main.Shelf.GetVisualDescendants().OfType<TextBox>()).Text);
         main.Navigate(MainPage.Settings); Layout(main);
         main.Hide();
         scope.Controller.ShowMain(); Layout(main);
@@ -399,7 +401,7 @@ public sealed partial class ShelfViewTests
         main.ReportProgress(MainPage.VideoConverter, 72);
         ssh.SetReceiving(false); Layout(main);
         Assert.True(main.SettingsOpen);
-        ClickAt(main, Find(main, "关闭设置"));
+        ClickAt(main, Find(main.Sidebar, "暂存台"));
         Assert.Equal(MainPage.Shelf, main.CurrentPage);
         Status("图片缩放", "图片缩放", false);
         Status("视频转换", "视频导出 72%", true);

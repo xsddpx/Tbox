@@ -17,7 +17,11 @@ namespace Tbox.Desktop.Tests;
 
 public sealed class TestApplication : Application
 {
-    public override void Initialize() => Styles.Add(DesignTokens.CreateTheme());
+    public override void Initialize()
+    {
+        Styles.Add(DesignTokens.CreateTheme());
+        DesignTokens.Apply(false);
+    }
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<TestApplication>()
         .UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 }

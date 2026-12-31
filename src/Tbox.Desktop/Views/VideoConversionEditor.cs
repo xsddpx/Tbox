@@ -30,11 +30,11 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly RecordingTrimBar _track = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Slider _volume = new() { Minimum = 0, Maximum = 100, Value = 100, Width = 80, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _time = new() { FontSize = 12, FontFeatures = new FontFeatureCollection { FontFeature.Parse("tnum") },
-        FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center };
+        FontWeight = FontWeight.SemiBold, Foreground = DesignTokens.Paint(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _recordingDetails = Ui.Description("");
     private readonly Grid _ruler = new() { Margin = new Thickness(5, 0) };
     private TimeSpan _rulerDuration;
-    private readonly TextBlock _range = new() { FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _range = new() { FontSize = DesignTokens.Caption, Foreground = DesignTokens.Paint(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = Ui.Description("");
     private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, Width = 140, CornerRadius = new CornerRadius(3), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
     // Standalone video conversion defaults to ContactSheet first; recording review keeps MP4 first.
@@ -48,7 +48,7 @@ internal sealed class VideoConversionEditor : UserControl
     private readonly Action<bool> _enableFormat;
     private readonly Control _frameRateGroup, _customGroup;
     private readonly TextBlock _presetDimensions = Ui.Description("");
-    private readonly TextBlock _customHeight = new() { FontSize = 13, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _customHeight = new() { FontSize = 13, Foreground = DesignTokens.Paint(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _play, _save, _cancelExport, _resetRange, _shelf, _frame;
     internal Guid? ShelfParent { get; }
     private readonly Border _countGroup, _gridPreview;
@@ -82,8 +82,8 @@ internal sealed class VideoConversionEditor : UserControl
     private IReadOnlyList<TimeSpan> _thumbnailTicks = [];
     // Card above a contact-sheet node: the sample frame (grey until decoded) and "04 · 00:03.2".
     private readonly Image _thumbnailImage = new() { Height = 72, Stretch = Stretch.Uniform };
-    private readonly Border _thumbnailFrame = new() { Height = 72, MinWidth = 96, CornerRadius = new CornerRadius(4), ClipToBounds = true, Background = Brush.Parse(DesignTokens.Raised) };
-    private readonly TextBlock _thumbnailLabel = new() { FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly Border _thumbnailFrame = new() { Height = 72, MinWidth = 96, CornerRadius = new CornerRadius(4), ClipToBounds = true, Background = DesignTokens.Paint(DesignTokens.Raised) };
+    private readonly TextBlock _thumbnailLabel = new() { FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = DesignTokens.Paint(DesignTokens.Text), HorizontalAlignment = HorizontalAlignment.Center };
     internal Popup ThumbnailPopup { get; }
     internal bool PlaybackTimerRunning => _timer.IsEnabled;
     internal Task PlaybackInitialization => _initialization;
@@ -114,7 +114,7 @@ internal sealed class VideoConversionEditor : UserControl
         _formatNames = source.IsRecording ? RecordingFormatNames : ConverterFormatNames;
         AutomationProperties.SetName(_scrubImage, "录屏定位画面");
         _play = Ui.IconButton(IconKind.Play, "播放 / 暂停 · Space", () => controller.Run(TogglePlaybackAsync));
-        _play.Background = Brush.Parse(DesignTokens.Raised); _play.BorderBrush = Brush.Parse(DesignTokens.Border); _play.BorderThickness = new Thickness(1);
+        _play.Background = DesignTokens.Paint(DesignTokens.Raised); _play.BorderBrush = DesignTokens.Paint(DesignTokens.Border); _play.BorderThickness = new Thickness(1);
         _save = Ui.Primary("保存…", () => controller.Run(SaveAsync), "保存转换结果 · Command / Ctrl + S");
         _shelf = Ui.IconButton(IconKind.Stack, "加入暂存台", () => controller.Run(ExportToShelfAsync));
         _frame = Ui.Link("提取单帧", () => controller.Run(ExtractFrameAsync));
@@ -122,8 +122,8 @@ internal sealed class VideoConversionEditor : UserControl
         _cancelExport = Ui.Button("取消导出", () => _exportCancellation?.Cancel()); _cancelExport.IsVisible = false;
         foreach (var state in new[] { "", "PointerOver", "Pressed" })
         {
-            _volume.Resources["SliderThumbBackground" + state] = Brushes.White;
-            _volume.Resources["SliderTrackFill" + state] = Brush.Parse(DesignTokens.Border);
+            _volume.Resources["SliderThumbBackground" + state] = DesignTokens.Paint(DesignTokens.Text);
+            _volume.Resources["SliderTrackFill" + state] = DesignTokens.Paint(DesignTokens.Border);
         }
         _track.Duration = source.Duration;
         _resetRange = Ui.Link("恢复全部", () => _track.Range = new(TimeSpan.Zero, _track.Duration));
@@ -158,7 +158,7 @@ internal sealed class VideoConversionEditor : UserControl
         _count.SelectionChanged += (_, _) => { UpdateSizeDetails(); UpdateRange(); };
         var sheet = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.Both,
             VerticalAlignment = VerticalAlignment.Top, HorizontalAlignment = HorizontalAlignment.Stretch,
-            Child = new Border { Background = Brush.Parse(DesignTokens.Raised), CornerRadius = new(6), Padding = new Thickness(4), Child = _gridCells } };
+            Child = new Border { Background = DesignTokens.Paint(DesignTokens.Raised), CornerRadius = new(6), Padding = new Thickness(4), Child = _gridCells } };
         _gridPreview = new Border { Margin = new Thickness(0, 8, 0, 0), Child = new Grid
             {
                 RowDefinitions = new("Auto,*"), RowSpacing = 5,
@@ -175,7 +175,7 @@ internal sealed class VideoConversionEditor : UserControl
             PlacementTarget = _track, Placement = PlacementMode.Top, VerticalOffset = -2,
             IsHitTestVisible = false, TakesFocusFromNativeControl = false,
             PlacementConstraintAdjustment = PopupPositionerConstraintAdjustment.SlideX | PopupPositionerConstraintAdjustment.FlipY,
-            Child = new Border { Background = Brush.Parse(DesignTokens.Raised), CornerRadius = new CornerRadius(8), Padding = new Thickness(4, 4, 4, 2), IsHitTestVisible = false,
+            Child = new Border { Background = DesignTokens.Paint(DesignTokens.Raised), CornerRadius = new CornerRadius(8), Padding = new Thickness(4, 4, 4, 2), IsHitTestVisible = false,
                 BoxShadow = new BoxShadows(new BoxShadow { OffsetY = 4, Blur = 12, Color = Color.FromArgb(64, 16, 18, 32) }),
                 Child = new StackPanel { Spacing = 3, Children = { _thumbnailFrame, _thumbnailLabel } } }
         };
@@ -251,14 +251,14 @@ internal sealed class VideoConversionEditor : UserControl
 
     private static Border Panel(Control child, string background, int padding) => new()
     {
-        Background = Brush.Parse(background), BorderBrush = Brush.Parse(DesignTokens.Border), BorderThickness = new Thickness(1),
+        Background = DesignTokens.Paint(background), BorderBrush = DesignTokens.Paint(DesignTokens.Border), BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(11), Padding = new Thickness(padding), ClipToBounds = true, Child = child
     };
 
     private static StackPanel Group(string label, params Control[] items)
     {
         var panel = new StackPanel { Spacing = 4 };
-        panel.Children.Add(new TextBlock { Text = label, FontSize = DesignTokens.Caption, Foreground = Brush.Parse(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center });
+        panel.Children.Add(new TextBlock { Text = label, FontSize = DesignTokens.Caption, Foreground = DesignTokens.Paint(DesignTokens.Hint), VerticalAlignment = VerticalAlignment.Center });
         panel.Children.AddRange(items);
         return panel;
     }
@@ -379,7 +379,7 @@ internal sealed class VideoConversionEditor : UserControl
             var image = new Image { Width = width, Height = width * Source.Height / Source.Width, Stretch = Stretch.Uniform,
                 Source = _thumbnails.GetValueOrDefault(at)?.Bitmap };
             _gridImages.Add(image);
-            var label = new TextBlock { Text = (index + 1).ToString("00"), Foreground = Brushes.White, FontSize = 12 };
+            var label = new TextBlock { Text = (index + 1).ToString("00"), Foreground = DesignTokens.Paint(DesignTokens.Text), FontSize = 12 };
             var thumb = Ui.Button("", () => Seek(at), $"{index + 1:00} · {RecordingTrimBar.FormatPrecise(at)}");
             thumb.Width = width + 8; thumb.MinWidth = 0; thumb.MinHeight = 0; thumb.Padding = new Thickness(4);
             thumb.Background = Brushes.Transparent; thumb.BorderThickness = default;
@@ -614,7 +614,7 @@ internal sealed class VideoConversionEditor : UserControl
         }
     }
 
-    private static readonly IBrush PlayIconBrush = Brush.Parse(DesignTokens.Text);
+    private static readonly IBrush PlayIconBrush = DesignTokens.Paint(DesignTokens.Text);
     private readonly LineIcon _playIcon = new(IconKind.Play, brush: PlayIconBrush) { Width = 18, Height = 18 };
     private readonly LineIcon _pauseIcon = new(IconKind.Pause, brush: PlayIconBrush) { Width = 18, Height = 18 };
     private bool? _lastPlayIconPaused;

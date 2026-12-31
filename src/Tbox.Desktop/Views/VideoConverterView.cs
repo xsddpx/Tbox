@@ -102,7 +102,7 @@ internal sealed class VideoConverterView : UserControl
         AutomationProperties.SetName(splitter, "调整视频与导出设置宽度");
         ToolTip.SetTip(splitter, "拖动调整面板宽度");
         var grip = new Border { Width = 3, Height = 40, CornerRadius = new CornerRadius(2),
-            Background = Brush.Parse(DesignTokens.DropStroke), HorizontalAlignment = HorizontalAlignment.Center,
+            Background = DesignTokens.Paint(DesignTokens.DropStroke), HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         return new Grid
         {

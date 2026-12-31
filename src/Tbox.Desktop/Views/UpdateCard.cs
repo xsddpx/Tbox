@@ -16,8 +16,9 @@ internal sealed class UpdateCard : StackPanel
     private readonly DesktopController _controller;
     private readonly GitHubUpdateClient _client;
     private readonly Func<string, UpdateRelease, CancellationToken, Task<PreparedUpdate>> _prepareUpdate;
-    private readonly TextBlock _title = new() { FontSize = DesignTokens.SectionTitle, FontWeight = FontWeight.SemiBold, LineHeight = 22 };
-    private readonly TextBlock _detail = Ui.Description("公开下载，无需登录");
+    private readonly TextBlock _title = new() { FontSize = DesignTokens.Body, FontWeight = FontWeight.SemiBold, LineHeight = 22,
+        Foreground = DesignTokens.Paint(DesignTokens.Text), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _detail = Ui.Description("");
     private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Height = 6, MinHeight = 6, MaxWidth = 360,
         CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 8, 0, 6), IsVisible = false, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Button _check;
@@ -41,7 +42,7 @@ internal sealed class UpdateCard : StackPanel
     public bool UpdateAvailable => _release is not null && !_handedToInstaller;
 
     public UpdateCard(DesktopController controller, GitHubUpdateClient? client = null,
-        Func<string, UpdateRelease, CancellationToken, Task<PreparedUpdate>>? prepareUpdate = null)
+        Func<string, UpdateRelease, CancellationToken, Task<PreparedUpdate>>? prepareUpdate = null, Action? feedback = null)
     {
         _controller = controller; _client = client ?? new();
         _prepareUpdate = prepareUpdate ?? UpdateInstaller.PrepareAsync;
@@ -53,18 +54,27 @@ internal sealed class UpdateCard : StackPanel
         _title.Text = $"Tbox {_installed.ToString(3)}";
 
         using (var asset = AssetLoader.Open(new Uri("avares://Tbox.Desktop/Assets/StoreLogo.png"))) _logo = new Bitmap(asset);
+        _detail.IsVisible = false;
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2, Children = { _title, _progress, _detail } };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center,
             Children = { _check, _notesToggle, _download, _install, _cancel } };
-        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 16, Children =
+        if (feedback is not null)
         {
-            new Image { Source = _logo, Width = 52, Height = 52, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center },
+            var link = Ui.Link("反馈问题", feedback, accent: false);
+            link.Content = Ui.Row(ShelfUi.Label("反馈问题", 13, ShelfUi.Muted), ShelfUi.Glyph(IconKind.OpenFile, 14, ShelfUi.Muted));
+            actions.Children.Insert(0, link);
+        }
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Children =
+        {
+            new Image { Source = _logo, Width = 34, Height = 34, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center },
             Ui.Column(text, 1), Ui.Column(actions, 2)
         } };
-        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = Brush.Parse(DesignTokens.Surface),
+        _notes = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 12), Background = DesignTokens.Paint(DesignTokens.Surface),
             Margin = new Thickness(0, 10, 0, 0), IsVisible = false,
             Child = new ScrollViewer { Content = _notesText, MaxHeight = 180 } };
-        Children.Add(Ui.Hero(layout, minHeight: 0));
+        var card = Ui.Hero(layout, minHeight: 54);
+        card.Padding = new Thickness(16, 9);
+        Children.Add(card);
         Children.Add(_notes);
         RefreshActions();
     }
@@ -104,10 +114,10 @@ internal sealed class UpdateCard : StackPanel
         _release = await _client.CheckAsync(_installed, UpdateInstaller.Runtime, token);
         AvailabilityChanged?.Invoke();
         if (_release is null) { Detail($"已是最新版本 · 今天 {DateTime.Now:HH:mm} 检查"); return; }
+        _detail.IsVisible = true;
         _detail.Inlines = new InlineCollection
         {
-            new Run("发现新版本 "), new Run(_release.Version.ToString(3)) { Foreground = Brush.Parse(DesignTokens.Accent), FontWeight = FontWeight.SemiBold },
-            new Run(" · 公开下载，无需登录")
+            new Run("发现新版本 "), new Run(_release.Version.ToString(3)) { Foreground = DesignTokens.Paint(DesignTokens.Accent), FontWeight = FontWeight.SemiBold }
         };
         _notesText.Text = string.IsNullOrWhiteSpace(_release.Notes) ? "这个版本没有填写更新说明。" : _release.Notes;
     }
@@ -141,7 +151,7 @@ internal sealed class UpdateCard : StackPanel
         if (!_handedToInstaller) Detail("已取消安装，下载的更新仍可使用。");
     }
 
-    private void Detail(string text) { _detail.Inlines = null; _detail.Text = text; }
+    private void Detail(string text) { _detail.Inlines = null; _detail.Text = text; _detail.IsVisible = true; }
 
     private void RefreshActions()
     {

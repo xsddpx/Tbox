@@ -330,11 +330,15 @@ public sealed class MainWindowTests
         Layout(main);
         var headings = main.CurrentPageView.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).ToArray();
         Assert.Single(main.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "设置" && t.FontSize == DesignTokens.PageTitle);
-        foreach (var group in new[] { "应用行为", "模型服务" })
+        foreach (var group in new[] { "外观", "通用", "关于" })
             Assert.Equal(DesignTokens.Caption, Assert.Single(headings, t => t.Text == group).FontSize);
         var card = Assert.Single(main.CurrentPageView.GetVisualDescendants().OfType<UpdateCard>());
-        var behavior = Assert.Single(headings, t => t.Text == "应用行为");
-        Assert.True(card.TranslatePoint(new Point(0, card.Bounds.Height), main)!.Value.Y <= behavior.TranslatePoint(default, main)!.Value.Y);
+        var about = Assert.Single(headings, t => t.Text == "关于");
+        Assert.True(card.TranslatePoint(default, main)!.Value.Y >= about.TranslatePoint(new Point(0, about.Bounds.Height), main)!.Value.Y);
+        Assert.Equal("修改打开主界面快捷键", Name(Assert.Single(main.CurrentPageView.GetVisualDescendants().OfType<ShortcutRecorder>())));
+        Assert.DoesNotContain(main.CurrentPageView.GetVisualDescendants(), v => v is ModelServicesPage);
+        Assert.True(main.Sidebar.IsEffectivelyEnabled);
+        Assert.Equal("当前面板", AutomationProperties.GetItemStatus(Find(main, "设置", sidebar: true)));
         Assert.Single(card.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == $"Tbox {MainWindow.Version}");
         Assert.Single(card.GetVisualDescendants().OfType<Image>());
         Assert.Single(main.Sidebar.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Tbox");
@@ -859,7 +863,7 @@ public sealed class MainWindowTests
         var controller = scope.Controller;
         controller.ShowMain(MainPage.Capture);
         Layout(controller.Main);
-        controller.Main.Navigate(MainPage.Settings); Layout(controller.Main);
+        Assert.Equal(MainPage.Capture, controller.Main.CurrentPage);
         var option = Assert.Single(controller.Main.GetVisualDescendants().OfType<ToggleSwitch>(),
             t => Name(t) == "接管 macOS 全屏截图快捷键");
         Assert.False(option.IsChecked);
@@ -1033,12 +1037,11 @@ public sealed class MainWindowTests
         await scope.InitializeAsync(folderHotkey: true);
         controller.ShowMain(MainPage.Capture); Layout(main);
         Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Capture)); Assert.True(platform.Hotkeys.ContainsKey(HotkeyAction.Folder));
-        main.Navigate(MainPage.Settings); Layout(main);
         var rows = main.GetVisualDescendants().OfType<ShortcutRow>().ToDictionary(r => Name(r.Recorder)!);
         Assert.Equal("被其他应用占用，请换一个组合", rows["修改贴出剪贴板快捷键"].Description);
         Assert.Empty(rows["修改截图快捷键"].Description);
         Assert.Equal(Color.Parse(DesignTokens.Recording), Dot(main, "截图"));
-        Assert.Equal(Color.Parse(DesignTokens.Recording), Dot(main, "设置"));
+        Assert.Null(Dot(main, "设置"));
         Assert.Null(Dot(main, "文件夹跳转"));
         Layout(main); TaskToolbarTests.Preview(main, "main-shortcut-conflict");
 
@@ -1063,7 +1066,7 @@ public sealed class MainWindowTests
         Layout(main);
         var page = main.CurrentPageView;
         var banner = Assert.Single(page.GetVisualDescendants().OfType<ToolBanner>());
-        var recorder = Assert.Single(banner.GetVisualDescendants().OfType<ShortcutRow>());
+        var recorder = Assert.Single(page.GetVisualDescendants().OfType<ShortcutRow>());
         var clear = Assert.Single(page.GetVisualDescendants().OfType<Button>(), b => Name(b) == "解除全部窗口置顶");
         Assert.Equal("窗口置顶已关闭", banner.Title.Text);
         Assert.False(recorder.IsEffectivelyEnabled);
@@ -1252,6 +1255,7 @@ public sealed class MainWindowTests
         public ClassicDesktopStyleApplicationLifetime Lifetime { get; } = new() { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         public DesktopController Controller { get; }
         internal PinSessionStore PinSessions => new(_settings);
+        internal string SettingsFile => Path.Combine(_settings, "settings.json");
         private readonly string _settings;
         public Scope(FakePlatform platform, string? directory = null, ISshPageService? ssh = null)
         {
@@ -1259,25 +1263,26 @@ public sealed class MainWindowTests
             typeof(ClassicDesktopStyleApplicationLifetime).GetInterfaces().Single(i => i.Name == "ISetupApplicationLifetime")
                 .GetMethod("BeforeAppInit")!.Invoke(Lifetime, null);
             _settings = Path.Combine(Path.GetTempPath(), "tbox-main-settings-" + Guid.NewGuid().ToString("N"));
-            Controller = new DesktopController(platform, Lifetime, Path.Combine(_settings, "settings.json"));
+            Controller = new DesktopController(platform, Lifetime, SettingsFile);
             Controller.UseCacheDirectoryForTests(directory ?? Path.Combine(_settings, "cache"));
             Controller.Main = new MainWindow(Controller, ssh);
         }
         public async Task InitializeAsync(HotkeyBindings? hotkeys = null, bool screenshotTakeover = false, bool folderHotkey = false,
-            string[]? favoriteTools = null)
+            string[]? favoriteTools = null, string appTheme = "system")
         {
-            await new JsonSettingsStore(Path.Combine(_settings, "settings.json")).SaveAsync(new AppSettings
+            await new JsonSettingsStore(SettingsFile).SaveAsync(new AppSettings
             {
                 ScreenCaptureCacheDirectory = Path.Combine(_settings, "cache"),
                 Hotkeys = hotkeys,
                 FavoriteTools = favoriteTools,
+                AppTheme = appTheme,
                 FolderJumpHotkeyEnabled = folderHotkey,
                 TakeOverSystemScreenshotShortcut = screenshotTakeover
             });
             await Controller.InitializeAsync([]);
         }
         public Task<AppSettings> ReadSettingsAsync() =>
-            new JsonSettingsStore(Path.Combine(_settings, "settings.json")).LoadAsync();
+            new JsonSettingsStore(SettingsFile).LoadAsync();
         public async ValueTask DisposeAsync()
         {
             var shelf = Controller.Main.Shelf;

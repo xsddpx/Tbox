@@ -10,8 +10,8 @@ internal sealed class MediaImportArea : Grid
 {
     private readonly Rectangle _surface = new()
     {
-        Fill = Brush.Parse("#1B1C24"),
-        Stroke = Brush.Parse(DesignTokens.DropStroke),
+        Fill = DesignTokens.Paint(DesignTokens.DropArea),
+        Stroke = DesignTokens.Paint(DesignTokens.DropStroke),
         StrokeThickness = 1,
         StrokeDashArray = [5, 4],
         RadiusX = 14,
@@ -40,7 +40,7 @@ internal sealed class MediaImportArea : Grid
         Children.Add(body);
     }
 
-    public void Highlight(bool on) => _surface.Stroke = Brush.Parse(on ? DesignTokens.Accent : DesignTokens.DropStroke);
+    public void Highlight(bool on) => _surface.Stroke = DesignTokens.Paint(on ? DesignTokens.Accent : DesignTokens.DropStroke);
 
     public ScrollViewer WithOptions(string heading, Control options)
     {

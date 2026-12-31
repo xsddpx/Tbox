@@ -27,11 +27,11 @@ internal sealed class CaptureWindow : Window
     private readonly int _topInset;
     private string _hintMessage = "";
     private readonly StackPanel _hintKeys = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private readonly TextBlock _hintText = new() { Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _hintText = new() { Foreground = Ui.ToolbarText, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Border _modeConfirmation;
     private readonly TextBlock _modePrompt = new()
     {
-        Foreground = Brush.Parse(DesignTokens.Text), FontSize = DesignTokens.Body,
+        Foreground = DesignTokens.Paint(DesignTokens.Text), FontSize = DesignTokens.Body,
         FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap
     };
     private CaptureAction _pendingMode;
@@ -59,7 +59,6 @@ internal sealed class CaptureWindow : Window
         Title = session.Preset switch { CaptureAction.Record => "Tbox 录屏选区", CaptureAction.Long => "Tbox 长截图选区", _ => "Tbox 截图" };
         SystemDecorations = SystemDecorations.None;
         CanResize = false; ShowInTaskbar = false; Topmost = true;
-        RequestedThemeVariant = ThemeVariant.Dark;
         Styles.Add(new Style(selector => selector.Is<Button>())
         {
             Setters = { new Setter(ToolTip.ShowDelayProperty, 1000), new Setter(ToolTip.BetweenShowDelayProperty, -1) }
@@ -244,14 +243,14 @@ internal sealed class CaptureWindow : Window
     private Border CreateHint(double topSafeInset)
     {
         var name = _session.Preset switch { CaptureAction.Record => "录屏区域", CaptureAction.Long => "长截图区域", _ => null };
-        var lead = new TextBlock { Text = name is null ? "拖动框选，单击选窗口" : $"拖动框选{name}", Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var lead = new TextBlock { Text = name is null ? "拖动框选，单击选窗口" : $"拖动框选{name}", Foreground = Ui.ToolbarText, FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
         _hintKeys.Children.Add(lead);
         foreach (var (key, label) in _session.Preset is null
             ? new[] { (", / .", "截图历史"), ("R", "上次区域"), ("Tab", "元素检测"), ("Esc", "取消") }
             : new[] { ("Enter", "确认"), ("Esc", "取消") })
         {
             _hintKeys.Children.Add(HintKey(key));
-            _hintKeys.Children.Add(new TextBlock { Text = label, Foreground = Brushes.White, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+            _hintKeys.Children.Add(new TextBlock { Text = label, Foreground = Ui.ToolbarText, FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
         }
         return new Border
         {
@@ -264,9 +263,9 @@ internal sealed class CaptureWindow : Window
 
     private static Border HintKey(string key) => new()
     {
-        Background = new SolidColorBrush(Colors.White, .16), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 0), Height = 20, MinWidth = 20,
+        Background = DesignTokens.Paint(DesignTokens.Raised), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 0), Height = 20, MinWidth = 20,
         VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center,
+        Child = new TextBlock { Text = key, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Ui.ToolbarText, VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center }
     };
 

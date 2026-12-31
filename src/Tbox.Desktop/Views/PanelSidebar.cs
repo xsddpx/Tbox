@@ -35,15 +35,15 @@ internal sealed class PanelSidebar : Border, IDisposable
     private readonly SurfaceButton _brand;
     private readonly List<Entry> _entries = [];
     private readonly MainWindow _owner;
-    private static readonly IBrush Selected = Brush.Parse("#343E30");
-    private static readonly IBrush Hover = Brush.Parse("#2C2D37");
-    private static readonly IBrush Normal = Brush.Parse("#DEDFEA");
+    private static readonly IBrush Selected = DesignTokens.Paint(DesignTokens.SidebarSelection);
+    private static readonly IBrush Hover = DesignTokens.Paint(DesignTokens.SidebarHover);
+    private static readonly IBrush Normal = DesignTokens.Paint(DesignTokens.SidebarLabel);
 
     internal PanelSidebar(MainWindow owner, DesktopController controller)
     {
         _owner = owner;
-        Background = Brush.Parse("#1D1E26");
-        BorderBrush = Brush.Parse(DesignTokens.Hairline);
+        Background = DesignTokens.Paint(DesignTokens.Sidebar);
+        BorderBrush = DesignTokens.Paint(DesignTokens.Hairline);
         BorderThickness = new Thickness(0, 0, 1, 0);
         AutomationProperties.SetName(this, "面板导航");
         _brand = new SurfaceButton("暂存台", () => owner.Navigate(MainPage.Shelf))
@@ -122,7 +122,7 @@ internal sealed class PanelSidebar : Border, IDisposable
 
     private void Open(MainPage page)
     {
-        if (page != _owner.CurrentPage) _owner.Navigate(page);
+        if (page != _owner.CurrentPage || _owner.HasPanelDetail) _owner.Navigate(page);
     }
 
     private void OnPanelKey(object? sender, KeyEventArgs e)
@@ -183,7 +183,7 @@ internal sealed class PanelSidebar : Border, IDisposable
             var alert = _owner.Attention(item.Page);
             var activity = activities.GetValueOrDefault(item.Page);
             dot.IsVisible = alert is not null || activity is not null;
-            dot.Background = alert is not null ? Brush.Parse(alert) : ShelfUi.Lime;
+            dot.Background = alert is not null ? DesignTokens.Paint(alert) : ShelfUi.Lime;
             var hint = item.Page == MainPage.Capture && !captureEnabled ? ShelfTool.EnableHint : activity ?? item.Title;
             if (alert is not null) hint += alert == DesignTokens.Recording ? " · 快捷键冲突" :
                 item.Page == MainPage.Settings ? " · 有可用更新" : " · 需要授权";
